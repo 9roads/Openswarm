@@ -1,0 +1,20 @@
+{
+  "agents": [
+    "codex"
+  ],
+  "stack": "react",
+  "packages": [
+    "@adonisjs/auth",
+    "@adonisjs/bouncer",
+    "@adonisjs/core",
+    "@adonisjs/inertia",
+    "@adonisjs/lucid",
+    "@adonisjs/session",
+    "@vinejs/vine",
+    "edge.js"
+  ],
+  "exclude": [],
+  "skills": [
+    "mission-development"
+  ]
+}

@@ -1,0 +1,124 @@
+x-shared: &shared
+  profiles: [services, full]
+x-health: &health
+  interval: 3s
+  timeout: 5s
+  retries: 30
+  start_period: 5s
+
+services:
+  postgres:
+    <<: *shared
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: openswarm
+      POSTGRES_USER: openswarm
+      POSTGRES_PASSWORD: openswarm-local
+    ports: ['127.0.0.1:55432:5432']
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./docker/postgres.sql:/docker-entrypoint-initdb.d/test.sql:ro
+    healthcheck:
+      <<: *health
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U openswarm -d openswarm']
+
+  rustfs:
+    <<: *shared
+    image: rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    environment:
+      RUSTFS_ACCESS_KEY: openswarm-local
+      RUSTFS_SECRET_KEY: local-object-store
+      RUSTFS_VOLUMES: /data
+    volumes: ['git-data:/data']
+    healthcheck:
+      <<: *health
+      test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:9000/minio/health/live']
+
+  walgit:
+    <<: *shared
+    image: openswarm-walgit:80e9a20
+    pull_policy: never
+    build:
+      context: https://github.com/tobi/walgit.git#80e9a20b29e29aefd16a4dae6f8e274cce85cca5
+      dockerfile: Containerfile
+      args:
+        WALGIT_BUILD_SHA: 80e9a20b29e29aefd16a4dae6f8e274cce85cca5
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: openswarm-local
+      AWS_SECRET_ACCESS_KEY: local-object-store
+      WALGIT_LOCAL_TOKEN: local-only-tracklets-bootstrap
+    ports: ['127.0.0.1:58080:8080']
+    entrypoint: [tini, --, sh, /start.sh]
+    volumes:
+      - ./docker/walgit.toml:/etc/walgit/walgit.toml:ro
+      - ./docker/walgit.sh:/start.sh:ro
+      - ./missions/tracklets/fixtures:/seed:ro
+      - git-cache:/var/lib/walgit
+    healthcheck:
+      <<: *health
+      test: ['CMD-SHELL', 'test -f /tmp/seeded && curl -fsS http://127.0.0.1:8080/readyz']
+
+  gcs:
+    <<: *shared
+    image: fsouza/fake-gcs-server@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef
+    entrypoint: [sh, -ec]
+    command:
+      - mkdir -p /storage/openswarm-artifacts && exec /bin/fake-gcs-server -scheme http -port 4443 -filesystem-root /storage
+    ports: ['127.0.0.1:54443:4443']
+    volumes: ['artifacts:/storage']
+    healthcheck:
+      <<: *health
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:4443/storage/v1/b/openswarm-artifacts']
+
+  app:
+    profiles: [full]
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      walgit:
+        condition: service_healthy
+      gcs:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0
+      DB_HOST: postgres
+      DB_PORT: 5432
+      VITE_HMR_PORT: 24678
+    ports:
+      - '127.0.0.1:3333:3333'
+      - '127.0.0.1:24678:24678'
+    volumes:
+      - app-state:/app/tmp
+      - ./app:/app/app:ro
+      - ./config:/app/config:ro
+      - ./database/migrations:/app/database/migrations:ro
+      - ./database/seeders:/app/database/seeders:ro
+      - ./inertia:/app/inertia:ro
+      - ./missions:/app/missions:ro
+      - ./providers:/app/providers:ro
+      - ./resources:/app/resources:ro
+      - ./start:/app/start:ro
+      - ./tests:/app/tests:ro
+    healthcheck:
+      <<: *health
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3333/readyz').then(r => process.exit(r.ok ? 0 : 1))"]
+
+volumes:
+  app-state:
+  postgres:
+  git-data:
+  git-cache:
+  artifacts:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${OPENSWARM_SUBNET:-172.30.94.0/24}

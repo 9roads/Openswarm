@@ -1,0 +1,22 @@
+[server]
+listen = "0.0.0.0:8080"
+public_url = "http://127.0.0.1:58080"
+auto_create_on_push = true
+roles = ["serve"]
+
+[server.auth]
+mode = "token"
+anonymous_read = true
+tokens = [{ principal = "local", token_env = "WALGIT_LOCAL_TOKEN", write = true }]
+
+[store]
+backend = "s3"
+bucket = "openswarm-git"
+
+[store.s3]
+endpoint = "http://rustfs:9000"
+region = "us-east-1"
+force_path_style = true
+
+[cache]
+dir = "/var/lib/walgit"

@@ -1,0 +1,28 @@
+maxFindings: 10
+maxParallel: 4
+lenses:
+  - ref: .flow/lenses/review-access-control.md
+    globs: ['missions/**', 'app/**']
+  - ref: .flow/lenses/review-response-exposure.md
+    globs: ['missions/**', 'app/**', 'inertia/**/*.{ts,tsx,vue}', 'resources/views/**']
+  - ref: .flow/lenses/review-response-design.md
+    globs: ['missions/**', 'app/**', 'inertia/**/*.{ts,tsx,vue}', 'resources/views/**']
+  - ref: .flow/lenses/review-cruddy-controllers.md
+    globs: ['missions/**', 'app/controllers/**', 'start/routes.ts']
+    severity: nit
+  - ref: .flow/lenses/review-migration-safety.md
+    globs: ['missions/**', 'database/migrations/**']
+  - ref: .flow/lenses/review-input-validation.md
+    globs: ['missions/**', 'app/**', 'database/migrations/**']
+  - ref: .flow/lenses/review-query-cost.md
+    globs: ['missions/**', 'app/**']
+  - ref: .flow/lenses/review-code-placement.md
+    globs: ['missions/**', 'app/**']
+    severity: nit
+  - ref: .flow/lenses/review-code-style.md
+    globs: ['missions/**', 'app/**', 'inertia/**/*.{ts,tsx,vue}', 'start/**', 'database/**', 'tests/**', 'commands/**', 'config/**', 'providers/**']
+    severity: nit
+  - ref: .flow/lenses/review-tests.md
+    globs: ['missions/**', 'app/**', 'tests/**']
+  - ref: .flow/lenses/review-missions.md
+    globs: ['missions/**', 'app/**', 'start/**', 'database/**', 'inertia/**', 'lib/**', 'cli/**']
