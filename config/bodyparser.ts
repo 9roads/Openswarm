@@ -12,6 +12,7 @@ const bodyParserConfig = defineConfig({
    * content-type parser.
    */
   form: {
+    limit: '16kb',
     /**
      * Normalize empty string values to null.
      */
@@ -27,6 +28,7 @@ const bodyParserConfig = defineConfig({
    * Config for the JSON parser.
    */
   json: {
+    limit: '64kb',
     /**
      * Normalize empty string values to null.
      */
@@ -66,7 +68,7 @@ const bodyParserConfig = defineConfig({
     /**
      * Maximum accepted payload size for multipart requests.
      */
-    limit: '20mb',
+    limit: '64kb',
 
     /**
      * Content types handled by the multipart parser.

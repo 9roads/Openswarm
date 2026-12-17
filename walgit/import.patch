@@ -1,0 +1,22 @@
+diff --git a/crates/walgit-cli/src/import_direct.rs b/crates/walgit-cli/src/import_direct.rs
+index 1ed400e..ca4a11e 100644
+--- a/crates/walgit-cli/src/import_direct.rs
++++ b/crates/walgit-cli/src/import_direct.rs
+@@ -961,8 +961,15 @@ pub fn verify_refs_in_packs(
+             .stderr(std::process::Stdio::piped())
+             .spawn()
+             .with_context(|| format!("git {}", args.join(" ")))?;
+-        child.stdin.take().unwrap().write_all(stdin.as_bytes())?;
+-        Ok(child.wait_with_output()?)
++        // Large batches fill stdout before all tips fit into stdin. Drain
++        // both output pipes concurrently with writing the input.
++        let mut pipe = child.stdin.take().context("missing git stdin")?;
++        std::thread::scope(|scope| {
++            let writer = scope.spawn(move || pipe.write_all(stdin.as_bytes()));
++            let output = child.wait_with_output()?;
++            writer.join().map_err(|_| anyhow::anyhow!("git input thread failed"))??;
++            Ok(output)
++        })
+     };
+     // Tips first (cheap, names the exact ref problem).
+     let out = run(&["cat-file", "--batch-check"], &input)?;

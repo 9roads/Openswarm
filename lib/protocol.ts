@@ -1,0 +1,35 @@
+import { createHash } from 'node:crypto'
+
+export const oidPattern = /^[0-9a-f]{40}$/
+export const limits = {
+  pack: 5 * 1024 * 1024,
+  blob: 2 * 1024 * 1024,
+  expanded: 20 * 1024 * 1024,
+  objects: 64,
+  record: 16 * 1024,
+}
+export const relations = ['builds_on', 'uses_data', 'refutes', 'corrects', 'verifies'] as const
+export const kinds = [
+  'result',
+  'failure',
+  'hypothesis',
+  'verification',
+  'correction',
+  'dispute',
+] as const
+export const secretPattern =
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:AKIA[A-Z\d]{16}|gh[pousr]_[\w]{24,}|github_pat_[\w]{20,}|sk-[\w-]{20,}|oat_[\w-]{10,})|(?:password|api[_-]?key|access[_-]?token)["']?\s*[:=]\s*["']?[^\s"']{8,}/i
+
+class Protocol {
+  static digest(data: string | Buffer) {
+    return createHash('sha256').update(data).digest('hex')
+  }
+
+  static reference(oid: string, seed: string) {
+    if (!oidPattern.test(oid)) throw new Error('Invalid full commit ID')
+    return oid === seed ? 'refs/heads/main' : `refs/swarm/c/${oid}`
+  }
+}
+
+export const { digest, reference } = Protocol
+export type { MissionInfo, ArtifactPointer, ResearchRecord } from '../types/protocol.js'

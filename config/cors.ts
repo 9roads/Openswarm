@@ -1,4 +1,3 @@
-import app from '@adonisjs/core/services/app'
 import { defineConfig } from '@adonisjs/cors'
 
 /**
@@ -11,14 +10,13 @@ const corsConfig = defineConfig({
   /**
    * Enable or disable CORS handling globally.
    */
-  enabled: true,
+  enabled: false,
 
   /**
-   * In development, allow every origin to simplify local front/backend setup.
-   * In production, keep an explicit allowlist (empty by default, so no
-   * cross-origin browser access is allowed until configured).
+   * The Inertia client is same-origin. Git and the CLI send credentials
+   * directly to their configured origins.
    */
-  origin: app.inDev ? true : [],
+  origin: [],
 
   /**
    * HTTP methods accepted for cross-origin requests.

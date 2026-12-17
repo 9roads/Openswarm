@@ -8,11 +8,12 @@ case "$profile" in
 esac
 compose() { docker compose --profile "$profile" "$@"; }
 sql() { compose exec -T postgres psql -v ON_ERROR_STOP=1 -At -U openswarm -d "$1" -c "$2"; }
-seed() { git ls-remote --exit-code http://127.0.0.1:58080/openswarm/tracklets.git refs/heads/main; }
+seed() { git ls-remote --exit-code "http://127.0.0.1:58080/openswarm/$1.git" refs/heads/main; }
 ready() { curl -fsS http://127.0.0.1:3333/readyz | grep -q '"status":"ready"'; }
 
 ready
-before=$(seed)
+before=$(seed tracklets)
+second=$(seed mosaic)
 fixture="select id from users where email = 'researcher@example.invalid'"
 user=$(sql openswarm "$fixture")
 test -n "$user"
@@ -44,7 +45,8 @@ compose stop
 compose up -d --wait
 restarting=no
 ready
-test "$before" = "$(seed)"
+test "$before" = "$(seed tracklets)"
+test "$second" = "$(seed mosaic)"
 test "$user" = "$(sql openswarm "$fixture")"
 test "$(curl -fsS "$url?alt=media")" = OpenSwarm
-echo "Verified $profile restart, development fixture, artifact and Tracklets seed $before"
+echo "Verified $profile restart, development fixture, artifact and Tracklets seed $before and Mosaic seed $second"

@@ -8,6 +8,7 @@
     "@adonisjs/bouncer",
     "@adonisjs/core",
     "@adonisjs/inertia",
+    "@adonisjs/limiter",
     "@adonisjs/lucid",
     "@adonisjs/session",
     "@vinejs/vine",

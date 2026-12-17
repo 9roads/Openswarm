@@ -22,6 +22,7 @@ export default defineConfig({
   },
 
   server: {
+    allowedHosts: ['host.docker.internal', 'app'],
     watch: {
       ignored: ['**/storage/**', '**/tmp/**'],
     },

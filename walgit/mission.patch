@@ -1,0 +1,74 @@
+diff --git a/crates/walgit-server/src/bridge.rs b/crates/walgit-server/src/bridge.rs
+index 349ff18..ccb6755 100644
+--- a/crates/walgit-server/src/bridge.rs
++++ b/crates/walgit-server/src/bridge.rs
+@@ -144,5 +144,11 @@ impl Bridge {
+             // A failing sink returns here: cursor untouched, retried on the
+             // next wake-up.
+-            self.publish(&batch).await?;
++            if std::env::var_os("SWARM_REPOS").is_some() {
++                for page in batch.chunks(256) {
++                    self.publish(page).await?;
++                }
++            } else {
++                self.publish(&batch).await?;
++            }
+             report.emitted = batch.len();
+         }
+diff --git a/crates/walgit-server/src/events.rs b/crates/walgit-server/src/events.rs
+index 4d4d77b..d8dd8f5 100644
+--- a/crates/walgit-server/src/events.rs
++++ b/crates/walgit-server/src/events.rs
+@@ -180,4 +180,9 @@ impl WebhookSink {
+             secret: secret.map(std::string::String::into_bytes),
+             client: reqwest::Client::builder()
++                .redirect(if std::env::var_os("SWARM_REPOS").is_some() {
++                    reqwest::redirect::Policy::none()
++                } else {
++                    reqwest::redirect::Policy::default()
++                })
+                 .timeout(std::time::Duration::from_secs(10))
+                 .build()
+diff --git a/crates/walgit-server/src/lib.rs b/crates/walgit-server/src/lib.rs
+index 5f6c615..d1f83b4 100644
+--- a/crates/walgit-server/src/lib.rs
++++ b/crates/walgit-server/src/lib.rs
+@@ -219,4 +219,8 @@ pub fn router(state: Arc<AppState>) -> Router {
+         ))
+         // A panicking handler must only fail its own request (500), never the process.
++        .layer(axum::middleware::from_fn_with_state(
++            state.clone(),
++            smart::swarm::gate,
++        ))
+         .layer(tower_http::catch_panic::CatchPanicLayer::custom(
+             panic_response,
+diff --git a/crates/walgit-server/src/smart.rs b/crates/walgit-server/src/smart.rs
+index ca89d49..e9fb245 100644
+--- a/crates/walgit-server/src/smart.rs
++++ b/crates/walgit-server/src/smart.rs
+@@ -5,4 +5,7 @@
+ //! * <https://git-scm.com/docs/protocol-v2>
+
++#[path = "swarm.rs"]
++pub(crate) mod swarm;
++
+ use std::collections::HashMap;
+ use std::sync::Arc;
+@@ -40,4 +43,9 @@ pub async fn info_refs(
+     // Auth: read for upload-pack, write for receive-pack advertisement.
+     let is_receive = service_param == "git-receive-pack";
++    // On a dedicated listener the scoped gate must handle every write,
++    // before either the shared advertisement cache or the native parser.
++    if is_receive && std::env::var_os("SWARM_REPOS").is_some() {
++        return Err(ApiError::Forbidden);
++    }
+     let auth_result = if is_receive {
+         st.auth.require_write(headers).await
+@@ -744,4 +752,7 @@ pub async fn receive_pack(
+     mut body: Body,
+ ) -> Result<Response, ApiError> {
++    if std::env::var_os("SWARM_REPOS").is_some() {
++        return Err(ApiError::Forbidden);
++    }
+     let principal = st.auth.require_write(headers).await.map_err(auth_err)?;
+     if let Some(msg) = push_url_must_be_git(st, route, headers) {

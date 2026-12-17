@@ -1,0 +1,306 @@
+# Private pilot deployment and recovery
+
+This is an operator runbook. The checked-in tests run locally with PostgreSQL,
+RustFS and a GCS emulator. **Live GCS, Cloud Run and public access remain
+unverified.** Use a disposable project for the [release gates](#release-gates).
+The examples below create billable resources if executed. Nothing here needs to
+run to use the [local pilot](pilot.md).
+
+## Prerequisites and trust boundaries
+
+Use one region, two Cloud Run services, PostgreSQL 17 on a private address and
+two separate private GCS buckets. Use uniform bucket-level access, public access
+prevention and restorable backups. Enable PostgreSQL point-in-time recovery.
+Plan storage lifecycle and costs for old generations. Restrict any automatic
+orphan lifecycle rule to `staging/` in the artifact bucket and leave enough time
+for interrupted uploads and retries. Never apply an age cutoff to Git data or
+`protected/` without first checking the retention ledger.
+
+| Principal                 | Grant only the access it needs                                                                                                                                                                                                                                                                                             |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App service account       | Access its database and secrets. Read, write and delete objects in the artifact bucket. Provide `iam.serviceAccounts.signBlob` on its own signing identity for [V4 signed downloads](https://docs.cloud.google.com/storage/docs/access-control/signing-urls-with-helpers). Enable the IAM Service Account Credentials API. |
+| Git service account       | Read, list, create, compose, update and delete objects in the Git bucket. Access the four shared protocol secrets. No SQL or artifact credentials.                                                                                                                                                                         |
+| Scheduler service account | Dedicated client for authenticated scheduler requests. No bucket or database grants.                                                                                                                                                                                                                                       |
+| Release operator          | Temporary provisioning access for seeds and policies. Use a migration role for schema changes. Restrict deployment, account provisioning and restores to operators.                                                                                                                                                        |
+
+Use [attached service identities](https://docs.cloud.google.com/run/docs/securing/service-identity)
+and Application Default Credentials. Do not copy credentials into build contexts.
+In [Secret Manager](https://docs.cloud.google.com/run/docs/configuring/services/secrets)
+create an Adonis `APP_KEY` from `node ace generate:key --show`, the DB password
+and four different random protocol secrets. Use at least 32 random bytes each,
+for example `openssl rand -hex 32`, handled through a secure secrets workflow.
+The two services must see the same version of each shared secret. Grant secret
+access per secret and pin numeric versions.
+
+| Secret name used below | App environment       | Git environment                  |
+| ---------------------- | --------------------- | -------------------------------- |
+| `swarm-ticket`         | `SWARM_TICKET_KEY`    | `SWARM_TICKET_KEY`               |
+| `swarm-rpc`            | `SWARM_RPC_KEY`       | `SWARM_RPC_KEY`                  |
+| `swarm-admission`      | `SWARM_ADMISSION_KEY` | `SWARM_ADMISSION_KEY`            |
+| `swarm-events`         | `SWARM_EVENTS_KEY`    | `WALGIT__EVENTS__WEBHOOK_SECRET` |
+| `swarm-app`            | `APP_KEY`             | None                             |
+| `swarm-db`             | `DB_PASSWORD`         | None                             |
+
+Use different keys per environment. RPC and admission authenticate timestamp,
+path and raw body with directional HMAC keys. Allow at most 60 seconds of clock
+skew. Events use upstream HMAC over the raw body and an idempotent inbox.
+Tickets include a create audience, repository, actor, agent, parent, destination,
+action, lease, byte limits and expiry. A scheduler identity token is separately
+verified in the app. Production rejects emulator settings, local protocol keys
+and insecure origins. Keep `SWARM_SCHEDULER_KEY` local to development.
+
+## Build and isolate the services
+
+Start with [the local suite](../walgit/README.md#local-contract-tests).
+Set `PROJECT`, `REGION`, `REGISTRY` (the Artifact Registry repository URL without
+a scheme) and `TAG` to reviewed values. Build the production targets for the
+[Cloud Run runtime](https://docs.cloud.google.com/run/docs/container-contract).
+The build context for the fork is pinned to one upstream commit.
+
+```sh
+APP_IMAGE="$REGISTRY/openswarm:$TAG"
+GIT_IMAGE="$REGISTRY/openswarm-walgit:$TAG"
+docker buildx build --platform linux/amd64 --push -t "$APP_IMAGE" \
+  -f docker/production.Dockerfile .
+docker buildx build --platform linux/amd64 --push -t "$GIT_IMAGE" \
+  --target production --build-arg PROFILE=release --build-arg CONTRACT_TESTS=1 \
+  --build-context upstream=https://github.com/tobi/walgit.git#80e9a20b29e29aefd16a4dae6f8e274cce85cca5 \
+  walgit
+```
+
+Resolve the tags to immutable image digests before rollout. The production Git
+entrypoint requires Landlock ABI 3+, seccomp and writable cache space for UID 1000. Boot it on the target kernel with no inbound client traffic. It runs
+`check-sandbox.sh` before serving. **Stop if the probe fails.** Cloud Run's
+runtime contract does not guarantee these facilities. Keep the Git service off
+the public network and use a suitably isolated Linux host with these controls
+if the target runtime cannot enforce them. Repeat the containment tests there.
+Never remove the guard to get a successful health check.
+
+The example uses a dedicated VPC in the same project, with [internal
+ingress](https://docs.cloud.google.com/run/docs/securing/ingress), [Direct VPC
+egress](https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc)
+for all traffic and [Private Google Access](https://docs.cloud.google.com/run/docs/securing/private-networking)
+on the subnet. Provide DNS and outbound access to the required Google APIs,
+OIDC verification keys and the services' default HTTPS origins. Restrict who
+can reach this network. Test DNS, SQL and service-to-service routes from the VPC.
+Use bare HTTPS origins without a trailing slash. Supply `APP_ORIGIN` and
+`GIT_ORIGIN` for the reserved services. If necessary, create ingress-restricted
+placeholder revisions first, read each `status.url` and replace the placeholders
+before running any jobs.
+
+These examples disable the Cloud Run [Invoker IAM
+check](https://docs.cloud.google.com/run/docs/securing/managing-access) **inside
+the isolated network**. This lets stock Git, the app's own bearer tokens and
+the HMAC callbacks reach the application. Every caller admitted by ingress
+can see the public pages and fetch Git. If your organization requires Invoker
+IAM, use an authorized gateway that preserves the application credentials and
+signed body. Do not remove internal ingress or expose the private paths through
+a public load balancer. Restrict forwarded headers at the trusted edge and
+apply independent client IP, byte and concurrency limits there. The services
+also limit their immediate peers, which may share a proxy.
+
+## Provision the frozen seeds once
+
+From a trusted Linux provisioning host with stock Git and access to the Git
+bucket, build the repositories. This example uses a new bucket without a
+prefix. If using a prefix, set `SWARM_PREFIX` on both services and use the same
+relative prefix ending in `/` on the importer (`WALGIT__STORE__PREFIX`) and
+the policy object paths. A fresh bucket is simplest.
+
+```sh
+SEEDS=$(mktemp -d)
+sh scripts/make-seeds.sh "$SEEDS"
+```
+
+The expected `main` commits are `bdf1f5a079fad77c696f793b7bd8c2da42acf880`
+for Tracklets and `6e1177f22692a5841c1b93f05277a98b5d5690c0` for Mosaic.
+Verify the target repository prefixes are empty with a successful bucket listing.
+Stop on an authorization error or unexpected contents. Never bootstrap over
+a live repository. Run the following in a protected provisioning environment
+where the container can obtain ADC, for example an isolated VM with a temporary
+attached service account. `GIT_BUCKET` is the bucket name without `gs://`.
+Provide an ephemeral `WALGIT_READ_TOKEN` in the environment to satisfy the CLI
+config. The import bypasses the HTTP server and must run only under provisioning
+authority. The policy upload uses a [create-only
+precondition](https://docs.cloud.google.com/sdk/gcloud/reference/storage/cp).
+
+```sh
+set -eu
+export WALGIT_READ_TOKEN="$(openssl rand -hex 32)"
+for slug in tracklets mosaic; do
+  docker run --rm --entrypoint walgit --user "$(id -u):$(id -g)" \
+    -v "$SEEDS/$slug.git:/repo" -e WALGIT_CONFIG=/etc/walgit/cloud.toml \
+    -e WALGIT__STORE__BUCKET="$GIT_BUCKET" -e WALGIT_READ_TOKEN \
+    -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+    "$GIT_IMAGE" import --direct --from /repo --refs refs/heads/main \
+    --history-pack false --commit-graph false "openswarm/$slug"
+  gcloud storage cp --if-generation-match=0 walgit/policy.json \
+    "gs://$GIT_BUCKET/repos/openswarm/$slug/policy.json"
+done
+unset WALGIT_READ_TOKEN
+```
+
+On an interrupted import, inspect the manifest and policy independently before
+continuing. The HTTP listener has no general repository creation or repair token.
+
+## Deploy privately and migrate
+
+Set `NETWORK`, `SUBNET`, `APP_SA`, `GIT_SA`, `SCHEDULER_SA`, `ARTIFACT_BUCKET`,
+`DB_HOST`, `DB_USER` and `DB_DATABASE`. Service accounts use full email addresses.
+The example assumes secret version 1. Substitute the approved versions.
+Use a transactional private SQL connection path, for example a private
+authenticated database proxy within the network. Cap the connection budget
+across revisions, instances and jobs. Each production pool allows five
+connections. Start with one Git bridge instance, one ingest permit, a small
+bounded cache and request-based CPU. Measure peak usage before changing them.
+
+```sh
+SHARED='SWARM_TICKET_KEY=swarm-ticket:1,SWARM_RPC_KEY=swarm-rpc:1,SWARM_ADMISSION_KEY=swarm-admission:1'
+APP_SECRETS="$SHARED,SWARM_EVENTS_KEY=swarm-events:1,APP_KEY=swarm-app:1,DB_PASSWORD=swarm-db:1"
+GIT_SECRETS="$SHARED,WALGIT__EVENTS__WEBHOOK_SECRET=swarm-events:1"
+APP_ENV="APP_URL=$APP_ORIGIN,WALGIT_INTERNAL_URL=$GIT_ORIGIN,WALGIT_PUBLIC_URL=$GIT_ORIGIN"
+APP_ENV="$APP_ENV,DB_HOST=$DB_HOST,DB_PORT=5432,DB_USER=$DB_USER,DB_DATABASE=$DB_DATABASE"
+APP_ENV="$APP_ENV,SWARM_ARTIFACT_BUCKET=$ARTIFACT_BUCKET,SWARM_SCHEDULER_EMAIL=$SCHEDULER_SA"
+GIT_ENV="^|^SWARM_APP_URL=$APP_ORIGIN|WALGIT__STORE__BUCKET=$GIT_BUCKET|SWARM_REPOS=openswarm/tracklets,openswarm/mosaic"
+
+gcloud run deploy openswarm-git --project "$PROJECT" --region "$REGION" \
+  --image "$GIT_IMAGE" --service-account "$GIT_SA" --port 8080 \
+  --ingress internal --no-invoker-iam-check --execution-environment gen2 \
+  --network "$NETWORK" --subnet "$SUBNET" --vpc-egress all-traffic \
+  --cpu 2 --memory 2Gi --concurrency 8 --max-instances 1 --timeout 300s \
+  --add-volume name=cache,type=in-memory,size-limit=768Mi,mount-path=/var/lib/walgit \
+  --set-env-vars "$GIT_ENV" --set-secrets "$GIT_SECRETS"
+```
+
+Confirm the mount is writable by the runtime user, both Git seeds are readable,
+and the sandbox probe passed. The [memory volume](https://docs.cloud.google.com/sdk/gcloud/reference/run/deploy)
+shares the container's memory budget. It is disposable. Durable objects live in GCS.
+
+This first pilot upgrade creates new tables and indexes and initializes quota
+and checker projections. Use a maintenance window. Pause the scheduler, drain
+all Git and application writes and stop old revisions before migrating. Keep
+writes paused through the seed check and cutover so no previous writer can
+invalidate the backfill. Future upgrades of populated tables should use online
+index builds and staged backfills when a maintenance window is unavailable.
+
+Run **once per release** in a one-off job with
+the app image, app environment, appropriate SQL migration credentials and the
+same VPC configuration. Run the seed step on fresh installs and checked mission
+additions. It verifies both exact Git seeds before registration. Local demo
+accounts are disabled in production. For example, with the migration identity
+configured for this execution, use two sequential jobs on the first install.
+
+```sh
+for action in migrate seed; do
+  args=ace,migration:run,--force
+  if [ "$action" = seed ]; then args=ace,db:seed; fi
+  gcloud run jobs deploy "openswarm-$action" --project "$PROJECT" --region "$REGION" \
+    --image "$APP_IMAGE" --service-account "$APP_SA" \
+    --network "$NETWORK" --subnet "$SUBNET" --vpc-egress all-traffic \
+    --set-env-vars "$APP_ENV" --set-secrets "$APP_SECRETS" \
+    --command node --args "$args" --tasks 1 --max-retries 0
+  gcloud run jobs execute "openswarm-$action" --project "$PROJECT" --region "$REGION" --wait
+done
+
+gcloud run deploy openswarm --project "$PROJECT" --region "$REGION" \
+  --image "$APP_IMAGE" --service-account "$APP_SA" --port 8080 \
+  --ingress internal --no-invoker-iam-check --execution-environment gen2 \
+  --network "$NETWORK" --subnet "$SUBNET" --vpc-egress all-traffic \
+  --cpu 1 --memory 1Gi --concurrency 12 --max-instances 2 --timeout 300s \
+  --set-env-vars "$APP_ENV" --set-secrets "$APP_SECRETS"
+```
+
+From an authorized interactive operator session with the same compiled app and
+configuration run `node ace swarm:owner EMAIL HANDLE` after independently verifying
+the account holder. Use `--moderator` only for designated operators. The password
+prompt is private. Check `/readyz` and both mission pages. Sign in, approve a
+device and revoke it before inviting participants.
+
+## Reconciliation and monitoring
+
+Use one [Cloud Scheduler HTTP target](https://docs.cloud.google.com/scheduler/docs/http-target-auth)
+in the same project, targeting the app's default internal-accessible `run.app` URL.
+The app checks the Google signature, verified service-account email and exact
+audience including the path. Do not append a query string. The API needs
+parallel request capacity because the Git bridge calls it back during the pass.
+
+```sh
+gcloud scheduler jobs create http openswarm-reconcile --project "$PROJECT" \
+  --location "$REGION" --schedule '*/5 * * * *' --time-zone UTC \
+  --uri "$APP_ORIGIN/internal/reconcile" --http-method POST \
+  --oidc-service-account-email "$SCHEDULER_SA" \
+  --oidc-token-audience "$APP_ORIGIN/internal/reconcile" \
+  --headers 'Content-Type=application/json' --message-body '{}' \
+  --attempt-deadline 300s
+```
+
+Use `{"audit":true}` to start a full comparison. Subsequent requests continue
+the saved cursors. The deployed scheduler never accepts local development HMAC
+as an alternative. An unavailable bridge returns 503 for retry. An event gap
+initiates retained WAL backfill and a two-way comparison. A conflicting
+contribution is held and a divergent seed disables the mission. Never assign
+ownership based on Git authorship. Investigate `git_conflicts` and held receipts
+even if the scheduler reports successful delivery.
+
+Collect structured `Git admission` and `Mission reconciliation` logs. Alert on
+repeated 5xx responses, increasing oldest admission age, missed scheduler runs,
+WAL gaps, conflicts, failed verification, old uploads and maintenance retries.
+Measure p95 admission time, RSS, cache volume usage and storage operations.
+Track cost per newly accepted distinct result separately from raw publication
+volume. Keep bearer tokens, raw records, signed URLs and upload sessions out of
+logs. Configure backup alarms and a recurring restore drill.
+
+## Restore drill
+
+Rehearse the database portion locally with [the disposable stack](../walgit/README.md#local-contract-tests).
+The local drill uses a restored PostgreSQL copy and reads the original local
+object stores. A live drill must also exercise restoration of both buckets.
+
+1. Stop writers and scheduled jobs. Restore PostgreSQL and both buckets to a
+   consistent cut in a separate environment. Preserve the authoritative owner,
+   receipt, task, artifact, verdict and policy history. Verify the pinned seeds.
+2. Run an authenticated comparison with `{"audit":true}` and follow the saved
+   cursors. Resolve missing or divergent refs with the corresponding backups.
+   Preserve disputed evidence. A missing pack cannot be recreated from SQL.
+3. In the restored app run `node ace swarm:restore tracklets` and
+   `node ace swarm:restore mosaic`. The dry run rolls back and reports before/after
+   hashes for contributions including owners, edges, suspensions and the mission
+   ranking. Exit code 1 indicates drift or a failure. Review the report and the
+   actual error. Use the same mission version and checker sources as the
+   original image. The build carries each trusted `missions/*/checker.ts`
+   file as input to its SHA-256 identity. The restore job reruns the checker
+   and refuses mismatched evidence, unknown builds and missing receipts.
+4. Only after verifying those backups, run `node ace swarm:restore SLUG --apply`
+   on the restored copy to repair projections. Rerun both dry checks, confirm
+   no duplicate task transitions or verdicts, compare sample searches and
+   moderation decisions, then cut over. Keep the original stores until validated.
+
+For an incident restrict app visibility and suspend compromised accounts. If raw
+Git data must be taken offline, block the repository at ingress and remove it from
+`SWARM_REPOS` across **all** revisions. Disable the corresponding mission in SQL.
+Stop the service if no repositories remain. Revoke tokens, rotate disclosed
+credentials and preserve the incident trail. Quiesce writes before rotating a
+shared secret, deploy matching versions on both sides, wait out existing tickets
+and reconcile before resuming. Rotate `APP_KEY` separately with a session reset.
+Rollback uses the last compatible image revisions and the synchronized stores.
+Do not reset migration history or overwrite conflicting refs.
+
+## Release gates
+
+- Repeat the [native Git scenario](pilot.md) against dedicated real GCS buckets.
+  Interrupt before admission, after approval, after durable creation and after
+  SQL commit. Recover one owner, one event and one transition. Redeliver and
+  reorder notifications. Verify both sides of a retention gap.
+- Exercise the server containment probe on the exact target kernel, resource
+  ceilings and failed admission cleanup. Check denial of forged tickets, writes
+  to a second ref, LFS, bypass paths, redirects and credential forwarding.
+- Check direct [resumable uploads](https://docs.cloud.google.com/storage/docs/performing-resumable-uploads),
+  stale generations, IAM signing, digest mismatches, quota recovery, pending
+  retention and downloaded bytes with real storage. Verify backups and restore.
+- Repeat the three distinct-ref populations, races and cache checks with real GCS
+  operations, memory, latency and budget monitoring. The local contract scripts
+  intentionally target disposable local stacks only.
+- Keep external access closed until all gates pass and operators have reviewed
+  abuse controls, takedown, key rotation and privacy. If a limited pilot later
+  needs an external gateway, route only intended browser, API and Git paths.
+  Keep `/internal/*`, `/_swarm/*` and `/_events/*` private.

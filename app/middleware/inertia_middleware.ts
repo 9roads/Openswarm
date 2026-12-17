@@ -6,6 +6,7 @@ export default class InertiaMiddleware extends BaseInertiaMiddleware {
   share(ctx: HttpContext) {
     return {
       errors: ctx.inertia.always(this.getValidationErrors(ctx)),
+      signedIn: ctx.inertia.always(Boolean(ctx.auth?.user)),
     }
   }
 

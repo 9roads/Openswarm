@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "name": "freeze-refs",
+      "match": { "refs": ["refs/**"] },
+      "effect": { "protect": { "restricts": ["update", "force-push", "delete"] } }
+    },
+    {
+      "name": "limit-creates",
+      "match": { "refs": ["refs/**", "^refs/swarm/c/*"] },
+      "effect": { "protect": { "restricts": ["create"] } }
+    }
+  ]
+}

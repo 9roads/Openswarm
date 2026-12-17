@@ -7,6 +7,508 @@
 import { BaseModel, column } from '@adonisjs/lucid/orm'
 import { DateTime } from 'luxon'
 
+export class AgentSchema extends BaseModel {
+  static $columns = ['createdAt', 'id', 'name', 'owner', 'revokedAt'] as const
+  $columns = AgentSchema.$columns
+  @column.dateTime({ autoCreate: true })
+  declare createdAt: DateTime
+  @column({ isPrimary: true })
+  declare id: string
+  @column()
+  declare name: string
+  @column()
+  declare owner: number
+  @column.dateTime()
+  declare revokedAt: DateTime | null
+}
+
+export class ArtifactUsageSchema extends BaseModel {
+  static $columns = ['bytes', 'mission', 'owner'] as const
+  $columns = ArtifactUsageSchema.$columns
+  @column()
+  declare bytes: bigint | number
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare owner: number
+}
+
+export class ArtifactSchema extends BaseModel {
+  static $columns = ['createdAt', 'error', 'generation', 'id', 'mediaType', 'mission', 'objectKey', 'owner', 'retryAt', 'sha256', 'size', 'staging', 'stagingGeneration', 'state'] as const
+  $columns = ArtifactSchema.$columns
+  @column.dateTime({ autoCreate: true })
+  declare createdAt: DateTime
+  @column()
+  declare error: string | null
+  @column()
+  declare generation: string | null
+  @column()
+  declare id: string
+  @column()
+  declare mediaType: string
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare objectKey: string
+  @column()
+  declare owner: number
+  @column.dateTime()
+  declare retryAt: DateTime
+  @column({ columnName: 'sha256' })
+  declare sha256: string
+  @column()
+  declare size: bigint | number
+  @column()
+  declare staging: string
+  @column()
+  declare stagingGeneration: string | null
+  @column()
+  declare state: string
+}
+
+export class AttemptSchema extends BaseModel {
+  static $columns = ['agent', 'base', 'createdAt', 'expiresAt', 'generation', 'id', 'intent', 'mission', 'outcome', 'owner', 'requestKey', 'slot', 'task', 'tip'] as const
+  $columns = AttemptSchema.$columns
+  @column()
+  declare agent: string
+  @column()
+  declare base: string
+  @column.dateTime({ autoCreate: true })
+  declare createdAt: DateTime
+  @column.dateTime()
+  declare expiresAt: DateTime
+  @column()
+  declare generation: number
+  @column()
+  declare id: string
+  @column()
+  declare intent: string
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare outcome: string
+  @column()
+  declare owner: number
+  @column()
+  declare requestKey: string
+  @column()
+  declare slot: number | null
+  @column()
+  declare task: string | null
+  @column()
+  declare tip: string
+}
+
+export class AuthAccessTokenSchema extends BaseModel {
+  static $columns = ['abilities', 'createdAt', 'expiresAt', 'hash', 'id', 'lastUsedAt', 'name', 'tokenableId', 'type', 'updatedAt'] as const
+  $columns = AuthAccessTokenSchema.$columns
+  @column()
+  declare abilities: string
+  @column.dateTime({ autoCreate: true })
+  declare createdAt: DateTime | null
+  @column.dateTime()
+  declare expiresAt: DateTime | null
+  @column()
+  declare hash: string
+  @column({ isPrimary: true })
+  declare id: number
+  @column.dateTime()
+  declare lastUsedAt: DateTime | null
+  @column()
+  declare name: string | null
+  @column()
+  declare tokenableId: number
+  @column()
+  declare type: string
+  @column.dateTime({ autoCreate: true, autoUpdate: true })
+  declare updatedAt: DateTime | null
+}
+
+export class ContributionArtifactSchema extends BaseModel {
+  static $columns = ['artifact', 'mission', 'owner', 'push'] as const
+  $columns = ContributionArtifactSchema.$columns
+  @column()
+  declare artifact: string
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare owner: number
+  @column()
+  declare push: string
+}
+
+export class ContributionSchema extends BaseModel {
+  static $columns = ['checkerOutcome', 'createdAt', 'disputed', 'extension', 'kind', 'mission', 'oid', 'owner', 'push', 'scope', 'summary', 'tags', 'title', 'version', 'visible'] as const
+  $columns = ContributionSchema.$columns
+  @column()
+  declare checkerOutcome: string | null
+  @column.dateTime({ autoCreate: true })
+  declare createdAt: DateTime
+  @column()
+  declare disputed: boolean
+  @column()
+  declare extension: Record<string, unknown>
+  @column()
+  declare kind: string
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare oid: string
+  @column()
+  declare owner: number | null
+  @column()
+  declare push: string | null
+  @column()
+  declare scope: string
+  @column()
+  declare summary: string
+  @column()
+  declare tags: string
+  @column()
+  declare title: string
+  @column()
+  declare version: number
+  @column()
+  declare visible: boolean
+}
+
+export class DeviceLoginSchema extends BaseModel {
+  static $columns = ['challenge', 'expiresAt', 'moderation', 'owner'] as const
+  $columns = DeviceLoginSchema.$columns
+  @column({ isPrimary: true })
+  declare challenge: string
+  @column.dateTime()
+  declare expiresAt: DateTime
+  @column()
+  declare moderation: boolean
+  @column()
+  declare owner: number | null
+}
+
+export class EdgeSchema extends BaseModel {
+  static $columns = ['dependent', 'mission', 'relation', 'source', 'why'] as const
+  $columns = EdgeSchema.$columns
+  @column()
+  declare dependent: string
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare relation: string
+  @column()
+  declare source: string
+  @column()
+  declare why: string
+}
+
+export class EvaluationSchema extends BaseModel {
+  static $columns = ['authority', 'checker', 'createdAt', 'dataset', 'evidence', 'evidenceDigest', 'id', 'inputDigest', 'measured', 'mission', 'oid', 'outcome', 'owner', 'parameters', 'superseded'] as const
+  $columns = EvaluationSchema.$columns
+  @column()
+  declare authority: string
+  @column()
+  declare checker: string
+  @column.dateTime({ autoCreate: true })
+  declare createdAt: DateTime
+  @column()
+  declare dataset: string
+  @column()
+  declare evidence: Record<string, unknown>
+  @column()
+  declare evidenceDigest: string
+  @column()
+  declare id: string
+  @column()
+  declare inputDigest: string
+  @column()
+  declare measured: number | null
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare oid: string
+  @column()
+  declare outcome: string
+  @column()
+  declare owner: number
+  @column()
+  declare parameters: Record<string, unknown>
+  @column()
+  declare superseded: string | null
+}
+
+export class GitConflictSchema extends BaseModel {
+  static $columns = ['expected', 'firstSeen', 'lastSeen', 'mission', 'observed', 'reason', 'refName'] as const
+  $columns = GitConflictSchema.$columns
+  @column()
+  declare expected: string | null
+  @column.dateTime()
+  declare firstSeen: DateTime
+  @column.dateTime()
+  declare lastSeen: DateTime
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare observed: string | null
+  @column()
+  declare reason: string
+  @column()
+  declare refName: string
+}
+
+export class GitEventSchema extends BaseModel {
+  static $columns = ['correlationId', 'mission', 'newOid', 'oldOid', 'refName', 'repo', 'retryAt', 'seq', 'state'] as const
+  $columns = GitEventSchema.$columns
+  @column()
+  declare correlationId: string
+  @column()
+  declare mission: string
+  @column()
+  declare newOid: string
+  @column()
+  declare oldOid: string
+  @column()
+  declare refName: string
+  @column({ isPrimary: true })
+  declare repo: string
+  @column.dateTime()
+  declare retryAt: DateTime
+  @column()
+  declare seq: string
+  @column()
+  declare state: string
+}
+
+export class MissionEventSchema extends BaseModel {
+  static $columns = ['createdAt', 'data', 'entity', 'mission', 'seq', 'type'] as const
+  $columns = MissionEventSchema.$columns
+  @column.dateTime({ autoCreate: true })
+  declare createdAt: DateTime
+  @column()
+  declare data: Record<string, unknown>
+  @column()
+  declare entity: string
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare seq: bigint | number
+  @column()
+  declare type: string
+}
+
+export class MissionSuspensionSchema extends BaseModel {
+  static $columns = ['mission', 'owner'] as const
+  $columns = MissionSuspensionSchema.$columns
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare owner: number
+}
+
+export class MissionSchema extends BaseModel {
+  static $columns = ['artifactBytes', 'auditAfter', 'auditFrom', 'auditSeen', 'dirty', 'enabled', 'nextSeq', 'repo', 'seed', 'slug', 'version'] as const
+  $columns = MissionSchema.$columns
+  @column()
+  declare artifactBytes: bigint | number
+  @column()
+  declare auditAfter: string | null
+  @column()
+  declare auditFrom: bigint | number | null
+  @column()
+  declare auditSeen: string | null
+  @column()
+  declare dirty: boolean
+  @column()
+  declare enabled: boolean
+  @column()
+  declare nextSeq: bigint | number
+  @column()
+  declare repo: string
+  @column()
+  declare seed: string
+  @column({ isPrimary: true })
+  declare slug: string
+  @column()
+  declare version: number
+}
+
+export class ModerationEventSchema extends BaseModel {
+  static $columns = ['action', 'actor', 'createdAt', 'id', 'mission', 'oid', 'owner', 'reason'] as const
+  $columns = ModerationEventSchema.$columns
+  @column()
+  declare action: string
+  @column()
+  declare actor: number
+  @column.dateTime({ autoCreate: true })
+  declare createdAt: DateTime
+  @column({ isPrimary: true })
+  declare id: bigint | number
+  @column()
+  declare mission: string
+  @column()
+  declare oid: string | null
+  @column()
+  declare owner: number | null
+  @column()
+  declare reason: string
+}
+
+export class MosaicSchema extends BaseModel {
+  static $columns = ['matchedLines', 'mission', 'oid'] as const
+  $columns = MosaicSchema.$columns
+  @column()
+  declare matchedLines: number
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare oid: string
+}
+
+export class OwnerSchema extends BaseModel {
+  static $columns = ['handle', 'id', 'moderator', 'suspended', 'verifiedAt'] as const
+  $columns = OwnerSchema.$columns
+  @column()
+  declare handle: string
+  @column({ isPrimary: true })
+  declare id: number
+  @column()
+  declare moderator: boolean
+  @column()
+  declare suspended: boolean
+  @column.dateTime()
+  declare verifiedAt: DateTime
+}
+
+export class PublicationSchema extends BaseModel {
+  static $columns = ['action', 'admittedAt', 'agent', 'attempt', 'base', 'bytes', 'createdAt', 'error', 'expiresAt', 'fingerprint', 'generation', 'id', 'mission', 'oid', 'owner', 'publishedAt', 'receipt', 'ref', 'requestKey', 'retryAt', 'state', 'submission', 'tree'] as const
+  $columns = PublicationSchema.$columns
+  @column()
+  declare action: string
+  @column.dateTime()
+  declare admittedAt: DateTime | null
+  @column()
+  declare agent: string
+  @column()
+  declare attempt: string
+  @column()
+  declare base: string
+  @column()
+  declare bytes: number | null
+  @column.dateTime({ autoCreate: true })
+  declare createdAt: DateTime
+  @column()
+  declare error: string | null
+  @column.dateTime()
+  declare expiresAt: DateTime
+  @column()
+  declare fingerprint: string
+  @column()
+  declare generation: number
+  @column()
+  declare id: string
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare oid: string
+  @column()
+  declare owner: number
+  @column.dateTime()
+  declare publishedAt: DateTime | null
+  @column()
+  declare receipt: Record<string, unknown> | null
+  @column()
+  declare ref: string
+  @column()
+  declare requestKey: string
+  @column.dateTime()
+  declare retryAt: DateTime
+  @column()
+  declare state: string
+  @column()
+  declare submission: Record<string, unknown> | null
+  @column()
+  declare tree: string | null
+}
+
+export class RateLimitSchema extends BaseModel {
+  static $columns = ['expire', 'key', 'points'] as const
+  $columns = RateLimitSchema.$columns
+  @column()
+  declare expire: bigint | number | null
+  @column({ isPrimary: true })
+  declare key: string
+  @column()
+  declare points: number
+}
+
+export class TaskInputSchema extends BaseModel {
+  static $columns = ['mission', 'oid', 'task'] as const
+  $columns = TaskInputSchema.$columns
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare oid: string
+  @column()
+  declare task: string
+}
+
+export class TaskSlotSchema extends BaseModel {
+  static $columns = ['attempt', 'completedBy', 'expiresAt', 'generation', 'mission', 'ordinal', 'task'] as const
+  $columns = TaskSlotSchema.$columns
+  @column()
+  declare attempt: string | null
+  @column()
+  declare completedBy: number | null
+  @column.dateTime()
+  declare expiresAt: DateTime | null
+  @column()
+  declare generation: number
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare ordinal: number
+  @column()
+  declare task: string
+}
+
+export class TaskSchema extends BaseModel {
+  static $columns = ['createdAt', 'dedupe', 'goal', 'id', 'mission', 'origin', 'output', 'owner', 'rule', 'scope', 'status'] as const
+  $columns = TaskSchema.$columns
+  @column.dateTime({ autoCreate: true })
+  declare createdAt: DateTime
+  @column()
+  declare dedupe: string
+  @column()
+  declare goal: string
+  @column()
+  declare id: string
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare origin: string
+  @column()
+  declare output: string
+  @column()
+  declare owner: number | null
+  @column()
+  declare rule: string
+  @column()
+  declare scope: string
+  @column()
+  declare status: string
+}
+
+export class TrackSchema extends BaseModel {
+  static $columns = ['dataset', 'detections', 'mission', 'oid'] as const
+  $columns = TrackSchema.$columns
+  @column()
+  declare dataset: string
+  @column()
+  declare detections: string
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare oid: string
+}
+
 export class UserSchema extends BaseModel {
   static $columns = ['createdAt', 'email', 'fullName', 'id', 'password', 'updatedAt'] as const
   $columns = UserSchema.$columns

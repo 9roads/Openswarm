@@ -1,1 +1,104 @@
 @import 'tailwindcss' source('../');
+
+@layer base {
+  body {
+    @apply bg-slate-950 antialiased;
+  }
+  button,
+  summary {
+    @apply cursor-pointer;
+  }
+  a,
+  button {
+    @apply transition-colors;
+  }
+  a:hover {
+    @apply text-teal-200;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-4 outline-teal-300;
+  }
+  label {
+    @apply block text-sm text-slate-300;
+  }
+  dt {
+    @apply text-sm text-slate-400;
+  }
+  dd {
+    @apply mt-1 font-mono text-2xl tracking-tight text-teal-300;
+  }
+  code {
+    @apply break-all text-teal-300;
+  }
+  p,
+  .edge {
+    overflow-wrap: anywhere;
+  }
+}
+
+@layer components {
+  .page-title {
+    @apply mt-2 mb-3 text-4xl font-semibold tracking-tight sm:text-5xl;
+  }
+  .eyebrow {
+    @apply font-mono text-xs tracking-widest text-teal-300 uppercase;
+  }
+  .section-title {
+    @apply text-lg font-semibold tracking-tight;
+  }
+  .mission-card {
+    @apply overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/50 text-teal-300 hover:border-teal-300/60;
+  }
+  .mission-card h2 {
+    @apply my-2 flex justify-between text-3xl font-semibold tracking-tight text-slate-100;
+  }
+  .mission-card h2 span {
+    @apply text-teal-300;
+  }
+  .mission-card h2 + p {
+    @apply leading-6 text-slate-400;
+  }
+  .panel {
+    @apply rounded-2xl border border-slate-800 bg-slate-900/60;
+  }
+  .research-grid {
+    @apply grid grid-cols-1 items-start gap-5 md:grid-cols-[minmax(230px,1fr)_minmax(0,2fr)] xl:grid-cols-[minmax(255px,1fr)_minmax(0,2fr)_minmax(245px,0.94fr)];
+  }
+  .record {
+    @apply block border-t border-slate-800 px-5 py-4 hover:bg-slate-800/50;
+  }
+  .record.selected {
+    @apply bg-teal-300/5 shadow-[inset_3px_0_0_currentColor] text-teal-300;
+  }
+  .record.selected p {
+    @apply text-slate-100;
+  }
+  .primary {
+    @apply inline-flex items-center justify-center rounded-lg bg-teal-300 px-4 py-2.5 text-sm font-medium text-slate-950 hover:bg-teal-200 disabled:opacity-50;
+  }
+  .secondary {
+    @apply inline-flex items-center rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-medium hover:border-teal-300 hover:text-teal-300;
+  }
+  .success,
+  .muted {
+    @apply inline-flex rounded-md px-2 py-1 font-mono text-xs;
+  }
+  .success {
+    @apply bg-teal-300/10 text-teal-300;
+  }
+  .muted {
+    @apply bg-slate-800 text-slate-300;
+  }
+  .input {
+    @apply block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-400;
+  }
+  .notice {
+    @apply my-4 rounded-lg border border-teal-300/20 bg-teal-300/5 p-4 text-sm leading-6 break-all whitespace-pre-wrap text-teal-200;
+  }
+  .edge {
+    @apply flex items-baseline gap-4 py-1.5 text-sm leading-6 text-slate-300;
+  }
+  .edge code {
+    @apply shrink-0;
+  }
+}

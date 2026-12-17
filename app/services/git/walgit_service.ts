@@ -1,0 +1,59 @@
+import { createHmac } from 'node:crypto'
+import swarm from '#config/swarm'
+import { limits, reference } from '#lib/protocol'
+import { readbackValidator } from '#validators/reconciliation'
+import type Mission from '#models/mission'
+import type { Publication } from '#types/swarm'
+
+export default class WalgitService {
+  ticket(mission: Mission, p: Publication, files: string[]) {
+    const data = Buffer.from(
+      JSON.stringify({
+        aud: 'walgit:create',
+        repo: mission.repo,
+        actor: p.owner,
+        agent: p.agent,
+        push: p.id,
+        base: p.base,
+        baseRef: reference(p.base, mission.seed),
+        tip: p.oid,
+        destination: p.ref,
+        attempt: p.attempt,
+        generation: p.generation,
+        action: p.action,
+        exp: Math.floor(p.expires_at.getTime() / 1000),
+        files,
+        ...limits,
+      })
+    ).toString('base64url')
+    return data + '.' + createHmac('sha256', swarm.keys.ticket).update(data).digest('base64url')
+  }
+
+  async request<T>(path: string, input: Record<string, unknown>): Promise<T> {
+    const body = JSON.stringify(input)
+    const time = String(Math.floor(Date.now() / 1000))
+    const signature = createHmac('sha256', swarm.keys.rpc)
+      .update([time, path, body].join('\n'))
+      .digest('hex')
+    const response = await fetch(swarm.internal + path, {
+      method: 'POST',
+      body,
+      redirect: 'error',
+      signal: AbortSignal.timeout(path === '/_swarm/maintain' ? 90000 : 15000),
+      headers: {
+        'content-type': 'application/json',
+        'x-swarm-time': time,
+        'x-swarm-signature': signature,
+      },
+    })
+    if (!response.ok) throw new Error(`WalGit ${path} returned ${response.status}`)
+    return response.json() as Promise<T>
+  }
+
+  async ref(repo: string, ref: string): Promise<string | null> {
+    const raw = await this.request<unknown>('/_swarm/ref', { repo, ref })
+    const result = await readbackValidator.validate(raw)
+    if (result.repo !== repo || result.ref !== ref) throw new Error('Invalid readback')
+    return result.oid
+  }
+}

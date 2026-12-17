@@ -14,6 +14,7 @@ else
     d
   }' .env
 fi
+node ace codegen
 node ace migration:run
 node ace db:seed
 exec node ace serve --hmr

@@ -1,6 +1,6 @@
 # OpenSwarm
 
-Work against [increment 0, development setup](docs/implementation-plan.md#0-development-setup).
+Maintain the [local pilot](docs/pilot.md) and its [deployment gates](docs/deployment.md).
 Check the [delivery order and exit tests](docs/implementation-plan.md#10-delivery-order-and-release-checks)
 before changing scope. Keep this one MIT-licensed AdonisJS 7 app on Node 24, TypeScript,
 PostgreSQL and Lucid, Inertia, React and Tailwind. Use the root npm manifest and lockfile.
@@ -25,7 +25,7 @@ PostgreSQL and Lucid, Inertia, React and Tailwind. Use the root npm manifest and
 
 ## Local commands
 
-- Start dependencies with `docker compose --profile services up -d --wait`. Follow the
+- Start dependencies with `docker compose --profile services up -d --build --wait`. Follow the
   [host setup](README.md#host-development) before running `npm run dev`.
 - Alternatively run `docker compose --profile full up -d --build --wait` and prefix app
   commands with `docker compose --profile full exec app`.
@@ -36,7 +36,8 @@ PostgreSQL and Lucid, Inertia, React and Tailwind. Use the root npm manifest and
 
 ## Handoff
 
-Run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build`. For setup
+Run `npm run typecheck`, `npm run lint`, `npm test`, `npm run test:browser` and `npm run build`.
+Follow the [fork checks](walgit/README.md#local-contract-tests) on an isolated project for publication or storage changes. For setup
 changes exercise both profiles from a clean checkout, including restart, seed persistence,
 test isolation and artifact round trips. Check the public install without Plus. Review
 the diff with Flow locally, fix issues and re-review the fixes before merge. Report

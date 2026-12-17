@@ -1,0 +1,313 @@
+import { test } from '@japa/runner'
+import db from '@adonisjs/lucid/services/db'
+import app from '@adonisjs/core/services/app'
+import Pilot, { api, seed } from '#tests/helpers/pilot'
+import ReconciliationService from '#services/git/reconciliation_service'
+
+test.group('Git recovery and the signed inbox', (group) => {
+  group.each.setup(async ({ context }) => {
+    context.pilot = new Pilot(context.client)
+    return context.pilot.setup()
+  })
+
+  test('timeouts, admission without a ref and acknowledgement loss retain one receipt', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const { data, confirm, input } = await f.grant(token, { complete: true })
+    const requested = await f.request(confirm, token, {})
+    requested.assertStatus(202)
+    requested.assertBodyContains({ state: 'requested', retry: 'push_same_tip' })
+    const status = await f.request(requested.body().status, token)
+    status.assertStatus(200)
+    status.assertBodyContains({ state: 'requested', id: data.push })
+    const ok = await f.admit(data)
+    ok.assertStatus(200)
+    f.repo.unavailable = true
+    const uncertain = await f.request(confirm, token, {})
+    uncertain.assertStatus(202)
+    uncertain.assertBodyContains({ state: 'admitted', retry: 'confirm' })
+    f.repo.unavailable = false
+    const missing = await f.request(confirm, token, {})
+    missing.assertStatus(202)
+    missing.assertBodyContains({ state: 'admitted', retry: 'push_same_tip' })
+    await db.from('publications').update({ expires_at: new Date(0) })
+    const expired = await f.admit(data)
+    expired.assertStatus(403)
+    const retry = await f.request(api + '/pushes', token, input)
+    retry.assertStatus(200)
+    assert.equal(retry.body().id, data.push)
+    const admitted = await f.admit(data)
+    admitted.assertStatus(200)
+    f.store(data)
+    // The client dies between durable ref creation and confirmation.
+    await db.from('publications').update({ retry_at: new Date(0) })
+    const reconcile = await f.internal('/internal/reconcile', { audit: true })
+    reconcile.assertStatus(200)
+    const saved = await f.request(api + '/pushes/' + data.push, token)
+    saved.assertBodyContains({ state: 'published', completion: 'completed' })
+    const repeat = await f.request(api + '/pushes', token, input)
+    assert.deepEqual(repeat.body(), saved.body())
+    const replay = await f.request(confirm, token, {})
+    assert.deepEqual(replay.body(), saved.body())
+    assert.lengthOf(await db.from('mission_events').where('type', 'published'), 1)
+    assert.lengthOf(await db.from('mission_events').where('type', 'completed'), 1)
+  })
+
+  test('out-of-order redelivery and a retention gap replay the same finalizer', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const { data } = await f.grant(token)
+    const approval = await f.admit(data)
+    approval.assertStatus(200)
+    f.store(data)
+    const event = f.event(data, '20')
+    const first = {
+      ...event,
+      ref_name: 'refs/heads/main',
+      new: seed,
+      correlation_id: 'bootstrap',
+      _walgit: { ...event._walgit, seq: '1' },
+    }
+    const path = '/internal/git/events'
+    const forged = await f.client.post(path).json([event])
+    forged.assertStatus(401)
+    const notScheduler = await f.client.post('/internal/reconcile').json({ audit: true })
+    notScheduler.assertStatus(401)
+    const accepted = await f.internal(path, [event, first, event])
+    accepted.assertStatus(204)
+    const replay = await f.internal(path, [first, event])
+    replay.assertStatus(204)
+    assert.lengthOf(await db.from('git_events'), 2)
+    f.repo.events = [event, first]
+    f.repo.gap = [2, 18]
+    const recovery = await app.container.make(ReconciliationService)
+    const result = await recovery.reconcile(await f.mission())
+    assert.isTrue(f.repo.audited)
+    assert.equal(result.published, 1)
+    assert.equal(result.conflicts, 0)
+    assert.deepEqual(result.audit?.issues, [])
+    const again = await recovery.reconcile(await f.mission())
+    assert.equal(again.published, 0)
+    assert.lengthOf(await db.from('git_events').where('state', 'processed'), 2)
+    assert.lengthOf(await db.from('mission_events').where('type', 'published'), 1)
+  })
+
+  test('a different stored OID is held without overwriting Git or crediting the applicant', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const { data, confirm } = await f.grant(token)
+    const admission = await f.admit(data)
+    admission.assertStatus(200)
+    const ref = f.store(data)
+    const actual = 'e'.repeat(40)
+    f.repo.refs.set(data.repo + '/' + ref, actual)
+    const conflict = await f.request(confirm, token, {})
+    conflict.assertStatus(409)
+    conflict.assertBodyContains({ state: 'held', error: 'ref_conflict' })
+    assert.equal(await f.repo.ref(data.repo, ref), actual)
+    assert.lengthOf(await db.from('evaluations'), 0)
+    assert.lengthOf(await db.from('git_conflicts'), 1)
+    const unknown = await f.grant(token)
+    f.store(unknown.data)
+    const unowned = await f.request(unknown.confirm, token, {})
+    unowned.assertStatus(409)
+    unowned.assertBodyContains({ state: 'unattributed' })
+    assert.lengthOf(await db.from('git_conflicts'), 2)
+    assert.lengthOf(await db.from('publications').where('state', 'published'), 0)
+  })
+
+  test('an interrupted gap audit resumes and suppresses a previously credited missing ref', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const { data, confirm } = await f.grant(token)
+    await f.publish(token, data)
+    f.repo.refs.delete(data.repo + '/refs/swarm/c/' + data.tip)
+    const recovery = await app.container.make(ReconciliationService)
+    f.repo.gap = [1, 19]
+    f.repo.unavailable = true
+    const mission = await f.mission()
+    await assert.rejects(() => recovery.reconcile(mission), /Simulated read timeout/)
+    f.repo.gap = undefined
+    f.repo.unavailable = false
+    const result = await recovery.reconcile(await f.mission())
+    assert.lengthOf(result.audit!.issues, 1)
+    const restored = await f.mission()
+    assert.isNull(restored.auditFrom)
+    const held = await f.request(confirm, token, {})
+    held.assertStatus(409)
+    held.assertBodyContains({ state: 'held', error: 'ref_conflict' })
+    const row = await db.from('publications').where('id', data.push).firstOrFail()
+    assert.equal(row.receipt.state, 'published')
+    const hidden = await f.request(api + '/contributions/' + data.tip, token)
+    hidden.assertStatus(404)
+    await recovery.reconcile(await f.mission(), true)
+    assert.lengthOf(await db.from('mission_events').where('type', 'conflict'), 1)
+  })
+
+  test('a changed root disables only the affected mission', async ({ pilot: f, assert }) => {
+    const mission = await f.mission()
+    f.repo.refs.set(mission.repo + '/refs/heads/main', 'e'.repeat(40))
+    const recovery = await app.container.make(ReconciliationService)
+    await assert.rejects(() => recovery.reconcile(mission, true), /Divergent seed/)
+    const enabled = await db.from('missions').where('enabled', true)
+    assert.deepEqual(
+      enabled.map((m) => m.slug),
+      ['mosaic']
+    )
+  })
+
+  test('an unavailable bridge returns 503 while other missions make progress', async ({
+    pilot: f,
+    assert,
+  }) => {
+    f.repo.paused = 'test/tracklets'
+    const result = await f.internal('/internal/reconcile', {})
+    result.assertStatus(503)
+    assert.deepEqual(
+      result.body().results.map((r: { mission: string; bridge: boolean }) => [r.mission, r.bridge]),
+      [
+        ['mosaic', true],
+        ['tracklets', false],
+      ]
+    )
+    await db.from('missions').where({ slug: 'tracklets' }).update({ enabled: false })
+    const enabled = await f.internal('/internal/reconcile', { audit: true })
+    enabled.assertStatus(200)
+    assert.lengthOf(enabled.body().results, 1)
+    assert.equal(enabled.body().results[0].mission, 'mosaic')
+  })
+
+  test('an invalid audit page cannot advance a durable WAL cursor', async ({
+    pilot: f,
+    assert,
+  }) => {
+    f.repo.auditPage = { through: 21, head: 20 }
+    const failed = await f.internal('/internal/reconcile', { audit: true })
+    failed.assertStatus(503)
+    const interrupted = await f.mission()
+    assert.equal(Number(interrupted.auditFrom), 1)
+    f.repo.auditPage = { through: 10, head: 20 }
+    const retry = await f.internal('/internal/reconcile', {})
+    retry.assertStatus(200)
+    const halfway = await f.mission()
+    assert.equal(Number(halfway.auditFrom), 11)
+    assert.equal(halfway.auditAfter, '~')
+    assert.equal(halfway.auditSeen, '~')
+    f.repo.auditPage = { through: 8, head: 20 }
+    const regression = await f.internal('/internal/reconcile', {})
+    regression.assertStatus(503)
+    const unchanged = await f.mission()
+    assert.equal(Number(unchanged.auditFrom), 11)
+    f.repo.auditPage = undefined
+    const next = await f.internal('/internal/reconcile', {})
+    next.assertStatus(200)
+    const complete = await f.mission()
+    assert.isNull(complete.auditFrom)
+    assert.isNull(complete.auditAfter)
+    assert.isNull(complete.auditSeen)
+  })
+
+  test('a signed batch containing a {reason} repository is rejected as a unit')
+    .with([
+      { reason: 'disabled', repo: 'test/mosaic' },
+      { reason: 'missing', repo: 'test/unlisted' },
+    ])
+    .run(async ({ pilot: f, assert }, { repo }) => {
+      const { token } = await f.user()
+      const { data } = await f.grant(token)
+      const event = f.event(data)
+      await db.from('missions').where('slug', 'mosaic').update({ enabled: false })
+      const rejected = await f.internal('/internal/git/events', [event, { ...event, repo }])
+      rejected.assertStatus(404)
+      assert.isEmpty(await db.from('git_events'))
+      const sweep = await f.internal('/internal/reconcile', {})
+      sweep.assertStatus(200)
+      assert.equal(sweep.body().results[0].events, 0)
+    })
+
+  test('a signed Git event rejects {reason} in a correlation ID')
+    .with([
+      { reason: 'control characters', value: 'x\nline' },
+      { reason: 'a lone surrogate', value: '\udffe' },
+    ])
+    .run(async ({ pilot: f, assert }, { value }) => {
+      const { token } = await f.user()
+      const { data } = await f.grant(token)
+      const rejected = await f.internal('/internal/git/events', [
+        { ...f.event(data), correlation_id: value },
+      ])
+      rejected.assertStatus(422)
+      assert.isEmpty(await db.from('git_events'))
+    })
+
+  test('a repeated mismatch for the same ref creates a single conflict', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const { data } = await f.grant(token)
+    const received = await f.internal('/internal/git/events', [
+      f.event(data, '5'),
+      f.event(data, '6'),
+    ])
+    received.assertStatus(204)
+    const sweep = await f.internal('/internal/reconcile', {})
+    sweep.assertStatus(200)
+    assert.lengthOf(await db.from('git_conflicts').where({ mission: 'tracklets' }), 1)
+    assert.lengthOf(await db.from('git_events').where('state', 'held'), 2)
+    assert.isEmpty(await db.from('evaluations'))
+  })
+
+  test('a bad audit page with {reason} preserves the two cursors')
+    .with([
+      { reason: 'a string sequence', patch: { through: '10' } },
+      { reason: 'a negative head', patch: { head: -1 } },
+      { reason: 'a malformed name', patch: { refs: [{ name: 'HEAD', oid: seed }] } },
+      { reason: 'a malformed OID', patch: { refs: [{ name: 'refs/heads/main', oid: '123' }] } },
+      {
+        reason: 'repeated refs',
+        patch: { refs: Array(2).fill({ name: 'refs/heads/main', oid: seed }) },
+      },
+      {
+        reason: 'unordered refs',
+        patch: {
+          refs: [
+            { name: 'refs/swarm/c/' + seed, oid: seed },
+            { name: 'refs/heads/main', oid: seed },
+          ],
+        },
+      },
+      {
+        reason: 'too many refs',
+        patch: {
+          refs: Array.from({ length: 101 }, (_, i) => ({
+            name: 'refs/swarm/c/' + i.toString(16).padStart(40, '0'),
+            oid: seed,
+          })),
+        },
+      },
+    ])
+    .run(async ({ pilot: f, assert }, { patch }) => {
+      f.repo.auditPage = patch
+      const failed = await f.internal('/internal/reconcile', { audit: true })
+      failed.assertStatus(503)
+      const interrupted = await f.mission()
+      assert.equal(Number(interrupted.auditFrom), 1)
+      assert.isNull(interrupted.auditAfter)
+      assert.isNull(interrupted.auditSeen)
+      assert.isEmpty(await db.from('git_conflicts'))
+      f.repo.auditPage = undefined
+      const retry = await f.internal('/internal/reconcile', {})
+      retry.assertStatus(200)
+      const recovered = await f.mission()
+      assert.isNull(recovered.auditFrom)
+    })
+})

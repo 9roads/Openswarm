@@ -1,0 +1,55 @@
+name: OpenSwarm contracts
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      COMPOSE_PROJECT_NAME: openswarm-check-ci
+      SWARM_APP_URL: http://app:3333
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - name: Check the public install and compiled application
+        run: |
+          npm ci
+          cp .env.example .env
+          node ace generate:key
+          npm run typecheck
+          npm run lint
+          npm run build
+          npx playwright install --with-deps chromium --only-shell
+      - name: Compile the overlay and test the upstream server
+        run: |
+          docker compose --profile full build --build-arg CONTRACT_TESTS=1 walgit
+          docker compose --profile full build app
+          docker compose --profile full up -d --wait --no-build
+          docker compose --profile full exec -T walgit sh /usr/local/share/check-sandbox.sh
+      - name: Exercise PostgreSQL, emulator, browser and restart
+        run: |
+          sh scripts/check-local.sh full
+          npm run test:browser
+          node scripts/check_device.mjs
+      - name: Exercise stock Git, interrupted uploads and recovery
+        run: node scripts/check_pilot.mjs
+      - name: Restore a backup and repair projections in an isolated database
+        run: node scripts/check_restore.mjs
+      - name: Measure scoped discovery with distinct ref populations
+        run: node scripts/check_refs.mjs
+      - name: Clean up disposable services
+        if: always()
+        run: docker compose --profile full down --volumes

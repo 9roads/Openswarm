@@ -1,4 +1,5 @@
 import './css/app.css'
+import Workspace from '~/layouts/workspace'
 import { client } from './client'
 import { createRoot } from 'react-dom/client'
 import { TuyauProvider } from '@adonisjs/inertia/react'
@@ -14,6 +15,7 @@ createInertiaApp({
       `./pages/${name}.tsx`,
       import.meta.glob<{ default: ResolvedComponent }>('./pages/**/*.tsx')
     )
+    if (!name.startsWith('errors/')) page.default.layout ??= [Workspace]
     return page.default
   },
   setup({ el, App, props }) {

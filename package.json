@@ -1,6 +1,6 @@
 {
   "name": "openswarm",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -11,12 +11,14 @@
     "start": "node bin/server.js",
     "build": "node ace build",
     "dev": "node ace serve --hmr",
-    "test": "node ace test",
+    "test": "node ace test unit functional",
     "lint": "eslint .",
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit && tsc --noEmit --project inertia/tsconfig.json",
     "flow:setup": "sh scripts/setup-flow.sh",
-    "pretypecheck": "node ace codegen"
+    "pretypecheck": "node ace codegen",
+    "test:browser": "node ace test browser",
+    "prebuild": "node ace codegen"
   },
   "imports": {
     "#controllers/*": "./app/controllers/*.js",
@@ -36,7 +38,10 @@
     "#database/*": "./database/*.js",
     "#tests/*": "./tests/*.js",
     "#start/*": "./start/*.js",
-    "#config/*": "./config/*.js"
+    "#config/*": "./config/*.js",
+    "#missions/*": "./missions/*.js",
+    "#lib/*": "./lib/*.js",
+    "#types/*": "./types/*.js"
   },
   "devDependencies": {
     "@adonisjs/assembler": "^8.6.0",
@@ -61,6 +66,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "hot-hook": "^1.1.0",
     "pino-pretty": "^13.2.0",
+    "playwright": "^1.66.0",
     "prettier": "^3.10.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
@@ -75,16 +81,20 @@
     "@adonisjs/cors": "^3.0.1",
     "@adonisjs/http-server": "^9.4.0",
     "@adonisjs/inertia": "^5.0.6",
+    "@adonisjs/limiter": "^3.1.0",
     "@adonisjs/lucid": "^22.5.0",
     "@adonisjs/session": "^8.4.0",
     "@adonisjs/shield": "^9.0.1",
     "@adonisjs/static": "^2.0.2",
     "@adonisjs/vite": "^6.0.4",
+    "@google-cloud/storage": "^9.1.0",
     "@inertiajs/core": "^3.11.0",
     "@inertiajs/react": "^3.11.0",
     "@tuyau/core": "^1.3.1",
     "@vinejs/vine": "^4.4.0",
     "edge.js": "^6.5.1",
+    "google-auth-library": "^11.4.1",
+    "jsonc-parser": "^3.3.1",
     "luxon": "^3.7.2",
     "pg": "^8.23.1",
     "react": "^19.3.1",
@@ -107,5 +117,8 @@
     "esbuild": true,
     "fsevents": true
   },
-  "prettier": "@adonisjs/prettier-config"
+  "prettier": "@adonisjs/prettier-config",
+  "bin": {
+    "git-swarm": "./build/cli/git_swarm.js"
+  }
 }

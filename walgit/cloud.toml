@@ -1,0 +1,21 @@
+[server]
+listen = "0.0.0.0:8080"
+auto_create_on_push = false
+roles = ["serve", "events"]
+
+[server.auth]
+mode = "token"
+anonymous_read = true
+tokens = [{ principal = "reader", token_env = "WALGIT_READ_TOKEN", write = false }]
+
+[store]
+backend = "gcs"
+
+[cache]
+dir = "/var/lib/walgit"
+
+[events]
+sweep_interval = "0s"
+
+[refs]
+advertise = ["refs/heads/*", "refs/tags/*", "refs/swarm/c/*"]

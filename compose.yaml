@@ -36,26 +36,32 @@ services:
 
   walgit:
     <<: *shared
-    image: openswarm-walgit:80e9a20
+    image: openswarm-walgit:swarm
     pull_policy: never
     build:
-      context: https://github.com/tobi/walgit.git#80e9a20b29e29aefd16a4dae6f8e274cce85cca5
-      dockerfile: Containerfile
-      args:
-        WALGIT_BUILD_SHA: 80e9a20b29e29aefd16a4dae6f8e274cce85cca5
+      context: ./walgit
+      additional_contexts:
+        upstream: https://github.com/tobi/walgit.git#80e9a20b29e29aefd16a4dae6f8e274cce85cca5
     depends_on:
       rustfs:
         condition: service_healthy
     environment:
       AWS_ACCESS_KEY_ID: openswarm-local
       AWS_SECRET_ACCESS_KEY: local-object-store
-      WALGIT_LOCAL_TOKEN: local-only-tracklets-bootstrap
+      SWARM_APP_URL: ${SWARM_APP_URL:-http://host.docker.internal:3333}
+      SWARM_ADMISSION_KEY: development-only-admission-change-before-launch
+      SWARM_RPC_KEY: development-only-rpc-change-before-launch
+      SWARM_TICKET_KEY: development-only-ticket-change-before-launch
+      WALGIT__EVENTS__WEBHOOK_SECRET: development-only-events-change-before-launch
     ports: ['127.0.0.1:58080:8080']
     entrypoint: [tini, --, sh, /start.sh]
     volumes:
       - ./docker/walgit.toml:/etc/walgit/walgit.toml:ro
       - ./docker/walgit.sh:/start.sh:ro
-      - ./missions/tracklets/fixtures:/seed:ro
+      - ./scripts/make-seeds.sh:/make-seeds.sh:ro
+      - ./missions/tracklets/fixtures:/seeds/tracklets/fixtures:ro
+      - ./missions/mosaic/fixtures:/seeds/mosaic/fixtures:ro
+      - ./walgit/policy.json:/policy.json:ro
       - git-cache:/var/lib/walgit
     healthcheck:
       <<: *health
@@ -66,7 +72,7 @@ services:
     image: fsouza/fake-gcs-server@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef
     entrypoint: [sh, -ec]
     command:
-      - mkdir -p /storage/openswarm-artifacts && exec /bin/fake-gcs-server -scheme http -port 4443 -filesystem-root /storage
+      - mkdir -p /storage/openswarm-artifacts /storage/openswarm-artifacts-test && exec /bin/fake-gcs-server -scheme http -port 4443 -filesystem-root /storage
     ports: ['127.0.0.1:54443:4443']
     volumes: ['artifacts:/storage']
     healthcheck:
@@ -90,6 +96,8 @@ services:
       HOST: 0.0.0.0
       DB_HOST: postgres
       DB_PORT: 5432
+      WALGIT_INTERNAL_URL: http://walgit:8080
+      SWARM_ARTIFACT_EMULATOR: http://gcs:4443
       VITE_HMR_PORT: 24678
     ports:
       - '127.0.0.1:3333:3333'
@@ -97,6 +105,8 @@ services:
     volumes:
       - app-state:/app/tmp
       - ./app:/app/app:ro
+      - ./lib:/app/lib:ro
+      - ./types:/app/types:ro
       - ./config:/app/config:ro
       - ./database/migrations:/app/database/migrations:ro
       - ./database/seeders:/app/database/seeders:ro
@@ -108,7 +118,13 @@ services:
       - ./tests:/app/tests:ro
     healthcheck:
       <<: *health
-      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3333/readyz').then(r => process.exit(r.ok ? 0 : 1))"]
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3333/readyz').then(r => process.exit(r.ok ? 0 : 1))",
+        ]
 
 volumes:
   app-state:

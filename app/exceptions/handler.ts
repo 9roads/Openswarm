@@ -1,13 +1,20 @@
 import app from '@adonisjs/core/services/app'
 import { type HttpContext, ExceptionHandler } from '@adonisjs/core/http'
-import type { StatusPageRange, StatusPageRenderer } from '@adonisjs/core/types/http'
+import type { HttpError, StatusPageRange, StatusPageRenderer } from '@adonisjs/core/types/http'
 
 export default class HttpExceptionHandler extends ExceptionHandler {
+  override renderError(error: HttpError, ctx: HttpContext) {
+    // Driver errors can contain SQL, bound values or storage URLs.
+    if (error.status >= 500 && !app.inDev)
+      return super.renderError({ status: error.status, message: 'Internal server error' }, ctx)
+    return super.renderError(error, ctx)
+  }
+
   /**
    * In debug mode, the exception handler will display verbose errors
    * with pretty printed stack traces.
    */
-  protected debug = !app.inProduction
+  protected debug = app.inDev
 
   /**
    * Status pages are used to display a custom HTML pages for certain error

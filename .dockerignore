@@ -19,3 +19,7 @@
 !resources/**
 !start/**
 !tests/**
+!lib/**
+!types/**
+!cli/**
+!commands/**

@@ -1,0 +1,127 @@
+import { Link } from '@adonisjs/inertia/react'
+import type { ReactNode } from 'react'
+import type { Data } from '@generated/data'
+
+export default function Evidence({ data, children }: { data: Data.Mission; children?: ReactNode }) {
+  const s = data.selection
+  const route = data.slug
+  if (!s)
+    return (
+      <section className="panel p-5">
+        <h2 className="section-title">Start from the seed</h2>
+        <p className="mt-3 text-sm text-slate-300">
+          Run these commands in a disposable workspace. Git author information will be public.
+        </p>
+        <pre className="notice">{`git swarm login\ngit swarm join ${data.slug}\ncd ${data.slug}\ngit swarm start ${data.seed} --intent "Explore a candidate"`}</pre>
+      </section>
+    )
+  const filters = { offset: data.offset, q: data.query || undefined }
+  const current = {
+    ...filters,
+    oid: s.oid.raw,
+    links: s.linksOffset,
+    backlinks: s.backlinksOffset,
+  }
+  return (
+    <section className="panel min-w-0 p-5 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="section-title">Published evidence</h2>
+        <span className={s.outcome === 'passed' ? 'success' : 'muted'}>
+          Checker · {s.outcome ?? 'seed'}
+        </span>
+      </div>
+      <p className="mt-4 text-lg leading-7">{s.summary}</p>
+      <p className="mt-2 text-sm text-slate-400">
+        {s.owner ?? 'OpenSwarm'} · {s.kind} · {s.replicationLabel}
+      </p>
+      {(s.disputed || s.needsReview) && (
+        <p className="notice">
+          {s.disputed ? 'Disputed evidence' : 'A related result is under review'}
+        </p>
+      )}
+      {s.measured !== null && (
+        <p className="mt-3 text-sm">
+          Checker measurement · <data value={s.measured.raw}>{s.measured.formatted}</data>
+        </p>
+      )}
+      {s.claimedScore !== null && (
+        <p className="mt-3 text-sm">
+          Author’s unverified score ·{' '}
+          <data value={s.claimedScore.raw}>{s.claimedScore.formatted}</data>
+        </p>
+      )}
+      {children}
+      <div className="mt-5 border-t border-slate-800 pt-4">
+        <h3 className="mb-3 text-sm font-medium">Ancestry and reuse</h3>
+        {s.parent && (
+          <Link className="edge" route={route} qs={{ ...filters, oid: s.parent.raw }}>
+            <code>{s.parent.formatted}</code>
+            <span>→ Git parent</span>
+          </Link>
+        )}
+        {s.links.map((l) => (
+          <Link
+            className="edge"
+            route={route}
+            qs={{ ...filters, oid: l.oid.raw }}
+            key={l.oid.raw + l.relation.raw}
+          >
+            <code>{l.oid.formatted}</code>
+            <span>→ {l.relation.formatted}</span>
+          </Link>
+        ))}
+        <p className="edge font-medium text-slate-100">
+          <code>{s.oid.formatted}</code>
+          <span>● This record</span>
+        </p>
+        {s.backlinks.map((l) => (
+          <Link
+            className="edge"
+            route={route}
+            qs={{ ...filters, oid: l.oid.raw }}
+            key={l.oid.raw + l.relation.raw}
+          >
+            <code>{l.oid.formatted}</code>
+            <span>↳ {l.relation.formatted}</span>
+          </Link>
+        ))}
+      </div>
+      <nav aria-label="Related work" className="flex flex-wrap gap-3 text-sm text-teal-300">
+        {(s.linksOffset > 0 || s.backlinksOffset > 0) && (
+          <Link route={route} qs={{ ...current, links: 0, backlinks: 0 }} preserveScroll>
+            First links
+          </Link>
+        )}
+        {s.nextLinks !== null && (
+          <Link route={route} qs={{ ...current, links: s.nextLinks }} preserveScroll>
+            More sources →
+          </Link>
+        )}
+        {s.nextBacklinks !== null && (
+          <Link route={route} qs={{ ...current, backlinks: s.nextBacklinks }} preserveScroll>
+            More follow-ons →
+          </Link>
+        )}
+      </nav>
+      <details className="mt-4 text-sm text-slate-400">
+        <summary className="cursor-pointer">Commit and file digests</summary>
+        {Object.entries({
+          Commit: s.oid.raw,
+          Dataset: s.dataset,
+          Checker: s.checker,
+          Evidence: s.evidenceDigest,
+          Artifact: s.artifact,
+          ...s.digests,
+        }).map(
+          ([name, value]) =>
+            value && (
+              <p className="mt-3" key={name}>
+                {name}
+                <code className="block break-all text-xs">{value}</code>
+              </p>
+            )
+        )}
+      </details>
+    </section>
+  )
+}

@@ -1,0 +1,11 @@
+import type { HttpContext } from '@adonisjs/core/http'
+import swarm from '#config/swarm'
+import type { MissionInfo } from '#lib/protocol'
+
+export default class MissionsController {
+  async show({ mission }: HttpContext): Promise<MissionInfo> {
+    const { slug, seed, repo } = mission
+    const { files, artifactPath, draft, scopes } = await mission.service()
+    return { slug, seed, repo, url: `${swarm.git}/${repo}.git`, files, artifactPath, draft, scopes }
+  }
+}

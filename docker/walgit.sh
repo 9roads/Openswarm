@@ -12,27 +12,41 @@ case "$(s3 -I -o /dev/null -w '%{http_code}' "$bucket")" in
 esac
 
 rm -f /tmp/seeded
-walgit serve &
+find /var/lib/walgit -type d -name 'swarm-stage-*' -prune -exec rm -rf {} +
+# Only this loopback-only process can bootstrap a missing repository.
+WALGIT_LOCAL_TOKEN=$(cat /proc/sys/kernel/random/uuid)
+export WALGIT_LOCAL_TOKEN
+sed 's/write = false/write = true/;s/auto_create_on_push = false/auto_create_on_push = true/;s/0.0.0.0:8080/127.0.0.1:8081/;s/"serve", "events"/"serve"/' \
+  /etc/walgit/walgit.toml > /tmp/bootstrap.toml
+WALGIT_CONFIG=/tmp/bootstrap.toml walgit serve &
 server=$!
 trap 'kill -TERM "$server"; wait "$server"' TERM INT
-curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/readyz
+curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:8081/readyz
 
-# A failed lookup must never be treated as an empty repository.
-case "$(s3 -I -o /dev/null -w '%{http_code}' "$bucket/repos/openswarm/tracklets/manifest.pb")" in
-  200) ;;
-  404)
-    work=$(mktemp -d)
-    git init -q -b main "$work"
-    cp /seed/README.md "$work/"
-    git -C "$work" add README.md
-    export GIT_AUTHOR_DATE=2026-12-17T00:00:00Z GIT_COMMITTER_DATE=2026-12-17T00:00:00Z
-    git -C "$work" -c user.name=OpenSwarm -c user.email=seed@example.invalid commit -qm 'Seed Tracklets'
-    git -C "$work" -c "http.extraHeader=Authorization: Bearer $WALGIT_LOCAL_TOKEN" \
-      push http://127.0.0.1:8080/openswarm/tracklets.git main
-    rm -rf "$work"
-    ;;
-  *) echo 'Cannot check Tracklets manifest' >&2; exit 1 ;;
-esac
-git ls-remote --exit-code http://127.0.0.1:8080/openswarm/tracklets.git refs/heads/main
+for slug in tracklets mosaic; do
+  url=http://127.0.0.1:8081/openswarm/$slug.git
+  case "$(s3 -I -o /dev/null -w '%{http_code}' "$bucket/repos/openswarm/$slug/manifest.pb")" in
+    200) ;;
+    404)
+      work=$(mktemp -d)
+      SWARM_SEEDS=/seeds sh /make-seeds.sh "$work" "$slug"
+      GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Bearer $WALGIT_LOCAL_TOKEN" \
+        git -C "$work/$slug.git" push "$url" main
+      rm -rf "$work"
+      ;;
+    *) echo 'Cannot check mission manifest' >&2; exit 1 ;;
+  esac
+  git ls-remote --exit-code "$url" refs/heads/main
+  policy="$bucket/repos/openswarm/$slug/policy.json"
+  case "$(s3 -I -o /dev/null -w '%{http_code}' "$policy")" in
+    200) ;;
+    404) s3 -f -T /policy.json "$policy" ;;
+    *) exit 1 ;;
+  esac
+done
+kill -TERM "$server"
+wait "$server" || true
+export SWARM_REPOS=openswarm/tracklets,openswarm/mosaic
+export WALGIT__EVENTS__WEBHOOK_URL="$SWARM_APP_URL/internal/git/events"
 touch /tmp/seeded
-wait "$server"
+exec walgit serve

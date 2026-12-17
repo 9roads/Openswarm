@@ -62,6 +62,7 @@ export default defineConfig({
     () => import('@adonisjs/auth/auth_provider'),
     () => import('#providers/api_provider'),
     () => import('@adonisjs/bouncer/bouncer_provider'),
+    () => import('@adonisjs/limiter/limiter_provider'),
   ],
 
   /*
@@ -118,6 +119,9 @@ export default defineConfig({
   |
   */
   metaFiles: [
+    // The pinned checker identity is the digest of its trusted source. Carry
+    // this input unchanged through the development and production compilers.
+    { pattern: 'missions/*/checker.ts', reloadServer: true },
     {
       pattern: 'resources/views/**/*.edge',
       reloadServer: false,
