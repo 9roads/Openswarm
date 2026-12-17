@@ -1,4 +1,6 @@
+import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
+import EmbeddingService from '#services/embedding_service'
 import type Mission from '#models/mission'
 import type { PageInput } from '#validators/discovery'
 import SwarmException from '#exceptions/swarm_exception'
@@ -17,7 +19,10 @@ const sources = `
     AND v.authority='automatic' ORDER BY v.created_at DESC,v.id DESC LIMIT 1) e ON true
   WHERE c.mission=? AND c.visible`
 
+@inject()
 export default class DiscoveryService {
+  constructor(private embeddings: EmbeddingService) {}
+
   #bounded<T>(items: T[], offset: number, bytes: number) {
     const result: T[] = []
     for (const item of items.slice(0, 8)) {
@@ -31,6 +36,8 @@ export default class DiscoveryService {
   }
 
   async search(m: Mission, q: string, offset = 0) {
+    const vector = await this.embeddings.query(m, q)
+    if (vector) return this.#hybrid(m.slug, q, vector, offset)
     const { rows } = await db.rawQuery(
       `SELECT ${projection} ${sources}
       AND c.search @@ websearch_to_tsquery('english',?)
@@ -38,6 +45,43 @@ export default class DiscoveryService {
       LIMIT 9 OFFSET ?`,
       [m.slug, q, q, offset]
     )
+    return this.#bounded<Summary>(rows, offset, 12000)
+  }
+
+  async #hybrid(mission: string, q: string, vector: number[], offset: number) {
+    // Fuse ranks, since full-text scores and cosine distances have different
+    // scales. Fuse the top 64 from each list, then page through remaining keyword hits.
+    const { rows } = await db.transaction(async (trx) => {
+      // Continue the HNSW scan when the mission filter excludes neighbours.
+      await trx.rawQuery("SET LOCAL hnsw.iterative_scan = 'strict_order'")
+      return trx.rawQuery(
+        `WITH lexical AS (
+        SELECT oid,ts_rank_cd(search,websearch_to_tsquery('english',?)) AS relevance,created_at
+        FROM contributions WHERE mission=? AND visible AND search @@ websearch_to_tsquery('english',?)
+        ORDER BY relevance DESC,created_at DESC,oid LIMIT ?
+      ), nearest AS (
+        SELECT e.oid,e.embedding <=> ?::vector AS distance
+        FROM contribution_embeddings e JOIN contributions c USING (mission,oid)
+        WHERE e.mission=? AND c.visible AND e.embedding IS NOT NULL
+        ORDER BY distance LIMIT 64
+      ), ranks AS (
+        SELECT oid,row_number() OVER (ORDER BY relevance DESC,created_at DESC,oid) AS position,
+          true AS keyword FROM lexical
+        UNION ALL
+        SELECT oid,row_number() OVER (ORDER BY distance,oid),false FROM nearest WHERE distance<=0.65
+      ), scores AS (
+        SELECT oid,sum(1.0/(60+position)) FILTER (WHERE position<=64) AS score,
+          bool_or(keyword AND position<=64) AS keyword,min(position) AS position
+        FROM ranks GROUP BY oid
+      ), page AS (
+        SELECT oid,row_number() OVER (ORDER BY score DESC NULLS LAST,keyword DESC,position,oid) AS rank
+        FROM scores ORDER BY rank LIMIT 9 OFFSET ?
+      )
+      SELECT ${projection} ${sources} AND c.oid IN (SELECT oid FROM page)
+      ORDER BY (SELECT rank FROM page WHERE page.oid=c.oid)`,
+        [q, mission, q, Math.max(64, offset + 9), JSON.stringify(vector), mission, offset, mission]
+      )
+    })
     return this.#bounded<Summary>(rows, offset, 12000)
   }
 

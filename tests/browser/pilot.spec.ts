@@ -4,6 +4,7 @@ import db from '@adonisjs/lucid/services/db'
 import User from '#models/user'
 import { digest } from '#lib/protocol'
 import Pilot, { api, record } from '#tests/helpers/pilot'
+import Embeddings from '#tests/helpers/embeddings'
 
 test.group('Pilot pages and device handoff', (group) => {
   group.each.setup(async ({ context }) => {
@@ -93,6 +94,32 @@ test.group('Pilot pages and device handoff', (group) => {
     await page.assertVisible(page.getByText('Checker measurement · 1', { exact: true }))
     await page.assertVisible(page.locator('data[value="1"]'))
   })
+
+  test('a visitor finds evidence by meaning across different wording', async ({
+    pilot: f,
+    visit,
+    route,
+  }) => {
+    const { token } = await f.user()
+    const { data } = await f.grant(token, { complete: true })
+    await f.publish(token, data)
+    const unrelated = await f.grant(token)
+    unrelated.data.files['swarm.json'] = JSON.stringify({
+      ...record,
+      summary: 'Unrelated observation',
+    })
+    await f.publish(token, unrelated.data)
+    const pass = await f.internal('/internal/reconcile', {})
+    pass.assertStatus(200)
+    const page = await visit(route('tracklets'))
+    const other = page.getByRole('link', { name: /Unrelated observation/ })
+    await page.assertVisible(other)
+    await page.getByLabel('Search records', { exact: true }).fill('speed')
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
+    await page.assertVisible(page.getByText('Clear search ×', { exact: true }))
+    await page.assertVisible(page.getByRole('link', { name: /constant velocity/ }))
+    await page.assertNotVisible(other)
+  }).setup(() => new Embeddings().install())
 
   test('a researcher searches across branches, scrubs frames and claims from a phone', async ({
     pilot: f,

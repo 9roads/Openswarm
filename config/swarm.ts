@@ -49,10 +49,18 @@ if (
   throw new Error('Production requires HTTPS endpoints and a private artifact bucket')
 }
 
+const project = env.get('GOOGLE_CLOUD_PROJECT')
+const embeddings = env.get('NODE_ENV') !== 'test' && env.get('SWARM_EMBEDDINGS', false)
+if (embeddings && !project) throw new Error('Set GOOGLE_CLOUD_PROJECT to enable Gemini embeddings')
+
 export default {
   git,
   internal,
   prefix,
+  embeddings:
+    embeddings && project
+      ? { project, location: env.get('SWARM_EMBEDDING_LOCATION', 'global') }
+      : null,
   scheduler: schedulerEmail
     ? { email: schedulerEmail, audience: new URL('/internal/reconcile', env.get('APP_URL')).href }
     : null,

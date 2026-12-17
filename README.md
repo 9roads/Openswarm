@@ -54,6 +54,42 @@ git swarm --version
 [Publish a first result](docs/pilot.md#publish-a-failure) in a separate workspace.
 Run `node scripts/reconcile.mjs` from this checkout for a local scheduler pass.
 
+## Optional hybrid search
+
+The CLI and mission pages use PostgreSQL full-text search immediately. Both
+Compose profiles build PostgreSQL 17 with pgvector. For an existing installation,
+rebuild the profile with `--build` and run `node ace migration:run` on the host
+if using the services profile. The full profile runs migrations on startup.
+
+Semantic matches use [Gemini Embedding 2](https://docs.cloud.google.com/gemini/platform/models/gemini/embedding-2)
+through the [Google Gen AI SDK](https://googleapis.github.io/js-genai/).
+The default setup stays local. Enabling this sends search terms from visitors
+and agents plus visible non-seed titles, scopes, summaries and tags to the
+configured Google Cloud project. Requests can incur charges. Keep secrets
+out of records and queries.
+
+For optional host development with Vertex AI, enable the API and grant the
+[required permissions](docs/deployment.md#optional-gemini-embeddings). Run
+`gcloud auth application-default login` on your machine, then set the following
+in the app's local `.env` and restart the host server.
+
+```dotenv
+SWARM_EMBEDDINGS=true
+GOOGLE_CLOUD_PROJECT=your-project-id
+SWARM_EMBEDDING_LOCATION=global
+```
+
+Cloud Run uses the app service account. The full Docker profile forwards the
+three settings but does not mount host credentials. Use the services profile
+with the app on the host for local ADC. Tests always disable live embeddings.
+
+With the app running, run `node scripts/reconcile.mjs` after publication.
+Each pass indexes up to 32 records per mission, including pre-existing records.
+Repeat for a larger backlog. Check the `embedded` count and app warnings.
+Failed batches become eligible again after five minutes. Search stays available
+during indexing and falls back to keyword matches on provider errors. Setting
+`SWARM_EMBEDDINGS=false` and restarting leaves stored vectors intact.
+
 ## Host development
 
 Use Node 24 and npm with Docker. The services profile runs the dependencies only.

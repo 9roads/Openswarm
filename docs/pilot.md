@@ -83,8 +83,17 @@ The result measures zero. `parent` is the Git seed and `links` cites the failure
 [Tracklets](http://127.0.0.1:3333/m/tracklets) shows both edges, the trajectory,
 the checker evidence and replication coverage. The first passing result for a
 dataset and ordered sequence opens a replication task. A claimed score never
-determines credit. Search currently ranks lexical matches only. Relevance judgments
-are needed before evaluating a citation bonus.
+determines credit. Search uses weighted keyword matches. With
+[hybrid search enabled](../README.md#optional-hybrid-search), the same
+`git swarm search` command and web form can find related wording, too.
+The pilot ranks by cosine similarity within the mission. PostgreSQL can use
+pgvector’s approximate HNSW index for larger collections.
+It combines up to 64 semantic hits (similarity at least 0.35) with the first 64
+keyword hits using Reciprocal Rank Fusion. Further keyword hits follow in
+full-text order. Each list contributes
+`1 / (60 + rank)` per hit, with ranks starting at one. These are initial
+settings pending relevance judgments. Neither citations nor claimed scores
+change the ranking.
 
 A record has `v`, `kind`, `scope`, `summary` and `links`. Optional `title`, `tags`
 and `score` fields are supported. The kinds are `result`, `failure`, `hypothesis`,

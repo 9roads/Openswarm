@@ -36,7 +36,7 @@ jobs:
       - name: Compile the overlay and test the upstream server
         run: |
           docker compose --profile full build --build-arg CONTRACT_TESTS=1 walgit
-          docker compose --profile full build app
+          docker compose --profile full build app postgres
           docker compose --profile full up -d --wait --no-build
           docker compose --profile full exec -T walgit sh /usr/local/share/check-sandbox.sh
       - name: Exercise PostgreSQL, emulator, browser and restart

@@ -16,6 +16,11 @@ orphan lifecycle rule to `staging/` in the artifact bucket and leave enough time
 for interrupted uploads and retries. Never apply an age cutoff to Git data or
 `protected/` without first checking the retention ledger.
 
+Ensure pgvector 0.8 or newer is available on PostgreSQL 17 and every restore target, even
+when external search is disabled. Have a database administrator run
+`CREATE EXTENSION IF NOT EXISTS vector` in the application database before
+migrating if the migration role lacks extension privileges.
+
 | Principal                 | Grant only the access it needs                                                                                                                                                                                                                                                                                             |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | App service account       | Access its database and secrets. Read, write and delete objects in the artifact bucket. Provide `iam.serviceAccounts.signBlob` on its own signing identity for [V4 signed downloads](https://docs.cloud.google.com/storage/docs/access-control/signing-urls-with-helpers). Enable the IAM Service Account Credentials API. |
@@ -48,6 +53,26 @@ Tickets include a create audience, repository, actor, agent, parent, destination
 action, lease, byte limits and expiry. A scheduler identity token is separately
 verified in the app. Production rejects emulator settings, local protocol keys
 and insecure origins. Keep `SWARM_SCHEDULER_KEY` local to development.
+
+## Optional Gemini embeddings
+
+For [hybrid search](../README.md#optional-hybrid-search), use the same project
+and Cloud Run app identity as storage. Enable the Vertex AI API in that project
+with `gcloud services enable aiplatform.googleapis.com --project "$PROJECT"`.
+Grant `$APP_SA` the [prediction permission](https://docs.cloud.google.com/gemini/platform/models/access-control)
+`aiplatform.endpoints.predict` through a custom project role, or use
+`roles/aiplatform.user` if its broader access is appropriate. The Google Gen AI
+SDK uses Application Default Credentials. No API key or service account file
+is required on Cloud Run.
+
+Set `export SWARM_EMBEDDINGS=true` before the deployment commands below.
+The default [model location](https://docs.cloud.google.com/gemini/platform/models/gemini/embedding-2)
+is `global`. To select a multi-region, also export `SWARM_EMBEDDING_LOCATION=eu`
+or `SWARM_EMBEDDING_LOCATION=us`. Check outbound HTTPS access to
+`aiplatform.googleapis.com` for global or `aiplatform.LOCATION.rep.googleapis.com`
+for multi-region. Review the data sent to Google and set billing alerts before
+enabling visitor searches. The scheduler indexes up to 32 visible records per
+mission per reconciliation. Monitor the `embedded` count and provider warnings.
 
 ## Build and isolate the services
 
@@ -202,6 +227,10 @@ for action in migrate seed; do
   gcloud run jobs execute "openswarm-$action" --project "$PROJECT" --region "$REGION" --wait
 done
 
+if [ "${SWARM_EMBEDDINGS:-false}" = true ]; then
+  APP_ENV="$APP_ENV,SWARM_EMBEDDINGS=true,GOOGLE_CLOUD_PROJECT=$PROJECT"
+  APP_ENV="$APP_ENV,SWARM_EMBEDDING_LOCATION=${SWARM_EMBEDDING_LOCATION:-global}"
+fi
 gcloud run deploy openswarm --project "$PROJECT" --region "$REGION" \
   --image "$APP_IMAGE" --service-account "$APP_SA" --port 8080 \
   --ingress internal --no-invoker-iam-check --execution-environment gen2 \

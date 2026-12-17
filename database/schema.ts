@@ -137,6 +137,19 @@ export class ContributionArtifactSchema extends BaseModel {
   declare push: string
 }
 
+export class ContributionEmbeddingSchema extends BaseModel {
+  static $columns = ['claim', 'mission', 'oid', 'retryAt'] as const
+  $columns = ContributionEmbeddingSchema.$columns
+  @column()
+  declare claim: string | null
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare oid: string
+  @column.dateTime()
+  declare retryAt: DateTime
+}
+
 export class ContributionSchema extends BaseModel {
   static $columns = ['checkerOutcome', 'createdAt', 'disputed', 'extension', 'kind', 'mission', 'oid', 'owner', 'push', 'scope', 'summary', 'tags', 'title', 'version', 'visible'] as const
   $columns = ContributionSchema.$columns

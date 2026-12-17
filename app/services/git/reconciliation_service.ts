@@ -1,6 +1,7 @@
 import ArtifactVerificationService from '#services/artifact_verification_service'
 import { inject } from '@adonisjs/core'
 import CoordinationService from '#services/coordination_service'
+import EmbeddingService from '#services/embedding_service'
 import db from '@adonisjs/lucid/services/db'
 import logger from '@adonisjs/core/services/logger'
 import Mission from '#models/mission'
@@ -18,7 +19,8 @@ export default class ReconciliationService {
     private publications: PublicationService,
     private conflicts: ConflictService,
     private coordination: CoordinationService,
-    private artifacts: ArtifactVerificationService
+    private artifacts: ArtifactVerificationService,
+    private embeddings: EmbeddingService
   ) {}
 
   async expireDevices() {
@@ -256,6 +258,7 @@ export default class ReconciliationService {
     const conflicts = await db.from('git_conflicts').where({ mission }).count('* as count').first()
     const verification = await this.artifacts.batch(m)
     const collected = await this.artifacts.collect(m)
+    const embedded = await this.embeddings.batch(m)
     const backlog = await db
       .from('artifacts')
       .where({ mission })
@@ -277,6 +280,7 @@ export default class ReconciliationService {
         backlog,
         verification,
         collected,
+        embedded,
       },
       'Mission reconciliation'
     )
@@ -287,6 +291,7 @@ export default class ReconciliationService {
       audit,
       expired,
       collected,
+      embedded,
       verification,
       ...processed,
       waiting,

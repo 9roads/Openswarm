@@ -9,7 +9,9 @@ x-health: &health
 services:
   postgres:
     <<: *shared
-    image: postgres:17-alpine
+    build:
+      context: .
+      dockerfile: docker/postgres.Dockerfile
     environment:
       POSTGRES_DB: openswarm
       POSTGRES_USER: openswarm
@@ -94,6 +96,9 @@ services:
         condition: service_healthy
     environment:
       HOST: 0.0.0.0
+      SWARM_EMBEDDINGS: ${SWARM_EMBEDDINGS:-false}
+      GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:-}
+      SWARM_EMBEDDING_LOCATION: ${SWARM_EMBEDDING_LOCATION:-global}
       DB_HOST: postgres
       DB_PORT: 5432
       WALGIT_INTERNAL_URL: http://walgit:8080
