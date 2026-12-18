@@ -1,12 +1,20 @@
 import { BaseSeeder } from '@adonisjs/lucid/seeders'
 import db from '@adonisjs/lucid/services/db'
 import User from '#models/user'
+import swarm from '#config/swarm'
 
 export default class LocalSeeder extends BaseSeeder {
   static environment = ['development']
 
   async run() {
-    for (const handle of ['researcher', 'alice', 'bob', 'carol', 'dana']) {
+    for (const handle of [
+      'researcher',
+      'alice',
+      'bob',
+      'carol',
+      'dana',
+      ...(swarm.pack ? ['eli', 'finn'] : []),
+    ]) {
       const user = await User.firstOrCreate(
         { email: handle + '@example.invalid' },
         {

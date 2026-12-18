@@ -15,8 +15,23 @@ export default class EmbeddingService {
     return new GoogleGenAI({ ...options, enterprise: true, apiVersion: 'v1' })
   }
 
-  // Reuse the Google auth client and its access token across requests.
-  static readonly #shared = swarm.embeddings ? EmbeddingService.vertex(swarm.embeddings) : null
+  static gemini(apiKey: string, fetch?: typeof globalThis.fetch) {
+    return new GoogleGenAI({
+      apiKey,
+      enterprise: false,
+      apiVersion: 'v1beta',
+      // Never send the app's key to a workstation-wide SDK endpoint override.
+      httpOptions: { baseUrl: 'https://generativelanguage.googleapis.com', fetch },
+    })
+  }
+
+  static #connect(options: typeof swarm.embeddings) {
+    if (!options) return null
+    if (options.apiKey) return EmbeddingService.gemini(options.apiKey.release())
+    return EmbeddingService.vertex(options)
+  }
+
+  static readonly #shared = EmbeddingService.#connect(swarm.embeddings)
 
   constructor(private client = EmbeddingService.#shared) {}
 
@@ -30,7 +45,8 @@ export default class EmbeddingService {
         contents: input.map((text) => ({ parts: [{ text }] })),
         config: {
           outputDimensionality: embeddingDimensions,
-          autoTruncate: false,
+          // The Developer API rejects this Vertex-only option even when false.
+          autoTruncate: this.client.vertexai ? false : undefined,
           abortSignal: AbortSignal.timeout(timeout),
           httpOptions: { timeout, retryOptions: { attempts: 1 } },
         },
@@ -65,12 +81,13 @@ export default class EmbeddingService {
   async batch(m: Mission) {
     if (!this.client) return 0
     const claim = randomUUID()
-    // Commit the lease before calling Vertex AI. A new lease, a hide or a change
+    const content = "concat_ws(E'\\n',c.scope,c.summary,c.tags)"
+    // Commit the lease before calling Gemini. A new lease, a hide or a change
     // of text invalidates this claim even if a late response arrives.
     const { rows }: { rows: { oid: string; title: string; content: string }[] } = await db.rawQuery(
       `
       WITH pending AS (
-        SELECT e.mission,e.oid,c.title,concat_ws(E'\\n',c.scope,c.summary,c.tags) AS content
+        SELECT e.mission,e.oid,c.title,${content} AS content
         FROM contribution_embeddings e JOIN contributions c USING (mission,oid)
         JOIN missions m ON m.slug=e.mission
         WHERE e.mission=? AND m.enabled AND c.visible AND c.kind<>'seed'

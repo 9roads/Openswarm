@@ -50,17 +50,35 @@ if (
 }
 
 const project = env.get('GOOGLE_CLOUD_PROJECT')
+const apiKey = env.get('SWARM_GEMINI_API_KEY')
 const embeddings = env.get('NODE_ENV') !== 'test' && env.get('SWARM_EMBEDDINGS', false)
-if (embeddings && !project) throw new Error('Set GOOGLE_CLOUD_PROJECT to enable Gemini embeddings')
+const provider = apiKey?.release()
+  ? { apiKey }
+  : project
+    ? { project, location: env.get('SWARM_EMBEDDING_LOCATION', 'global') }
+    : null
+if (embeddings && !provider)
+  throw new Error('Set SWARM_GEMINI_API_KEY or GOOGLE_CLOUD_PROJECT to enable Gemini embeddings')
+
+const publicKey = env.get('PACK_PUBLIC_KEY')
+const run = env.get('PACK_RUN_ID')
+if (
+  !production &&
+  (publicKey || run) &&
+  (!publicKey || !run || !/^[a-f0-9]{64}$/.test(publicKey) || !/^[a-z0-9-]{1,48}$/.test(run))
+) {
+  throw new Error('Set a valid local Pack public key and run ID together')
+}
 
 export default {
+  research: !production && (env.get('NODE_ENV') === 'test' || env.get('SWARM_RESEARCH', false)),
+  adaptive: env.get('SWARM_ADAPTIVE_EXPLORATION', true),
+  lfsWrites: env.get('NODE_ENV') === 'test' || env.get('SWARM_LFS_WRITES', false),
+  pack: !production && publicKey && run ? { publicKey, run } : null,
   git,
   internal,
   prefix,
-  embeddings:
-    embeddings && project
-      ? { project, location: env.get('SWARM_EMBEDDING_LOCATION', 'global') }
-      : null,
+  embeddings: embeddings ? provider : null,
   scheduler: schedulerEmail
     ? { email: schedulerEmail, audience: new URL('/internal/reconcile', env.get('APP_URL')).href }
     : null,

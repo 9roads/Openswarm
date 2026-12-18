@@ -235,14 +235,38 @@ test.group('Hybrid search', (group) => {
     ])
   })
 
-  test('keeps credential-like search terms local', async ({ pilot: f, embeddings, assert }) => {
-    const { token } = await f.user()
-    await embeddings.seed([record.summary])
-    assert.equal(await embeddings.reconcile(f), 1)
-    const sensitive = await f.request(api + '/search?q=sk-' + 'a'.repeat(28), token)
-    sensitive.assertStatus(200)
-    assert.deepEqual(embeddings.requests, [
-      ['title: none | text: toy-01\n' + record.summary + '\n'],
-    ])
-  })
+  test('keeps credential-like search terms local')
+    .with(['sk-' + 'a'.repeat(28), 'AQ.' + 'x'.repeat(50), 'AIza' + 'x'.repeat(35)])
+    .run(async ({ pilot: f, embeddings, assert }, credential) => {
+      const { token } = await f.user()
+      await embeddings.seed([record.summary])
+      assert.equal(await embeddings.reconcile(f), 1)
+      const sensitive = await f.request(api + '/search?q=' + credential, token)
+      sensitive.assertStatus(200)
+      assert.lengthOf(embeddings.requests, 1)
+    })
+})
+
+test('Gemini API key indexes separate records and retrieves a semantic match', async ({
+  client,
+  assert,
+}) => {
+  const pilot = new Pilot(client)
+  const cleanup = await pilot.setup()
+  const embeddings = new Embeddings()
+  const restore = embeddings.install('gemini')
+  try {
+    const { token } = await pilot.user()
+    await embeddings.seed(['Velocity prediction', 'Unrelated'])
+    assert.equal(await embeddings.reconcile(pilot), 2)
+    const result = await pilot.request(api + '/search?q=speed', token)
+    result.assertStatus(200)
+    assert.deepEqual(
+      result.body().items.map((item: { summary: string }) => item.summary),
+      ['Velocity prediction']
+    )
+  } finally {
+    restore()
+    await cleanup()
+  }
 })

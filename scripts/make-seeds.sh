@@ -2,10 +2,10 @@
 # Produce only the reviewed seed commits. Run from the checkout or the
 # development WalGit container, with an empty destination directory.
 set -eu
-dest=${1:?Usage: sh scripts/make-seeds.sh DIRECTORY [tracklets|mosaic]}
+dest=${1:?Usage: sh scripts/make-seeds.sh DIRECTORY [tracklets|mosaic|pack|neptune]}
 test -d "$dest"
 case "${2:-}" in
-  tracklets|mosaic) names=$2 ;;
+  tracklets|mosaic|pack|neptune) names=$2 ;;
   '') names='tracklets mosaic' ;;
   *) exit 2 ;;
 esac
@@ -18,13 +18,21 @@ for slug in $names; do
   case "$slug" in
     tracklets) expected=bdf1f5a079fad77c696f793b7bd8c2da42acf880 ;;
     mosaic) expected=6e1177f22692a5841c1b93f05277a98b5d5690c0 ;;
+    neptune) expected=cb149f9ebddbdc4c75abe73fa01a2bd25225c6b8 ;;
+    pack) expected=7c774ed7d62bf5c7c1961dd21a1e0ceaeeebbbdd ;;
   esac
   source="${SWARM_SEEDS:-missions}/$slug/fixtures/README.md"
   repo="$dest/$slug.git"
   mkdir "$repo"
   git init --template= --object-format=sha1 --bare -q -b main "$repo"
   blob=$(git -C "$repo" hash-object -w --stdin < "$source")
-  tree=$(printf '100644 blob %s\tREADME.md\n' "$blob" | git -C "$repo" mktree)
+  tree=$({
+    if [ "$slug" = neptune ]; then
+      attributes=$(printf 'data/** filter=lfs diff=lfs merge=lfs -text\n' | git -C "$repo" hash-object -w --stdin)
+      printf '100644 blob %s\t.gitattributes\n' "$attributes"
+    fi
+    printf '100644 blob %s\tREADME.md\n' "$blob"
+  } | git -C "$repo" mktree)
   title=$(head -1 "$source" | cut -c3-)
   oid=$(git -C "$repo" commit-tree "$tree" -m "Seed $title")
   if [ "$oid" != "$expected" ]; then

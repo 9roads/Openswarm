@@ -5,8 +5,8 @@ import { browseValidator } from '#validators/discovery'
 
 export default class ExplorationsController {
   @inject()
-  async index({ mission, request }: HttpContext, discovery: DiscoveryService) {
+  async index({ mission, request, actor }: HttpContext, discovery: DiscoveryService) {
     const input = await request.validateUsing(browseValidator)
-    return discovery.explore(mission, input.offset)
+    return discovery.explore(mission, input.offset, actor.agent)
   }
 }

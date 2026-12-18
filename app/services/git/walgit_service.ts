@@ -1,12 +1,13 @@
 import { createHmac } from 'node:crypto'
 import swarm from '#config/swarm'
+import type { FilePolicy } from '#types/protocol'
 import { limits, reference } from '#lib/protocol'
 import { readbackValidator } from '#validators/reconciliation'
 import type Mission from '#models/mission'
 import type { Publication } from '#types/swarm'
 
 export default class WalgitService {
-  ticket(mission: Mission, p: Publication, files: string[]) {
+  ticket(mission: Mission, p: Publication, files: string[], filePolicy?: FilePolicy) {
     const data = Buffer.from(
       JSON.stringify({
         aud: 'walgit:create',
@@ -23,6 +24,7 @@ export default class WalgitService {
         action: p.action,
         exp: Math.floor(p.expires_at.getTime() / 1000),
         files,
+        filePolicy,
         ...limits,
       })
     ).toString('base64url')

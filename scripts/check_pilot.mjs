@@ -374,7 +374,7 @@ try {
   const dana = new Agent('dana')
   const root = alice.join()
   const key = randomUUID()
-  const start = ['start', root.seed, '--intent', 'Check x', '--key', key]
+  const start = ['start', root.seed, '--activity', 'develop', '--intent', 'Check x', '--key', key]
   const failed = alice.cli(root.path, ...start)
   const tipA = alice.commit(
     failed.path,
@@ -395,7 +395,15 @@ try {
   const precedent = bob.cli(peer.path, 'inspect', found.oid)
   assert.equal(precedent.parent, peer.seed)
   assert.equal(precedent.measured, 1)
-  const trial = bob.cli(peer.path, 'start', peer.seed, '--intent', 'Try detection d')
+  const trial = bob.cli(
+    peer.path,
+    'start',
+    peer.seed,
+    '--activity',
+    'develop',
+    '--intent',
+    'Try detection d'
+  )
   const tipB = bob.commit(
     trial.path,
     {
@@ -416,11 +424,17 @@ try {
   show('Two independent worktrees shared a failure and preserved both Git tips', { tipA, tipB })
   const checker = carol.join()
   const board = carol.cli(checker.path, 'explore')
-  const tasks = board.tasks.filter((t) => t.rule === 'replicate' && t.available)
-  assert.equal(tasks.length, 1, 'Expected one automatic replication task on a fresh pilot')
-  const [task] = tasks
-  assert.equal(task.origin, tipB)
-  const attempt = carol.cli(checker.path, 'claim', task.id, '--intent', 'Recheck Bob')
+  assert.equal(board.policy, 'research')
+  assert.equal(board.tasks, undefined)
+  const attempt = carol.cli(
+    checker.path,
+    'start',
+    tipB,
+    '--activity',
+    'verify',
+    '--intent',
+    'Recheck Bob'
+  )
   carol.cli(attempt.path, 'heartbeat')
   const tipC = carol.commit(attempt.path, { summary: 'Independently checked' })
   await carol.interrupt(attempt.path)
@@ -460,9 +474,11 @@ try {
   )
   assert.equal(
     sql(
-      "select count(*) from task_slots where mission='tracklets' and task='" +
-        task.id +
-        "' and completed_by is not null"
+      "select count(*) from research_checks where mission='tracklets' and source='" +
+        tipB +
+        "' and report='" +
+        tipC +
+        "'"
     ),
     '1'
   )
@@ -475,30 +491,45 @@ try {
     tipC
   )
   show('Client killed after Git, recovered exactly one receipt, event and completion', { tipC })
-  const proposal = bob.cli(
-    peer.path,
-    'task',
-    'create',
-    '--origin',
+  // Failed checkout must keep the original draw and leave existing work alone.
+  const retryKey = randomUUID()
+  const field = [
+    'start',
     peer.seed,
+    '--activity',
+    'develop',
     '--scope',
     'field-01',
-    '--goal',
-    'Find another constant velocity path',
-    '--output',
-    'A passing track'
-  )
-  // A failed checkout must return the lease and preserve existing local work.
+    '--intent',
+    'Inspect field',
+    '--key',
+    retryKey,
+  ]
   const occupied = join(sandbox, 'occupied')
   mkdirSync(occupied)
   writeFileSync(join(occupied, 'notes'), 'keep')
-  assert.throws(
-    () => bob.cli(peer.path, 'claim', proposal.id, '--intent', 'Inspect field', '--dir', occupied),
-    /already exists/
-  )
+  assert.throws(() => bob.cli(peer.path, ...field, '--dir', occupied), /already exists/)
   assert.equal(readFileSync(join(occupied, 'notes'), 'utf8'), 'keep')
-  const work = alice.cli(root.path, 'claim', proposal.id, '--intent', 'Compare candidate paths')
-  assert.equal(work.generation, 2)
+  const retried = bob.cli(peer.path, ...field)
+  assert.equal(retried.replayed, true)
+  bob.cli(retried.path, 'release', '--reason', 'Preserve existing notes')
+  const work = alice.cli(
+    root.path,
+    'start',
+    root.seed,
+    '--activity',
+    'develop',
+    '--scope',
+    'field-01',
+    '--intent',
+    'Compare candidate paths'
+  )
+  assert.equal(work.generation, 1)
+  alice.cli(work.path, 'progress', 'Checking time differences')
+  const peers = bob.cli(peer.path, 'active')
+  const live = peers.items.find((item) => item.id === work.id)
+  assert.equal(live.progress, 'Checking time differences')
+  assert.equal(live.activity, 'develop')
   const trialTip = alice.commit(work.path, { kind: 'failure', summary: 'Reject the distractors' }, [
     'z0',
     'z1',
@@ -527,12 +558,27 @@ try {
   assert.equal(bob.cli(peer.path, 'inspect', final.oid).parent, trialTip)
   const changes = bob.cli(peer.path, 'changes', '--since', board.cursor)
   assert.ok(changes.events.some((e) => e.type === 'published' && e.entity === final.oid))
-  assert.deepEqual(bob.cli(peer.path, 'changes').events, [])
+  const fresh = bob.cli(peer.path, 'changes')
+  assert.ok(fresh.events.length)
+  assert.deepEqual(bob.cli(peer.path, 'changes', '--reader', 'second'), fresh)
+  const replayedChanges = bob.cli(peer.path, 'changes', '--since', '0')
+  assert.deepEqual(replayedChanges, fresh)
+  const continued = bob.cli(peer.path, 'changes')
+  assert.ok(continued.events.every((event) => BigInt(event.seq) > BigInt(fresh.cursor)))
+  assert.deepEqual(bob.cli(peer.path, 'changes', '--reader', 'second'), continued)
   show(
-    'Checkout failure released a slot, then one attempt published twice and preserved local commits'
+    'Checkout retry reused its decision, then one attempt published twice and preserved local commits'
   )
   const mosaic = bob.join('mosaic')
-  const solution = bob.cli(mosaic.path, 'start', mosaic.seed, '--intent', 'Check the diamond')
+  const solution = bob.cli(
+    mosaic.path,
+    'start',
+    mosaic.seed,
+    '--activity',
+    'develop',
+    '--intent',
+    'Check the diamond'
+  )
   const artifact = join(sandbox, 'large.bin')
   writeFileSync(artifact, randomBytes(10 * 1024 * 1024))
   // Inject a single interruption into this CLI process after one real GCS
@@ -581,6 +627,8 @@ try {
     mosaic.path,
     'start',
     mosaic.seed,
+    '--activity',
+    'develop',
     '--intent',
     'Convert a local experiment'
   )

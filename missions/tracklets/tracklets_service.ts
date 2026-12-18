@@ -1,8 +1,8 @@
+import swarm from '#config/swarm'
 import { inject } from '@adonisjs/core'
 import vine from '@vinejs/vine'
 import type { ResearchRecord } from '#lib/protocol'
 import type { MissionService, Published, Submission, Trx, Verdict } from '#types/swarm'
-import CoordinationService from '#services/coordination_service'
 import SwarmException from '#exceptions/swarm_exception'
 import { catalog } from './catalog.js'
 import MotionChecker from './checker.js'
@@ -18,12 +18,15 @@ const trackValidator = vine.create({
 export default class TrackletsService implements MissionService {
   files = ['swarm.json', 'track.json']
   scopes = Object.keys(catalog)
+  research = {
+    objectives: this.scopes.map((scope) => ({ scope, label: scope })),
+    resources: 'Use the detection catalog. Supply four detections in frame order in track.json.',
+    evidence: 'Check constant velocity and independently reproduce published tracks.',
+    adaptive: swarm.adaptive,
+  }
   artifactPath = null
   draft = { 'track.json': { ids: [] } }
-  constructor(
-    private coordination: CoordinationService,
-    private checker: MotionChecker
-  ) {}
+  constructor(private checker: MotionChecker) {}
 
   async validate(record: ResearchRecord, files: Record<string, unknown>) {
     const value = files['track.json']
@@ -72,23 +75,6 @@ export default class TrackletsService implements MissionService {
   }
 
   async onPublished(c: Published, trx: Trx) {
-    if (c.record.kind === 'failure' && c.verdict.outcome === 'failed') {
-      await this.coordination.followUp(
-        c,
-        trx,
-        'repair',
-        'Find a constant-velocity alternative for this failed sequence',
-        'repair:' + c.verdict.dataset + ':' + (c.input.ids as string[]).join(',')
-      )
-    }
-    if (!(await this.projectBatch([c], trx))) return
-    const detections = (c.input.ids as string[]).join(',')
-    await this.coordination.followUp(
-      c,
-      trx,
-      'replicate',
-      `Recheck ${detections} on the exact published snapshot`,
-      `replicate:${c.verdict.dataset}:${detections}:${c.verdict.checker}`
-    )
+    await this.projectBatch([c], trx)
   }
 }

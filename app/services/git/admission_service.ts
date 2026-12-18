@@ -1,59 +1,43 @@
+import SnapshotService from '#services/git/snapshot_service'
+import type { Admission } from '#validators/publication'
+import LfsTransferService from '#services/lfs_transfer_service'
+import ResearchTree from '#lib/research_tree'
+import type { ReservedObject } from '#types/lfs'
 import ArtifactVerificationService from '#services/artifact_verification_service'
 import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
 import { isDeepStrictEqual } from 'node:util'
-import { secretPattern } from '#lib/protocol'
-import type { Publication, Submission, Attempt } from '#types/swarm'
+import type { Publication, Attempt } from '#types/swarm'
 import Mission from '#models/mission'
 import SwarmException from '#exceptions/swarm_exception'
-import { recordValidator, type Admission } from '#validators/publication'
-import { pointerValidator } from '#validators/artifact'
-import RecordFile from '../../git/record_file.js'
 import CoordinationService from '#services/coordination_service'
 
 @inject()
 export default class AdmissionService {
   constructor(
+    private snapshots: SnapshotService,
     private coordination: CoordinationService,
+    private transfers: LfsTransferService,
     private artifacts: ArtifactVerificationService
   ) {}
-
-  async parse(m: Mission, data: Pick<Admission, 'files' | 'commit'>): Promise<Submission> {
-    const service = await m.service()
-    const files = Object.keys(data.files)
-    const raw = data.files['swarm.json']
-    if (
-      !raw ||
-      files.some((name) => !service.files.includes(name)) ||
-      secretPattern.test(data.commit)
-    ) {
-      throw new SwarmException('invalid_snapshot', 422)
-    }
-    const record = await new RecordFile(raw).validate(recordValidator)
-    const inputs: Record<string, unknown> = {}
-    const digests: Record<string, string> = {}
-    for (const name of files) {
-      const file = new RecordFile(data.files[name])
-      digests[name] = file.sha256
-      if (name !== 'swarm.json' && name !== service.artifactPath) inputs[name] = file.parse()
-    }
-    const input = await service.validate(record, inputs)
-    const submission: Submission = { record, input, digests }
-    if (service.artifactPath && data.files[service.artifactPath]) {
-      submission.artifact = await new RecordFile(data.files[service.artifactPath]).validate(
-        pointerValidator
-      )
-    }
-    return submission
-  }
 
   async admit(data: Admission) {
     const m = await Mission.resolve({ repo: data.repo })
     const mission = m.slug
-    const submission = await this.parse(m, data)
+    const submission = await this.snapshots.parse(m, data)
+    const service = await m.service()
     const { record, input } = submission
     const { links } = record
     const verifies = links.filter((link) => link.relation === 'verifies')
+    let captured: ReservedObject[] = []
+    if (submission.manifest) {
+      const grant = await db
+        .from('publications')
+        .where({ mission, id: data.push, oid: data.tip, base: data.base })
+        .first()
+      if (!grant) throw new SwarmException('invalid_grant', 403)
+      captured = await this.transfers.capture(m, grant, submission.manifest)
+    }
     if (submission.artifact) {
       const grant = await db
         .from('publications')
@@ -112,19 +96,37 @@ export default class AdmissionService {
         )
       )
         throw new SwarmException('invalid_correction', 422)
+      if (
+        links.some(
+          (l) =>
+            l.relation === 'tests' &&
+            !sources.some((s) => s.oid === l.target && s.kind === 'hypothesis')
+        )
+      )
+        throw new SwarmException('invalid_test', 422)
       if (verifies.length) {
         const original = sources.find((row) => row.oid === verifies[0].target)
         if (
-          original.kind === 'verification' ||
+          !['result', 'failure', 'correction'].includes(original.kind) ||
           original.scope !== record.scope ||
           original.owner === p.owner ||
           !isDeepStrictEqual(input, original.extension.input) ||
+          (submission.manifest &&
+            !isDeepStrictEqual(
+              new ResearchTree(submission.manifest).inputs,
+              new ResearchTree(original.extension.files ?? []).inputs
+            )) ||
           submission.artifact?.sha256 !== original.extension.artifact?.sha256
         )
           throw new SwarmException('verification_mismatch', 422)
       }
       const approval = { approved: p.id, tip: p.oid, tree: data.tree }
+      // A retry can follow a failed ref creation. Recheck inherited
+      // permissions and the retained generations before authorizing it.
+      if (submission.manifest)
+        await this.transfers.pin(m, p, submission.manifest, targets, captured, trx)
       if (p.state === 'admitted') return approval
+      await service.authorize?.(submission, p, trx, sources)
       const conflict = await trx
         .from('publications')
         .where({ mission })

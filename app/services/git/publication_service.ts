@@ -9,6 +9,7 @@ import WalgitService from '#services/git/walgit_service'
 import ModerationService from '#services/moderation_service'
 import ConflictService from '#services/git/conflict_service'
 import ProjectionService from '#services/git/projection_service'
+import LfsTransferService from '#services/lfs_transfer_service'
 import CoordinationService from '#services/coordination_service'
 
 @inject()
@@ -18,6 +19,7 @@ export default class PublicationService {
     private moderation: ModerationService,
     private conflicts: ConflictService,
     private projection: ProjectionService,
+    private transfers: LfsTransferService,
     private coordination: CoordinationService
   ) {}
 
@@ -51,6 +53,12 @@ export default class PublicationService {
       if (!a || a.tip !== base || !(await this.coordination.current(trx, mission, a))) {
         throw new SwarmException('lease_lost')
       }
+      const transfer =
+        service.filePolicy && old?.state !== 'admitted'
+          ? await this.transfers.forTicket(m, actor, request, trx)
+          : null
+      if (old?.state === 'requested' && transfer !== old.transfer)
+        throw new SwarmException('manifest_mismatch', 422)
       const expiresAt = trx.raw("clock_timestamp()+interval '3 minutes'")
       if (old) {
         const [updated] = await trx
@@ -65,6 +73,7 @@ export default class PublicationService {
         .insert({
           mission,
           ...actor,
+          transfer,
           request_key: requestKey,
           fingerprint,
           attempt,
@@ -86,7 +95,7 @@ export default class PublicationService {
       ref: p.ref,
       oid: p.oid,
       expiresAt: p.expires_at,
-      ticket: this.git.ticket(m, p, service.files),
+      ticket: this.git.ticket(m, p, service.files, service.filePolicy),
     }
   }
 
@@ -232,16 +241,6 @@ export default class PublicationService {
     await c.mission.emitMany(
       trx,
       targets.map((entity) => ({ type: 'disputed', entity, data: { by: c.oid } }))
-    )
-    await this.coordination.followUps(
-      c,
-      trx,
-      targets.map((origin) => ({
-        origin,
-        rule: 'review',
-        goal: 'Resolve conflicting evidence',
-        dedupe: 'review:' + origin,
-      }))
     )
   }
 }

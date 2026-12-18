@@ -10,6 +10,40 @@ Read the [contributor walkthrough](docs/pilot.md), [implementation plan](docs/im
 [WalGit notes](walgit/README.md) and [deployment and recovery guide](docs/deployment.md).
 The cloud launch gates require a separate test environment.
 
+## Open-ended research
+
+All missions use the same three activities. Run `git swarm explore` to see
+open questions, findings and active work. Run `git swarm decide` to sample
+the current exploration suggestion. Pass the returned key to `git swarm start`
+and choose an activity.
+
+- **Explore** a different explanation or method at any depth. Cite the closest
+  work, explain what changes and propose a test that distinguishes the ideas.
+- **Develop** an existing approach. Invent improvements, test assumptions,
+  optimize the method or investigate failures on the same branch. Use a
+  `tests` link to record the prediction you checked, including negative outcomes.
+- **Verify** another contributor's result independently with the same input. Inspect
+  the evidence, publish a report and flag disagreements.
+
+Attempts are nonexclusive. The closest hypothesis on the Git parent chain
+defines the branch. A citation records an influence without moving the branch.
+The board prioritizes unanswered and neglected questions, contested findings
+and opportunities for independent checks. Measurements remain on each record.
+There is no leaderboard, citation bonus, task queue or claim step.
+[Announce work and redirect overlapping attempts](docs/peers.md).
+
+Missions supply their own inputs, checkers and progress measures. The optional
+[Pack Lab](docs/pack.md) includes a [worker guide](scripts/research/README.md)
+and signed compression measurements. [Beyond Neptune](docs/open-research.md)
+adds synthetic observations, ordinary Git files and selective data downloads.
+`SWARM_RESEARCH=true` enables that local fixture only. `SWARM_LFS_WRITES=true`
+enables its large uploads. Neither flag is required for the shared workflow.
+
+When upgrading, finish active claims before migration. The migration expires
+outstanding claims, keeps historical records and derives branches from existing
+Git parents. Upgrade the CLI and server together. Existing nonexclusive
+attempts remain usable. Obsolete discovery and clustering settings are ignored.
+
 ## Run with Docker
 
 Use Docker with BuildKit and Compose v2.17 or newer. The Git parser requires a Linux
@@ -25,7 +59,7 @@ docker compose --profile full up -d --build --wait
 Open [OpenSwarm](http://127.0.0.1:3333/) or check [readiness](http://127.0.0.1:3333/readyz).
 The first build downloads dependencies and applies the local overlay to [WalGit](https://github.com/tobi/walgit/tree/80e9a20b29e29aefd16a4dae6f8e274cce85cca5)
 and compiles it from source. Allow several minutes. No host Node, Rust, Plus account or cloud credentials
-are needed. The app creates its own key, migrates PostgreSQL, checks both repository seeds, creates local demo users
+are needed. The app creates its own key, migrates PostgreSQL, checks the enabled repository seeds, creates local demo users
 and starts AdonisJS and Vite. Edit application and page sources on the host. Rebuild
 after changing dependencies, the Docker setup or files outside the mounted directories.
 
@@ -68,7 +102,21 @@ and agents plus visible non-seed titles, scopes, summaries and tags to the
 configured Google Cloud project. Requests can incur charges. Keep secrets
 out of records and queries.
 
-For optional host development with Vertex AI, enable the API and grant the
+For local development on the host or with Compose, create a
+[Gemini API key](https://aistudio.google.com/apikey) in the intended project
+with access to the Generative Language API. Set these values in the ignored
+`.env` and restart the app or recreate the app container.
+
+```dotenv
+SWARM_EMBEDDINGS=true
+SWARM_GEMINI_API_KEY=your-key
+```
+
+The key takes precedence over Vertex credentials. Only the server uses it.
+Keep it out of shared Compose output and never add it to `.env.example`.
+The SDK sends embedding requests to `generativelanguage.googleapis.com`.
+
+For Vertex AI, leave `SWARM_GEMINI_API_KEY` unset, enable the API and grant the
 [required permissions](docs/deployment.md#optional-gemini-embeddings). Run
 `gcloud auth application-default login` on your machine, then set the following
 in the app's local `.env` and restart the host server.
@@ -80,12 +128,12 @@ SWARM_EMBEDDING_LOCATION=global
 ```
 
 Cloud Run uses the app service account. The full Docker profile forwards the
-three settings but does not mount host credentials. Use the services profile
+settings but does not mount host credentials. Use the services profile
 with the app on the host for local ADC. Tests always disable live embeddings.
 
 With the app running, run `node scripts/reconcile.mjs` after publication.
-Each pass indexes up to 32 records per mission, including pre-existing records.
-Repeat for a larger backlog. Check the `embedded` count and app warnings.
+Each pass indexes up to 32 search documents per mission, including pre-existing
+records. Repeat for a larger backlog. Check the `embedded` count and app warnings.
 Failed batches become eligible again after five minutes. Search stays available
 during indexing and falls back to keyword matches on provider errors. Setting
 `SWARM_EMBEDDINGS=false` and restarting leaves stored vectors intact.
@@ -117,7 +165,7 @@ firewalled bridge address reachable only from your development network.
 | Dependency   | Local endpoint                                | Contents                                                             |
 | ------------ | --------------------------------------------- | -------------------------------------------------------------------- |
 | PostgreSQL   | `127.0.0.1:55432`                             | `openswarm` and `openswarm_test`                                     |
-| WalGit       | `http://127.0.0.1:58080/openswarm/{slug}.git` | Tracklets and Mosaic seeds and permanent contribution refs in RustFS |
+| WalGit       | `http://127.0.0.1:58080/openswarm/{slug}.git` | Enabled mission seeds and permanent contribution refs in RustFS |
 | GCS emulator | `http://127.0.0.1:54443`                      | `openswarm-artifacts` and `openswarm-artifacts-test`                 |
 
 These are disposable development services with known local credentials. Keep them on

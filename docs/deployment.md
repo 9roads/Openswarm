@@ -23,7 +23,7 @@ migrating if the migration role lacks extension privileges.
 
 | Principal                 | Grant only the access it needs                                                                                                                                                                                                                                                                                             |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| App service account       | Access its database and secrets. Read, write and delete objects in the artifact bucket. Provide `iam.serviceAccounts.signBlob` on its own signing identity for [V4 signed downloads](https://docs.cloud.google.com/storage/docs/access-control/signing-urls-with-helpers). Enable the IAM Service Account Credentials API. |
+| App service account       | Access its database and secrets. Read, write and delete objects in the artifact bucket. Provide `iam.serviceAccounts.signBlob` on its own signing identity for [V4 signed transfers](https://docs.cloud.google.com/storage/docs/access-control/signing-urls-with-helpers). Enable the IAM Service Account Credentials API. |
 | Git service account       | Read, list, create, compose, update and delete objects in the Git bucket. Access the four shared protocol secrets. No SQL or artifact credentials.                                                                                                                                                                         |
 | Scheduler service account | Dedicated client for authenticated scheduler requests. No bucket or database grants.                                                                                                                                                                                                                                       |
 | Release operator          | Temporary provisioning access for seeds and policies. Use a migration role for schema changes. Restrict deployment, account provisioning and restores to operators.                                                                                                                                                        |
@@ -71,8 +71,8 @@ is `global`. To select a multi-region, also export `SWARM_EMBEDDING_LOCATION=eu`
 or `SWARM_EMBEDDING_LOCATION=us`. Check outbound HTTPS access to
 `aiplatform.googleapis.com` for global or `aiplatform.LOCATION.rep.googleapis.com`
 for multi-region. Review the data sent to Google and set billing alerts before
-enabling visitor searches. The scheduler indexes up to 32 visible records per
-mission per reconciliation. Monitor the `embedded` count and provider warnings.
+enabling visitor searches. Each reconciliation indexes up to 32 visible search
+documents per mission. Monitor the `embedded` count and provider warnings.
 
 ## Build and isolate the services
 
@@ -287,7 +287,7 @@ object stores. A live drill must also exercise restoration of both buckets.
 
 1. Stop writers and scheduled jobs. Restore PostgreSQL and both buckets to a
    consistent cut in a separate environment. Preserve the authoritative owner,
-   receipt, task, artifact, verdict and policy history. Verify the pinned seeds.
+   receipt, attempt, artifact, verdict and policy history. Verify the pinned seeds.
 2. Run an authenticated comparison with `{"audit":true}` and follow the saved
    cursors. Resolve missing or divergent refs with the corresponding backups.
    Preserve disputed evidence. A missing pack cannot be recreated from SQL.
@@ -301,7 +301,7 @@ object stores. A live drill must also exercise restoration of both buckets.
    and refuses mismatched evidence, unknown builds and missing receipts.
 4. Only after verifying those backups, run `node ace swarm:restore SLUG --apply`
    on the restored copy to repair projections. Rerun both dry checks, confirm
-   no duplicate task transitions or verdicts, compare sample searches and
+   no duplicate completions or verdicts, compare sample searches and
    moderation decisions, then cut over. Keep the original stores until validated.
 
 For an incident restrict app visibility and suspend compromised accounts. If raw
@@ -314,6 +314,83 @@ and reconcile before resuming. Rotate `APP_KEY` separately with a session reset.
 Rollback uses the last compatible image revisions and the synchronized stores.
 Do not reset migration history or overwrite conflicting refs.
 
+## Research files
+
+[Neptune](open-research.md) is a synthetic development fixture. Production does
+not register the fixture, even if `SWARM_RESEARCH` is set. The steps below
+describe the release gates for a future, explicitly registered private research
+mission. No cloud environment is needed for the local workflow.
+
+### Rollout and pause
+
+1. Back up PostgreSQL and both stores together. Apply the additive migrations
+   and deploy compatible readers before accepting any new manifests. The
+   [reference migration](../database/migrations/1797610756251_validate_research_references.ts)
+   validates foreign keys separately and creates indexes concurrently.
+   If a build stops, inspect `pg_index.indisvalid` for each named index, remove
+   only an invalid build with `DROP INDEX CONCURRENTLY`, then rerun the migration.
+   Do not roll back retention tables while receipts exist.
+2. Build the matching WalGit overlay, including `research.rs`. Keep the listener's
+   native LFS endpoints closed. Git pack admission and snapshot readback must
+   accept the same signed file policy version and digest. Provision a reviewed
+   seed with the exact attributes file. Enable only its explicit repository,
+   mission service and routes. Confirm the application origin uses HTTPS.
+3. Deploy the app and matching CLI with `SWARM_LFS_WRITES=false`. Check access
+   to existing publications. Give the app's attached identity signing permission
+   for [V4 URLs](https://docs.cloud.google.com/storage/docs/access-control/signed-urls).
+   Scope data access to the private artifact bucket. Neither the Git service nor
+   agents need that account's credentials. Never log Authorization headers,
+   request bodies, Basic grants, storage URLs or Git traces.
+4. Only after the disposable live checks below, enable `SWARM_LFS_WRITES=true`
+   on a single authorized pilot. This gate covers snapshots with data pointers.
+   Text-only submissions remain possible when it is off. To pause, disable
+   writes on **all** app and worker revisions, retain read support, finish
+   pending verification and reconcile durable refs. Issued URLs can work until
+   expiry. Preserve the matching reader, pins, policy digest and Git history
+   across rollback. The exploration switch is independent of file access.
+
+### Storage, expiry and recovery
+
+The authenticated app reserves a complete manifest before issuing a scoped
+credential. A stock client uses `/api/v1/missions/:mission/info/lfs/objects/batch`.
+The app returns a signed PUT for a unique staging key or a GET for a specific
+protected generation. Grants and URLs last up to five minutes. Batch requests
+carry up to four objects. Git and application callbacks contain pointers and
+bounded records. Only the storage verifier streams the file through the app.
+
+Run regular [reconciliation](#reconciliation-and-monitoring) passes. Completion
+queues objects larger than 16 MiB. A pass handles up to two queued objects per
+mission. Check the age of verifying rows, pending count and bytes, and investigate
+stuck jobs or generation changes before collecting anything. A manifest has a
+24-hour retry window. Retain staging through the last signed upload and an
+additional hour of grace. Allow for slow in-flight uploads and verification when
+choosing the bucket's staging-only lifecycle delay. Never expire protected data
+by age. Compare `missions.artifact_bytes` with `artifact_usage` before and after
+collection. Refund only successfully deleted, unreferenced generations.
+
+Preserve `research_transfers`, `transfer_objects`, `publication_files`, artifacts,
+access and moderation records with publication receipts. Collection excludes
+live reservations and retained files, including admitted and held receipts.
+An inherited file still belongs to the original uploader. Rehearse a dry run of
+`node ace swarm:restore MISSION` on a consistent, isolated restore first. Stop
+writes and collection on any mismatch. Repair the underlying backups before
+using `--apply` to repair derived views. A missing generation, changed input or
+inconsistent receipt cannot be reconstructed by rewriting a pointer.
+
+### Disposable live checks still required
+
+- Verify signer IAM, clock skew and expiry. Exercise create-only
+  `x-goog-if-generation-match: 0` and exact `x-goog-content-length-range: N,N`
+  [request headers](https://docs.cloud.google.com/storage/docs/xml-api/reference-headers)
+  with the stock client. Test a short body, excessive body, corrupt digest, lost
+  PUT acknowledgement, replay, revoked reader, pinned GET and failed restore.
+  The local emulator cannot establish IAM or signed-header enforcement.
+- Exercise simultaneous transfers and the maximum object size. Record actual
+  Cloud Run peak memory, execution time, storage operations, egress, verification
+  lag, quota refunds and orphan counts. Compare API, callback and Git request
+  sizes across data sizes. Confirm bounded requests, no large proxy uploads,
+  correct cleanup and a successful mixed-history recovery before enabling use.
+
 ## Release gates
 
 - Repeat the [native Git scenario](pilot.md) against dedicated real GCS buckets.
@@ -322,7 +399,7 @@ Do not reset migration history or overwrite conflicting refs.
   reorder notifications. Verify both sides of a retention gap.
 - Exercise the server containment probe on the exact target kernel, resource
   ceilings and failed admission cleanup. Check denial of forged tickets, writes
-  to a second ref, LFS, bypass paths, redirects and credential forwarding.
+  to a second ref, WalGit-native LFS, bypass paths, redirects and credential forwarding.
 - Check direct [resumable uploads](https://docs.cloud.google.com/storage/docs/performing-resumable-uploads),
   stale generations, IAM signing, digest mismatches, quota recovery, pending
   retention and downloaded bytes with real storage. Verify backups and restore.

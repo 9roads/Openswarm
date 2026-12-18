@@ -39,6 +39,7 @@ const bodyParserConfig = defineConfig({
      */
     types: [
       'application/json',
+      'application/vnd.git-lfs+json',
       'application/json-patch+json',
       'application/vnd.api+json',
       'application/csp-report',

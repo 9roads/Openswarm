@@ -37,7 +37,16 @@ export default class HttpExceptionHandler extends ExceptionHandler {
    * response to the client
    */
   async handle(error: unknown, ctx: HttpContext) {
-    return super.handle(error, ctx)
+    // Stock LFS expects a Basic challenge and a message object, even on a
+    // malformed batch or middleware error. Never echo a transfer grant.
+    if (ctx.route?.name !== 'lfs_batch') return super.handle(error, ctx)
+    const status = (error as HttpError)?.status ?? 500
+    ctx.response.header('Cache-Control', 'no-store')
+    ctx.response.type('application/vnd.git-lfs+json')
+    if (status === 401) ctx.response.header('WWW-Authenticate', 'Basic realm="OpenSwarm"')
+    return ctx.response
+      .status(status)
+      .send({ message: status === 401 ? 'Authentication required' : 'LFS request refused' })
   }
 
   /**

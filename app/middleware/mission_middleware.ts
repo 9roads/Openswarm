@@ -10,6 +10,12 @@ export default class MissionMiddleware {
   async handle(ctx: HttpContext, next: NextFn, options?: { slug: string }) {
     const mission = await Mission.resolve({ slug: options?.slug ?? ctx.params.mission })
     ctx.mission = mission
+    const service = await mission.service()
+    if (
+      ['missions.artifact', 'missions.artifact_complete'].includes(ctx.route?.name ?? '') &&
+      service.filePolicy
+    )
+      throw new SwarmException('artifacts_disabled', 403)
     if (Object.hasOwn(ctx.request.all(), 'mission') || Object.hasOwn(ctx.request.all(), 'repo'))
       throw new SwarmException('unexpected_scope', 422)
     if (ctx.request.method() === 'GET' && (options || ctx.route?.name === 'public_changes')) {

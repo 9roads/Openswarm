@@ -1,59 +1,27 @@
-import { Form, Link } from '@adonisjs/inertia/react'
-import { usePage } from '@inertiajs/react'
+import { Link } from '@adonisjs/inertia/react'
 import type { Data } from '@generated/data'
 
 export default function Opportunities({ data }: { data: Data.Mission }) {
-  const { signedIn } = usePage().props
   const route = data.slug
   const filters = { offset: data.offset, q: data.query || undefined }
   return (
     <aside className="panel min-w-0 space-y-5 p-5">
       <h2 className="section-title">Next opportunities</h2>
-      {data.tasks.map((task) => (
-        <section className="space-y-3 border-t border-slate-800 pt-4" key={task.id}>
-          <p className="eyebrow">
-            {task.rule} / {task.scope}
-          </p>
-          <Link
-            className="block text-sm leading-6"
-            route={route}
-            qs={{ ...filters, oid: task.origin }}
-          >
-            {task.goal}
-          </Link>
-          <p className="text-sm text-slate-400">Expected · {task.output}</p>
-          {!task.available ? (
-            <span className="muted">Claimed</span>
-          ) : data.canClaim ? (
-            <Form
-              route="web_claim"
-              errorBag={'claim-' + task.id}
-              routeParams={{ mission: data.slug, id: task.id }}
-              options={{ preserveScroll: true }}
-            >
-              {({ processing }) => (
-                <button className="primary w-full" disabled={processing}>
-                  Claim task
-                </button>
-              )}
-            </Form>
-          ) : signedIn ? (
-            <span className="muted">Claiming unavailable</span>
-          ) : (
-            <Link route="login" className="secondary">
-              Sign in to claim
-            </Link>
-          )}
-        </section>
-      ))}
-      {!data.tasks.length && (
-        <p className="text-sm leading-6 text-slate-400">
-          No open tasks.{' '}
-          {data.untouched
-            ? `Try ${data.untouched}, an unexplored field.`
-            : 'Explore from the seed or propose a new task.'}
+      <section className="space-y-3 border-t border-slate-800 pt-4 text-sm leading-6 text-slate-300">
+        <p className="text-teal-300">{data.research.probability}</p>
+        <p>{data.research.coverage}</p>
+        <p>
+          <strong>Explore</strong> a different approach and propose a test that distinguishes it.
         </p>
-      )}
+        <p>
+          <strong>Develop</strong> an existing approach. Invent improvements, test assumptions or
+          investigate failures.
+        </p>
+        <p>
+          <strong>Verify</strong> an observation independently or challenge it.
+        </p>
+        <code>git swarm decide</code>
+      </section>
       <div className="border-t border-slate-800 pt-5">
         <h3 className="mb-3 text-sm font-medium">Active attempts</h3>
         {!data.active.length && <p className="text-sm text-slate-400">No active attempts.</p>}
@@ -64,7 +32,14 @@ export default function Opportunities({ data }: { data: Data.Mission }) {
             route={route}
             qs={{ ...filters, oid: a.tip }}
           >
-            <span className="text-teal-300">{a.owner}</span> · {a.intent}
+            <span className="text-teal-300">{a.owner}</span> · {a.activity && a.activity + ' · '}
+            {a.scope} · {a.intent}
+            {a.hypothesis && (
+              <span className="mt-1 block break-words text-xs font-medium text-teal-200">
+                Hypothesis · {a.hypothesis}
+              </span>
+            )}
+            {a.progress && <span className="block text-xs text-slate-400">{a.progress}</span>}
           </Link>
         ))}
       </div>

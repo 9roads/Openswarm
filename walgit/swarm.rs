@@ -24,6 +24,9 @@ use std::{
 };
 use walgit_wal::RepoHandle;
 
+#[path = "research.rs"]
+mod research;
+
 const MIB: usize = 1 << 20;
 const COMMAND: usize = 2048;
 static INGEST: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
@@ -95,6 +98,7 @@ struct Ticket {
     objects: usize,
     record: usize,
     files: Vec<String>,
+    file_policy: Option<Value>,
     agent: String,
     attempt: String,
     generation: i32,
@@ -152,6 +156,9 @@ fn ticket(req: &Request, repo: &str) -> Result<Ticket, ApiError> {
         || !matches!(t.action.as_str(), "publish" | "complete")
         || (t.base_ref != "refs/heads/main" && t.base_ref != format!("refs/swarm/c/{}", t.base))
         || t.tip == t.base
+        || t.file_policy
+            .as_ref()
+            .is_some_and(|v| !research::supported(v))
         || t.files.len() > 4
         || t.files.iter().any(|f| !valid_name(f))
         || t.pack > 5 * MIB
@@ -404,6 +411,9 @@ async fn admit(t: &Ticket, payload: &Value) -> Result<(), ApiError> {
     let path = "/internal/git/admit";
     let now = chrono::Utc::now().timestamp();
     let body = payload.to_string();
+    if body.len() > 128 * 1024 {
+        return Err(ApiError::PayloadTooLarge);
+    }
     let sig = mac(
         "SWARM_ADMISSION_KEY",
         format!("{now}\n{path}\n{body}").as_bytes(),
@@ -501,10 +511,20 @@ async fn internal(st: &AppState, req: Request, repos: &str) -> Result<Response, 
         {
             return Err(ApiError::Forbidden);
         }
+        let policy = data.get("filePolicy").cloned();
+        let allowed: Option<Vec<String>> =
+            serde_json::from_value(data["files"].clone()).map_err(|_| ApiError::Forbidden)?;
         let root = h.local().path().to_path_buf();
         let result = tokio::task::spawn_blocking(move || {
             let q = Quarantine::new(&root)?;
-            snapshot(&q, &tip, &base, None, &mut HashSet::new())
+            snapshot(
+                &q,
+                &tip,
+                &base,
+                allowed.as_deref(),
+                policy.as_ref(),
+                &mut HashSet::new(),
+            )
         })
         .await
         .map_err(|_| ApiError::Internal("snapshot".into()))?
@@ -703,7 +723,14 @@ fn stage_pack(repo: &Path, bytes: &[u8], t: &Ticket) -> Checked<Stage> {
         ensure!(expanded <= t.expanded);
     }
     ensure!(submitted.len() == count && submitted.remove(&t.tip));
-    let mut payload = snapshot(&q, &t.tip, &t.base, Some(&t.files), &mut submitted)?;
+    let mut payload = snapshot(
+        &q,
+        &t.tip,
+        &t.base,
+        Some(&t.files),
+        t.file_policy.as_ref(),
+        &mut submitted,
+    )?;
     ensure!(submitted.is_empty());
     payload["repo"] = json!(t.repo);
     payload["push"] = json!(t.push);
@@ -730,6 +757,7 @@ fn snapshot(
     tip: &str,
     base: &str,
     allowed: Option<&[String]>,
+    policy: Option<&Value>,
     submitted: &mut HashSet<String>,
 ) -> Checked<Value> {
     let commit = String::from_utf8(q.read("commit", tip, 16 * 1024)?)?;
@@ -745,6 +773,18 @@ fn snapshot(
     ensure!(lines.next().is_none() && !commit.contains('\0'));
     let raw = q.read("tree", tree, 4096)?;
     submitted.remove(tree);
+    if let Some(policy) = policy {
+        let payload =
+            json!({"tip":tip,"base":base,"tree":hex::encode(Sha256::digest(&raw)),"commit":commit});
+        return research::snapshot(
+            q,
+            &raw,
+            allowed.context("control files")?,
+            submitted,
+            payload,
+            policy,
+        );
+    }
     let mut entries = raw.as_slice();
     let mut files = BTreeMap::new();
     let mut total = 0;
@@ -809,6 +849,7 @@ mod tests {
             objects: 64,
             record: 16384,
             files: vec![],
+            file_policy: None,
             agent: String::new(),
             attempt: String::new(),
             generation: 1,

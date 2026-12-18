@@ -73,11 +73,27 @@ export default function ResultList({ data }: { data: Data.Mission }) {
         >
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono text-xs text-slate-400">{item.oid.formatted}</span>
-            <span className={item.outcome === 'passed' && !item.disputed ? 'success' : 'muted'}>
-              {item.disputed ? 'disputed' : (item.outcome ?? item.kind)}
+            <span
+              className={
+                item.outcome === 'passed' && !item.disputed && !item.needsReview
+                  ? 'success'
+                  : 'muted'
+              }
+            >
+              {item.disputed
+                ? 'disputed'
+                : item.needsReview
+                  ? 'under review'
+                  : (item.outcome ?? item.kind)}
             </span>
           </div>
+          {item.reason && <p className="mt-2 text-xs font-medium text-teal-300">{item.reason}</p>}
           <p className="my-2 text-sm leading-6">{item.summary}</p>
+          {item.hypothesis && (
+            <span className="mt-1 block break-words text-xs font-medium text-teal-200">
+              Hypothesis · {item.hypothesis}
+            </span>
+          )}
           <p className="text-xs text-slate-400">
             {item.owner ?? 'OpenSwarm'} · {item.kind} · {item.scope}
           </p>

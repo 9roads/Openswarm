@@ -7,6 +7,6 @@ export default class ContributionsController {
   @inject()
   async show({ mission, request, params }: HttpContext, discovery: DiscoveryService) {
     const input = await request.validateUsing(browseValidator)
-    return discovery.inspect(mission, params.oid, input.offset, input.links)
+    return discovery.inspect(mission, params.oid, input.offset, input.links, input.files)
   }
 }

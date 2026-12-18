@@ -6,6 +6,13 @@ export const traffic = limiter.define('source', ({ request }) =>
 export const account = limiter.define('account', ({ auth }) =>
   limiter.allowRequests(180).every('1 minute').usingKey(`account:${auth.getUserOrFail().id}`)
 )
+// A publication normally requires two control requests before the ticket.
+export const transfer = limiter.define('transfer', ({ auth }) =>
+  limiter
+    .allowRequests(40)
+    .every('1 minute')
+    .usingKey('transfer:' + auth.getUserOrFail().id)
+)
 export const publish = limiter.define('push', ({ auth }) =>
   limiter.allowRequests(20).every('1 minute').usingKey(`push:${auth.getUserOrFail().id}`)
 )

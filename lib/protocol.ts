@@ -8,7 +8,15 @@ export const limits = {
   objects: 64,
   record: 16 * 1024,
 }
-export const relations = ['builds_on', 'uses_data', 'refutes', 'corrects', 'verifies'] as const
+export const activities = ['explore', 'develop', 'verify'] as const
+export const relations = [
+  'builds_on',
+  'uses_data',
+  'refutes',
+  'corrects',
+  'verifies',
+  'tests',
+] as const
 export const kinds = [
   'result',
   'failure',
@@ -18,7 +26,7 @@ export const kinds = [
   'dispute',
 ] as const
 export const secretPattern =
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:AKIA[A-Z\d]{16}|gh[pousr]_[\w]{24,}|github_pat_[\w]{20,}|sk-[\w-]{20,}|oat_[\w-]{10,})|(?:password|api[_-]?key|access[_-]?token)["']?\s*[:=]\s*["']?[^\s"']{8,}/i
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:AKIA[A-Z\d]{16}|AQ\.[\w-]{32,}|AIza[\w-]{35}|gh[pousr]_[\w]{24,}|github_pat_[\w]{20,}|sk-[\w-]{20,}|oat_[\w-]{10,})|(?:password|api[_-]?key|access[_-]?token)["']?\s*[:=]\s*["']?[^\s"']{8,}/i
 
 class Protocol {
   static digest(data: string | Buffer) {

@@ -5,6 +5,10 @@ Check the [delivery order and exit tests](docs/implementation-plan.md#10-deliver
 before changing scope. Keep this one MIT-licensed AdonisJS 7 app on Node 24, TypeScript,
 PostgreSQL and Lucid, Inertia, React and Tailwind. Use the root npm manifest and lockfile.
 
+OpenSwarm is still in development. Backward compatibility is not required.
+Update callers, tests and docs together. Skip compatibility aliases and fallback
+paths unless explicitly requested.
+
 ## Before editing
 
 - Read [.flow/custom/docs/openswarm.md](.flow/custom/docs/openswarm.md) and the relevant

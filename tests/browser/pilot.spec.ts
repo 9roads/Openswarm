@@ -121,7 +121,7 @@ test.group('Pilot pages and device handoff', (group) => {
     await page.assertNotVisible(other)
   }).setup(() => new Embeddings().install())
 
-  test('a researcher searches across branches, scrubs frames and claims from a phone', async ({
+  test('a researcher searches across branches, scrubs frames and finds research guidance on a phone', async ({
     pilot: f,
     assert,
     visit,
@@ -170,20 +170,8 @@ test.group('Pilot pages and device handoff', (group) => {
       await page.locator('body').evaluate((body) => (body as { scrollWidth: number }).scrollWidth),
       390
     )
-    await page.getByRole('button', { name: 'Claim task', exact: true }).first().click()
-    const notice = page.getByText('git swarm resume ', { exact: false })
-    await page.assertVisible(notice)
-    const message = await notice.innerText()
-    const id = message.split(' ').at(-1)
-    assert.isString(id)
-    const handoff = await f.request(api + '/attempts/' + id + '/resume', checker.token, {})
-    handoff.assertStatus(200)
-    assert.equal(handoff.body().generation, 1)
-    assert.isFalse(handoff.body().replayed)
-    const retry = await f.request(api + '/attempts/' + id + '/resume', checker.token, {})
-    retry.assertBodyContains({ id, generation: 1, replayed: true })
-    const outsider = await f.request(api + '/attempts/' + id + '/resume', author.token, {})
-    outsider.assertStatus(409)
+    await page.assertVisible(page.getByText('git swarm decide', { exact: true }))
+    assert.equal(await page.getByText('Claim task', { exact: true }).count(), 0)
   })
 
   test('Mosaic shows published evidence and resets draft edits to the received data', async ({
@@ -351,28 +339,6 @@ test.group('Pilot pages and device handoff', (group) => {
       denied.assertStatus(410)
     })
 
-  test('a mission disabled after opening a task returns the user to the home page', async ({
-    pilot: f,
-    visit,
-    browserContext,
-    route,
-  }) => {
-    const { token } = await f.user('contributor')
-    const { owner } = await f.user('reader')
-    const { data } = await f.grant(token)
-    await f.publish(token, data)
-    await browserContext.loginAs(await User.findOrFail(owner))
-    const page = await visit(route('tracklets'))
-    const claim = page.getByRole('button', { name: 'Claim task', exact: true })
-    await page.assertVisible(claim)
-    await db.from('missions').where('slug', 'tracklets').update({ enabled: false })
-    await claim.click()
-    await page.assertVisible(
-      page.getByText('This operation is no longer available.', { exact: true })
-    )
-    await page.assertPath(route('home'))
-  })
-
   test('source and follow-on pages retain independent offsets on the selected record', async ({
     pilot: f,
     assert,
@@ -444,21 +410,22 @@ test.group('Pilot pages and device handoff', (group) => {
     pilot: f,
     visit,
     route,
-    assert,
   }) => {
     const author = await f.user('alice')
     const peer = await f.user('bob')
     const source = await f.grant(author.token, { complete: true })
     await f.publish(author.token, source.data)
-    const board = await f.request(api + '/explore', peer.token)
-    const task = board.body().tasks[0]
-    assert.equal(task.rule, 'replicate')
-    const claim = await f.request(api + '/tasks/' + task.id + '/claims', peer.token, {
+    const verificationStart = await f.request(api + '/attempts', peer.token, {
+      base: source.data.tip,
+      activity: 'verify',
       key: randomUUID(),
       intent: 'Verify motion',
     })
-    claim.assertStatus(200)
-    const verification = await f.grant(peer.token, { attempt: claim.body(), complete: true })
+    verificationStart.assertStatus(200)
+    const verification = await f.grant(peer.token, {
+      attempt: verificationStart.body(),
+      complete: true,
+    })
     const link = (relation: string) => ({
       relation,
       target: source.data.tip,

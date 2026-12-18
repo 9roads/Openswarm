@@ -1,17 +1,33 @@
+import type { ExplorationDecision, ResearchActivity } from './protocol.js'
+
 export type Attempt = {
+  activity: ResearchActivity
+  branch?: string | null
+  decision?: ExplorationDecision | null
   id: string
   base: string
   generation: number
   scope: string
-  rule?: string
-  task?: string
+  hypothesis?: string | null
   expiresAt: string
   replayed?: boolean
   outcome: string
 }
 export type AttemptState = Attempt & {
-  pending?: { key: string; tip: string; complete: boolean; id?: string }
+  pending?: {
+    key: string
+    tip: string
+    complete: boolean
+    hypothesis?: string
+    transfer?: string
+    id?: string
+  }
 }
 export type Connection = { api: string; slug: string; url: string; seed: string }
 
+export type TransferStatus = {
+  id: string
+  state: 'uploading' | 'verifying' | 'ready'
+  missing: string[]
+}
 export type Session = { id: string; url: string; offset?: number; uploaded?: boolean }

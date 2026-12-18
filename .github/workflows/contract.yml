@@ -16,6 +16,8 @@ jobs:
     env:
       COMPOSE_PROJECT_NAME: openswarm-check-ci
       SWARM_APP_URL: http://app:3333
+      SWARM_RESEARCH: 'true'
+      SWARM_LFS_WRITES: 'true'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -33,6 +35,13 @@ jobs:
           npm run lint
           npm run build
           npx playwright install --with-deps chromium --only-shell
+      - name: Check stock Git LFS transfers on separate local origins
+        run: |
+          if ! git lfs version; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends git-lfs
+          fi
+          node scripts/check_lfs_transport.mjs
       - name: Compile the overlay and test the upstream server
         run: |
           docker compose --profile full build --build-arg CONTRACT_TESTS=1 walgit
@@ -46,6 +55,8 @@ jobs:
           node scripts/check_device.mjs
       - name: Exercise stock Git, interrupted uploads and recovery
         run: node scripts/check_pilot.mjs
+      - name: Share, reproduce and recover research files from independent checkouts
+        run: node scripts/check_research.mjs
       - name: Restore a backup and repair projections in an isolated database
         run: node scripts/check_restore.mjs
       - name: Measure scoped discovery with distinct ref populations

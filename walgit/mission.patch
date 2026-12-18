@@ -72,3 +72,37 @@ index ca89d49..e9fb245 100644
 +    }
      let principal = st.auth.require_write(headers).await.map_err(auth_err)?;
      if let Some(msg) = push_url_must_be_git(st, route, headers) {
+diff --git a/crates/walgit-server/Cargo.toml b/crates/walgit-server/Cargo.toml
+--- a/crates/walgit-server/Cargo.toml
++++ b/crates/walgit-server/Cargo.toml
+@@ -46,12 +46,13 @@
+ metrics.workspace = true
+ metrics-exporter-prometheus.workspace = true
+ uuid.workspace = true
+ hex.workspace = true
+ sha1.workspace = true
+ sha2.workspace = true
++regex = "=1.13.1"
+ hmac.workspace = true
+ rand.workspace = true
+ dashmap.workspace = true
+ parking_lot.workspace = true
+ moka.workspace = true
+ jsonwebtoken.workspace = true
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -5904,12 +5904,13 @@
+  "moka",
+  "parking_lot",
+  "prost",
+  "prost-types",
+  "rand 0.9.5",
+  "rcgen",
++ "regex",
+  "reqwest 0.12.28",
+  "rust-embed",
+  "rustls 0.23.43",
+  "rustls-pemfile",
+  "serde",
+  "serde_json",

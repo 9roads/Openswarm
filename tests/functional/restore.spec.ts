@@ -52,7 +52,7 @@ test.group('Pilot restore command', (group) => {
     await clean.exec()
     clean.assertSucceeded()
     assert.lengthOf(await db.from('mission_events').where('type', 'published'), before.length)
-    assert.lengthOf(await db.from('tasks'), 2)
+    assert.isEmpty(await db.from('tasks'))
     assert.lengthOf(await db.from('tracks'), 2)
     const board = await f.request(api + '/explore', owners[0].token)
     board.assertStatus(200)
@@ -122,6 +122,8 @@ test.group('Pilot restore command', (group) => {
     unscored.data.files['swarm.json'] = JSON.stringify({
       ...JSON.parse(unscored.data.files['swarm.json']),
       kind: 'hypothesis',
+      metadata: { difference: 'Use alternative inputs', test: 'Compare checker output' },
+      links: [{ target: passing.data.tip, relation: 'builds_on', why: 'Use the seed dataset' }],
     })
     await f.publish(token, unscored.data)
     await db.from('mosaics').delete()

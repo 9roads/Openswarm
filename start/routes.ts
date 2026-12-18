@@ -2,9 +2,11 @@ import db from '@adonisjs/lucid/services/db'
 import router from '@adonisjs/core/services/router'
 import { controllers } from '#generated/controllers'
 import { middleware } from '#start/kernel'
-import { traffic, account, publish } from '#start/limiter'
+import { traffic, account, publish, transfer } from '#start/limiter'
 import '#missions/tracklets/routes'
 import '#missions/mosaic/routes'
+import '#missions/pack/routes'
+import '#missions/neptune/routes'
 
 router
   .get('/readyz', async ({ response }) => {
@@ -36,6 +38,11 @@ router
   .as('approve')
 router
   .group(() => {
+    router
+      .post('/missions/:mission/info/lfs/objects/batch', [controllers.LfsBatches, 'store'])
+      .where('mission', /[a-z0-9][a-z0-9-]{0,62}/)
+      .use(middleware.lfsAuthentication())
+      .as('lfs_batch')
     router.post('/devices', [controllers.Devices, 'store'])
     router.post('/tokens', [controllers.Tokens, 'store'])
     router.delete('/tokens/current', [controllers.Tokens, 'destroy']).use(api)
@@ -62,10 +69,23 @@ router
             router.post('/pushes', [controllers.Pushes, 'store']).as('push')
           })
           .use(publish)
+        router
+          .group(() => {
+            router
+              .group(() => {
+                router.post('/', [controllers.Transfers, 'store']).as('transfers')
+                router.patch('/:id', [controllers.Transfers, 'update']).as('transfer_completion')
+              })
+              .use(transfer)
+            router.get('/:id', [controllers.Transfers, 'show']).as('transfer')
+          })
+          .prefix('/transfers')
+        router.post('/lfs/credentials', [controllers.LfsCredentials, 'store']).as('lfs_credentials')
         router.get('/artifacts/:id', [controllers.Artifacts, 'show']).as('artifact')
         router.get('/changes', [controllers.Changes, 'index']).as('changes')
-        router.post('/tasks', [controllers.Tasks, 'store']).as('tasks')
-        router.post('/tasks/:id/claims', [controllers.Claims, 'store']).as('claim')
+        router.get('/reviews', [controllers.SourceReviews, 'index']).as('reviews')
+        router.get('/attempts', [controllers.Attempts, 'index']).as('active')
+        router.post('/attempts/:id/progress', [controllers.AttemptProgress, 'store']).as('progress')
         router.post('/attempts', [controllers.Attempts, 'store']).as('start')
         router.post('/attempts/:id/resume', [controllers.Resumptions, 'store']).as('resume')
         router.post('/attempts/:id/renew', [controllers.Renewals, 'store']).as('renew')
@@ -95,11 +115,6 @@ router
       .get('/changes', [controllers.PublicCursors, 'show'])
       .use(middleware.mission())
       .as('public_changes')
-    router
-      .post('/tasks/:id/claims', [controllers.WebClaims, 'store'])
-      .where('id', router.matchers.uuid())
-      .use([web, middleware.mission()])
-      .as('web_claim')
   })
   .prefix('/m/:mission')
   .use(traffic)

@@ -23,7 +23,17 @@ server=$!
 trap 'kill -TERM "$server"; wait "$server"' TERM INT
 curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:8081/readyz
 
-for slug in tracklets mosaic; do
+names='tracklets mosaic'
+export SWARM_REPOS=openswarm/tracklets,openswarm/mosaic
+if [ "${SWARM_RESEARCH:-false}" = true ]; then
+  names="$names neptune"
+  export SWARM_REPOS="$SWARM_REPOS,openswarm/neptune"
+fi
+if [ -n "${PACK_RUN_ID:-}" ] && [ -n "${PACK_PUBLIC_KEY:-}" ]; then
+  names="$names pack"
+  export SWARM_REPOS="$SWARM_REPOS,openswarm/pack"
+fi
+for slug in $names; do
   url=http://127.0.0.1:8081/openswarm/$slug.git
   case "$(s3 -I -o /dev/null -w '%{http_code}' "$bucket/repos/openswarm/$slug/manifest.pb")" in
     200) ;;
@@ -46,7 +56,6 @@ for slug in tracklets mosaic; do
 done
 kill -TERM "$server"
 wait "$server" || true
-export SWARM_REPOS=openswarm/tracklets,openswarm/mosaic
 export WALGIT__EVENTS__WEBHOOK_URL="$SWARM_APP_URL/internal/git/events"
 touch /tmp/seeded
 exec walgit serve

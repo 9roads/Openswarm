@@ -2,6 +2,7 @@ import { BaseSeeder } from '@adonisjs/lucid/seeders'
 import db from '@adonisjs/lucid/services/db'
 import Mission from '#models/mission'
 import WalgitService from '#services/git/walgit_service'
+import swarm from '#config/swarm'
 
 export default class MissionSeeder extends BaseSeeder {
   async run() {
@@ -19,6 +20,26 @@ export default class MissionSeeder extends BaseSeeder {
         'diamond',
         'Solve a five by five picture puzzle.',
       ],
+      ...(swarm.research
+        ? [
+            [
+              'neptune',
+              'cb149f9ebddbdc4c75abe73fa01a2bd25225c6b8',
+              'icy-bodies',
+              'Investigate the synthetic outer solar system.',
+            ],
+          ]
+        : []),
+      ...(swarm.pack
+        ? [
+            [
+              'pack',
+              '7c774ed7d62bf5c7c1961dd21a1e0ceaeeebbbdd',
+              'sensors',
+              'Compress the synthetic recording losslessly.',
+            ],
+          ]
+        : []),
     ]) {
       const repo = 'openswarm/' + slug
       if ((await git.ref(repo, 'refs/heads/main')) !== seed)

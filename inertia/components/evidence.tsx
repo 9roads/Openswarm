@@ -12,13 +12,14 @@ export default function Evidence({ data, children }: { data: Data.Mission; child
         <p className="mt-3 text-sm text-slate-300">
           Run these commands in a disposable workspace. Git author information will be public.
         </p>
-        <pre className="notice">{`git swarm login\ngit swarm join ${data.slug}\ncd ${data.slug}\ngit swarm start ${data.seed} --intent "Explore a candidate"`}</pre>
+        <pre className="notice">{`git swarm login\ngit swarm join ${data.slug}\ncd ${data.slug}\ngit swarm start ${data.seed} --activity explore --intent "Explore a candidate"`}</pre>
       </section>
     )
   const filters = { offset: data.offset, q: data.query || undefined }
   const current = {
     ...filters,
     oid: s.oid.raw,
+    files: s.filesOffset,
     links: s.linksOffset,
     backlinks: s.backlinksOffset,
   }
@@ -32,8 +33,9 @@ export default function Evidence({ data, children }: { data: Data.Mission; child
       </div>
       <p className="mt-4 text-lg leading-7">{s.summary}</p>
       <p className="mt-2 text-sm text-slate-400">
-        {s.owner ?? 'OpenSwarm'} · {s.kind} · {s.replicationLabel}
+        {s.owner ?? 'OpenSwarm'} · {s.kind} · {s.research?.checks ?? s.replicationLabel}
       </p>
+      <p className="mt-2 text-xs leading-5 text-slate-400">Peer reports · {s.peerSummary}</p>
       {(s.disputed || s.needsReview) && (
         <p className="notice">
           {s.disputed ? 'Disputed evidence' : 'A related result is under review'}
@@ -49,6 +51,92 @@ export default function Evidence({ data, children }: { data: Data.Mission; child
           Author’s unverified score ·{' '}
           <data value={s.claimedScore.raw}>{s.claimedScore.formatted}</data>
         </p>
+      )}
+      {s.research && (
+        <div className="mt-3 space-y-2 text-sm text-slate-300">
+          {s.research.object && <p>Catalogue match · {s.research.object}</p>}
+          {s.research.ids && <p>Input · {s.research.ids}</p>}
+          {s.research.branch && s.hypothesis && (
+            <Link
+              route={route}
+              qs={{ ...filters, oid: s.research.branch.raw }}
+              className="block break-words text-teal-300"
+            >
+              Hypothesis · {s.hypothesis}{' '}
+              <span className="font-mono text-xs">{s.research.branch.formatted}</span>
+            </Link>
+          )}
+          {s.research.tests && <p>{s.research.tests}</p>}
+          {s.research.active.length ? (
+            <h3 className="font-medium">Active branches in this subtree</h3>
+          ) : (
+            !s.research.truncated && (
+              <p className="text-slate-400">No active branches in this subtree.</p>
+            )
+          )}
+          {s.research.active.map(({ branch, count }) => (
+            <Link
+              className="block text-teal-300"
+              key={branch.raw}
+              route={route}
+              qs={{ ...filters, oid: branch.raw }}
+            >
+              {branch.formatted} · {count}
+            </Link>
+          ))}
+          {s.research.truncated ? (
+            <p>Partial view of active branches. Inspect a nearer ancestor for more detail.</p>
+          ) : (
+            s.research.more && <p>Showing the eight busiest branches.</p>
+          )}
+        </div>
+      )}
+      {s.metadata && (
+        <details className="mt-4 text-sm text-slate-300">
+          <summary className="cursor-pointer">Author metadata · unverified</summary>
+          <pre className="notice whitespace-pre-wrap break-words">{s.metadata}</pre>
+        </details>
+      )}
+      {s.checkout && (
+        <section className="mt-5 border-t border-slate-800 pt-4 text-sm">
+          <h3 className="font-medium">Research files</h3>
+          <p className="mt-2 text-slate-400">
+            Fetch code and pointers from a joined repository. Review untrusted files before use. Run
+            each download in the new checkout.
+          </p>
+          <pre className="notice whitespace-pre-wrap break-all">{s.checkout}</pre>
+          {s.files.length === 0 && <p className="mt-2 text-slate-400">No files at this offset.</p>}
+          <ul className="divide-y divide-slate-800 text-slate-300">
+            {s.files.map((file) => (
+              <li key={file.path} className="py-3">
+                <code className="break-all text-teal-200">{file.path}</code>
+                <span className="block text-xs text-slate-400">
+                  {file.storage} ·{' '}
+                  <data value={file.size.raw} title={file.size.label}>
+                    {file.size.formatted}
+                  </data>
+                </span>
+                <details className="mt-1 text-xs">
+                  <summary className="cursor-pointer">SHA-256 and retrieval command</summary>
+                  <code className="mt-1 block break-all">{file.sha256}</code>
+                  <code className="mt-1 block break-all">{file.command}</code>
+                </details>
+              </li>
+            ))}
+          </ul>
+          <nav className="flex flex-wrap gap-3 text-teal-300" aria-label="Research files">
+            {s.filesOffset > 0 && (
+              <Link route={route} qs={{ ...current, files: 0 }} preserveScroll>
+                First files
+              </Link>
+            )}
+            {s.nextFiles !== null && (
+              <Link route={route} qs={{ ...current, files: s.nextFiles }} preserveScroll>
+                More files →
+              </Link>
+            )}
+          </nav>
+        </section>
       )}
       {children}
       <div className="mt-5 border-t border-slate-800 pt-4">

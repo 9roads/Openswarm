@@ -1,0 +1,131 @@
+[
+  {
+    "query": "reducing impulse errors",
+    "rare": true,
+    "hits": [
+      {
+        "oid": "baseline",
+        "relevance": 1,
+        "age": 15
+      },
+      {
+        "oid": "conventional-1",
+        "relevance": 0.999,
+        "age": 16
+      },
+      {
+        "oid": "conventional-2",
+        "relevance": 0.998,
+        "age": 17
+      },
+      {
+        "oid": "conventional-3",
+        "relevance": 0.997,
+        "age": 18
+      },
+      {
+        "oid": "conventional-4",
+        "relevance": 0.996,
+        "age": 19
+      },
+      {
+        "oid": "conventional-5",
+        "relevance": 0.995,
+        "age": 20
+      },
+      {
+        "oid": "conventional-6",
+        "relevance": 0.994,
+        "age": 21
+      },
+      {
+        "oid": "conventional-7",
+        "relevance": 0.993,
+        "age": 22
+      },
+      {
+        "oid": "alternative",
+        "relevance": 0.99,
+        "age": 14
+      },
+      {
+        "oid": "distractor",
+        "relevance": 0.4,
+        "age": 7
+      }
+    ],
+    "grades": {
+      "baseline": 1,
+      "alternative": 3,
+      "distractor": 0,
+      "missed": 1,
+      "conventional-1": 1,
+      "conventional-2": 1,
+      "conventional-3": 1,
+      "conventional-4": 1,
+      "conventional-5": 0,
+      "conventional-6": 0,
+      "conventional-7": 0
+    },
+    "citations": [
+      {
+        "source": "alternative",
+        "owner": 1,
+        "age": 5,
+        "eligible": true
+      },
+      {
+        "source": "alternative",
+        "owner": 1,
+        "age": 4,
+        "eligible": true
+      },
+      {
+        "source": "distractor",
+        "owner": 2,
+        "age": 2,
+        "eligible": false
+      }
+    ]
+  },
+  {
+    "query": "correction for ambiguous markers",
+    "rare": false,
+    "hits": [
+      {
+        "oid": "old",
+        "relevance": 1,
+        "age": 30
+      },
+      {
+        "oid": "correction",
+        "relevance": 1,
+        "age": 15
+      },
+      {
+        "oid": "negative",
+        "relevance": 0.8,
+        "age": 28
+      }
+    ],
+    "grades": {
+      "old": 0,
+      "correction": 3,
+      "negative": 1
+    },
+    "citations": [
+      {
+        "source": "old",
+        "owner": 1,
+        "age": 15,
+        "eligible": false
+      },
+      {
+        "source": "correction",
+        "owner": 3,
+        "age": 8,
+        "eligible": true
+      }
+    ]
+  }
+]

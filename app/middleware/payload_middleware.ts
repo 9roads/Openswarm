@@ -30,9 +30,17 @@ export default class PayloadMiddleware {
 
   private parser = new BodyParser(bodyParserConfig)
 
+  // Control files are exact Git bytes. Normalizing the outer request's
+  // strings would change their blob identities before preflight.
+  private transferParser = new BodyParser({
+    ...bodyParserConfig,
+    json: { ...bodyParserConfig.json, trimWhitespaces: false, limit: '128kb' },
+  })
+
   async handle(ctx: HttpContext, next: NextFn) {
     const { request } = ctx
     const path = ctx.route?.pattern
+    if (ctx.route?.name === 'missions.transfers') return this.transferParser.handle(ctx, next)
     if (!path?.startsWith('/internal/')) return this.parser.handle(ctx, next)
 
     // Verify the exact bytes emitted by WalGit before JSON parsing.

@@ -50,6 +50,7 @@ test.group('Pilot trust boundaries', (group) => {
       { reason: 'corrections without a source', change: { kind: 'correction' } },
       { reason: 'disputes without a source', change: { kind: 'dispute' } },
       { reason: 'untyped links', change: { links: [null] } },
+      { reason: 'separate branch declarations', change: { direction: 'A different approach' } },
       { reason: 'self-asserted verdicts', change: { outcome: 'passed' } },
       { reason: 'NUL in a summary', change: { summary: 'valid\0tail' } },
     ])
@@ -165,27 +166,6 @@ test.group('Pilot trust boundaries', (group) => {
     const invalid = await f.request(api + '/search?q=bad%00query', token)
     invalid.assertStatus(422)
   })
-
-  test('a task rejects {reason}')
-    .with([
-      { reason: 'multiple exclusive slots', change: { slots: 2 } },
-      { reason: 'the scope of another mission', change: { scope: 'diamond' } },
-      { reason: 'a foreign input', change: { inputs: [mosaicSeed] } },
-      { reason: 'duplicate inputs', change: { inputs: [seed, seed] } },
-    ])
-    .run(async ({ pilot: f }, { change }) => {
-      const { token } = await f.user()
-      const response = await f.request(api + '/tasks', token, {
-        scope: record.scope,
-        origin: seed,
-        inputs: [],
-        goal: 'Confirm',
-        output: 'A track',
-        rule: 'pass',
-        ...change,
-      })
-      response.assertStatus(422)
-    })
 
   test('replay of a device request never extends approval or switches its account', async ({
     pilot: f,
@@ -321,41 +301,19 @@ test.group('Pilot trust boundaries', (group) => {
     assert.lengthOf(await db.from('agents').where({ owner, name: 'git-swarm' }), 1)
   })
 
-  test('a public {field} rejects {reason}')
-    .with(
-      ['attempt', 'claim', 'goal', 'output'].flatMap((field) => [
-        { field, reason: 'credential-like text', unsafe: 'api_key=abcdefghijk' },
-        { field, reason: 'a control character', unsafe: 'bad\0input' },
-      ])
-    )
-    .run(async ({ pilot: f, assert }, { field, unsafe }) => {
+  test('a public intent rejects {reason}')
+    .with([
+      { reason: 'credential-like text', unsafe: 'api_key=abcdefghijk' },
+      { reason: 'a control character', unsafe: 'bad\0input' },
+    ])
+    .run(async ({ pilot: f, assert }, { unsafe }) => {
       const { token } = await f.user()
-      const task = {
-        scope: record.scope,
-        origin: seed,
-        inputs: [],
-        goal: 'Test',
-        output: 'A pass',
-        rule: 'pass',
-      }
-      const attempt = { key: randomUUID(), intent: unsafe }
-      if (field === 'claim') {
-        const proposed = await f.request(api + '/tasks', token, task)
-        proposed.assertStatus(200)
-        const rejected = await f.request(
-          api + '/tasks/' + proposed.body().id + '/claims',
-          token,
-          attempt
-        )
-        rejected.assertStatus(422)
-      } else if (field === 'attempt') {
-        const rejected = await f.request(api + '/attempts', token, { base: seed, ...attempt })
-        rejected.assertStatus(422)
-      } else {
-        const rejected = await f.request(api + '/tasks', token, { ...task, [field]: unsafe })
-        rejected.assertStatus(422)
-        assert.isEmpty(await db.from('tasks'))
-      }
+      const rejected = await f.request(api + '/attempts', token, {
+        key: randomUUID(),
+        base: seed,
+        intent: unsafe,
+      })
+      rejected.assertStatus(422)
       assert.isEmpty(await db.from('attempts'))
     })
 })

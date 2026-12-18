@@ -50,7 +50,10 @@ services:
     environment:
       AWS_ACCESS_KEY_ID: openswarm-local
       AWS_SECRET_ACCESS_KEY: local-object-store
+      SWARM_RESEARCH: ${SWARM_RESEARCH:-false}
       SWARM_APP_URL: ${SWARM_APP_URL:-http://host.docker.internal:3333}
+      PACK_PUBLIC_KEY: ${PACK_PUBLIC_KEY:-}
+      PACK_RUN_ID: ${PACK_RUN_ID:-}
       SWARM_ADMISSION_KEY: development-only-admission-change-before-launch
       SWARM_RPC_KEY: development-only-rpc-change-before-launch
       SWARM_TICKET_KEY: development-only-ticket-change-before-launch
@@ -63,6 +66,8 @@ services:
       - ./scripts/make-seeds.sh:/make-seeds.sh:ro
       - ./missions/tracklets/fixtures:/seeds/tracklets/fixtures:ro
       - ./missions/mosaic/fixtures:/seeds/mosaic/fixtures:ro
+      - ./missions/neptune/fixtures:/seeds/neptune/fixtures:ro
+      - ./missions/pack/fixtures:/seeds/pack/fixtures:ro
       - ./walgit/policy.json:/policy.json:ro
       - git-cache:/var/lib/walgit
     healthcheck:
@@ -74,7 +79,7 @@ services:
     image: fsouza/fake-gcs-server@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef
     entrypoint: [sh, -ec]
     command:
-      - mkdir -p /storage/openswarm-artifacts /storage/openswarm-artifacts-test && exec /bin/fake-gcs-server -scheme http -port 4443 -filesystem-root /storage
+      - mkdir -p /storage/openswarm-artifacts /storage/openswarm-artifacts-test && exec /bin/fake-gcs-server -scheme http -port 4443 -public-host 127.0.0.1 -filesystem-root /storage
     ports: ['127.0.0.1:54443:4443']
     volumes: ['artifacts:/storage']
     healthcheck:
@@ -96,7 +101,13 @@ services:
         condition: service_healthy
     environment:
       HOST: 0.0.0.0
+      SWARM_RESEARCH: ${SWARM_RESEARCH:-false}
+      SWARM_ADAPTIVE_EXPLORATION: ${SWARM_ADAPTIVE_EXPLORATION:-true}
+      SWARM_LFS_WRITES: ${SWARM_LFS_WRITES:-false}
       SWARM_EMBEDDINGS: ${SWARM_EMBEDDINGS:-false}
+      SWARM_GEMINI_API_KEY: ${SWARM_GEMINI_API_KEY:-}
+      PACK_PUBLIC_KEY: ${PACK_PUBLIC_KEY:-}
+      PACK_RUN_ID: ${PACK_RUN_ID:-}
       GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:-}
       SWARM_EMBEDDING_LOCATION: ${SWARM_EMBEDDING_LOCATION:-global}
       DB_HOST: postgres

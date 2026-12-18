@@ -47,8 +47,7 @@ test.group('Native publication control plane', (group) => {
       links: [{ oid: failure.data.tip, relation: 'builds_on' }],
     })
     assert.lengthOf(await db.from('tracks'), 1)
-    assert.lengthOf(await db.from('tasks').where('rule', 'replicate'), 1)
-    assert.lengthOf(await db.from('tasks').where('rule', 'repair'), 1)
+    assert.isEmpty(await db.from('tasks'))
     const board = await f.request(api + '/explore', alice.token)
     assert.equal(board.body().items[0].oid, next.data.tip)
     assert.isAtMost(Buffer.byteLength(JSON.stringify(board.body())), 12288)
@@ -214,8 +213,8 @@ test.group('Native publication control plane', (group) => {
     }
     assert.lengthOf(await db.from('evaluations'), 1)
     assert.lengthOf(await db.from('tracks'), 1)
-    assert.lengthOf(await db.from('tasks'), 1)
-    for (const type of ['completed', 'published', 'task_created']) {
+    assert.isEmpty(await db.from('tasks'))
+    for (const type of ['completed', 'published']) {
       assert.lengthOf(await db.from('mission_events').where({ type }), 1)
     }
     const more = await f.request(api + '/pushes', token, {
@@ -236,6 +235,8 @@ test.group('Native publication control plane', (group) => {
       data.files['swarm.json'] = JSON.stringify({
         ...JSON.parse(data.files['swarm.json']),
         kind: 'hypothesis',
+        metadata: { difference: 'Use alternative inputs', test: 'Compare checker output' },
+        links: [{ target: data.base, relation: 'builds_on', why: 'Use the seed dataset' }],
         score: 9000,
       })
       const receipt = await f.publish(token, data)
@@ -255,7 +256,12 @@ test.group('Native publication control plane', (group) => {
     .run(async ({ pilot: f }, { slug, kind }) => {
       const { token } = await f.user()
       const { data } = await f.grant(token, { slug })
-      data.files['swarm.json'] = JSON.stringify({ ...JSON.parse(data.files['swarm.json']), kind })
+      data.files['swarm.json'] = JSON.stringify({
+        ...JSON.parse(data.files['swarm.json']),
+        metadata: { difference: 'Use alternative inputs', test: 'Compare checker output' },
+        links: [{ target: data.base, relation: 'builds_on', why: 'Use the seed dataset' }],
+        kind,
+      })
       await f.publish(token, data)
       const bytes = await readFile(new URL(`../../missions/${slug}/checker.ts`, import.meta.url))
       const checker = createHash('sha256').update(bytes).digest('hex')

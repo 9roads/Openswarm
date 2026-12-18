@@ -5,5 +5,13 @@
     "jsx": "react",
     "outDir": "./build"
   },
+  "exclude": [
+    "inertia/**",
+    "node_modules/**",
+    "build/**",
+    "bower_components/**",
+    "jspm_packages/**",
+    "tmp/**"
+  ],
   "references": [{ "path": "./tsconfig.inertia.json" }]
 }

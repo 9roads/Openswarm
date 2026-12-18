@@ -259,6 +259,8 @@ export default class ReconciliationService {
     const verification = await this.artifacts.batch(m)
     const collected = await this.artifacts.collect(m)
     const embedded = await this.embeddings.batch(m)
+    const service = await m.service()
+    await service.progress?.refresh(mission)
     const backlog = await db
       .from('artifacts')
       .where({ mission })

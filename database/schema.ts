@@ -6,6 +6,7 @@
 
 import { BaseModel, column } from '@adonisjs/lucid/orm'
 import { DateTime } from 'luxon'
+import type { ExplorationDecision, ResearchFile, FilePolicy } from '#types/protocol'
 
 export class AgentSchema extends BaseModel {
   static $columns = ['createdAt', 'id', 'name', 'owner', 'revokedAt'] as const
@@ -34,7 +35,7 @@ export class ArtifactUsageSchema extends BaseModel {
 }
 
 export class ArtifactSchema extends BaseModel {
-  static $columns = ['createdAt', 'error', 'generation', 'id', 'mediaType', 'mission', 'objectKey', 'owner', 'retryAt', 'sha256', 'size', 'staging', 'stagingGeneration', 'state'] as const
+  static $columns = ['createdAt', 'error', 'generation', 'id', 'mediaType', 'mission', 'objectKey', 'owner', 'retryAt', 'sha256', 'size', 'staging', 'stagingGeneration', 'state', 'uploadUntil'] as const
   $columns = ArtifactSchema.$columns
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
@@ -64,17 +65,23 @@ export class ArtifactSchema extends BaseModel {
   declare stagingGeneration: string | null
   @column()
   declare state: string
+  @column.dateTime()
+  declare uploadUntil: DateTime | null
 }
 
 export class AttemptSchema extends BaseModel {
-  static $columns = ['agent', 'base', 'createdAt', 'expiresAt', 'generation', 'id', 'intent', 'mission', 'outcome', 'owner', 'requestKey', 'slot', 'task', 'tip'] as const
+  static $columns = ['activity', 'agent', 'base', 'createdAt', 'decision', 'expiresAt', 'generation', 'id', 'intent', 'mission', 'outcome', 'owner', 'progress', 'requestKey', 'scope', 'slot', 'task', 'tip'] as const
   $columns = AttemptSchema.$columns
+  @column()
+  declare activity: string | null
   @column()
   declare agent: string
   @column()
   declare base: string
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
+  @column()
+  declare decision: ExplorationDecision | null
   @column.dateTime()
   declare expiresAt: DateTime
   @column()
@@ -90,7 +97,11 @@ export class AttemptSchema extends BaseModel {
   @column()
   declare owner: number
   @column()
+  declare progress: string | null
+  @column()
   declare requestKey: string
+  @column()
+  declare scope: string | null
   @column()
   declare slot: number | null
   @column()
@@ -151,8 +162,10 @@ export class ContributionEmbeddingSchema extends BaseModel {
 }
 
 export class ContributionSchema extends BaseModel {
-  static $columns = ['checkerOutcome', 'createdAt', 'disputed', 'extension', 'kind', 'mission', 'oid', 'owner', 'push', 'scope', 'summary', 'tags', 'title', 'version', 'visible'] as const
+  static $columns = ['branch', 'checkerOutcome', 'createdAt', 'disputed', 'extension', 'kind', 'mission', 'oid', 'owner', 'push', 'scope', 'summary', 'tags', 'title', 'version', 'visible'] as const
   $columns = ContributionSchema.$columns
+  @column()
+  declare branch: string | null
   @column()
   declare checkerOutcome: string | null
   @column.dateTime({ autoCreate: true })
@@ -246,6 +259,49 @@ export class EvaluationSchema extends BaseModel {
   declare parameters: Record<string, unknown>
   @column()
   declare superseded: string | null
+}
+
+export class FrontierInputSchema extends BaseModel {
+  static $columns = ['mission', 'revision', 'vectors'] as const
+  $columns = FrontierInputSchema.$columns
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare revision: bigint | number
+  @column()
+  declare vectors: boolean
+}
+
+export class FrontierItemSchema extends BaseModel {
+  static $columns = ['descendants', 'family', 'familySize', 'mission', 'oid', 'reuseOwners', 'score'] as const
+  $columns = FrontierItemSchema.$columns
+  @column()
+  declare descendants: number
+  @column()
+  declare family: number | null
+  @column()
+  declare familySize: number
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare oid: string
+  @column()
+  declare reuseOwners: number
+  @column()
+  declare score: number
+}
+
+export class FrontierSnapshotSchema extends BaseModel {
+  static $columns = ['generation', 'landscape', 'mission', 'policy'] as const
+  $columns = FrontierSnapshotSchema.$columns
+  @column()
+  declare generation: string
+  @column()
+  declare landscape: Record<string, unknown>
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare policy: string
 }
 
 export class GitConflictSchema extends BaseModel {
@@ -375,6 +431,23 @@ export class MosaicSchema extends BaseModel {
   declare oid: string
 }
 
+export class NeptuneMatchSchema extends BaseModel {
+  static $columns = ['checkedAt', 'mission', 'objectId', 'oid', 'preferred', 'source'] as const
+  $columns = NeptuneMatchSchema.$columns
+  @column.dateTime()
+  declare checkedAt: DateTime
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare objectId: string
+  @column()
+  declare oid: string
+  @column()
+  declare preferred: boolean
+  @column()
+  declare source: string | null
+}
+
 export class OwnerSchema extends BaseModel {
   static $columns = ['handle', 'id', 'moderator', 'suspended', 'verifiedAt'] as const
   $columns = OwnerSchema.$columns
@@ -390,8 +463,46 @@ export class OwnerSchema extends BaseModel {
   declare verifiedAt: DateTime
 }
 
+export class PackReceiptSchema extends BaseModel {
+  static $columns = ['mission', 'nonce', 'push'] as const
+  $columns = PackReceiptSchema.$columns
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare nonce: string
+  @column()
+  declare push: string
+}
+
+export class PublicationFileSchema extends BaseModel {
+  static $columns = ['artifact', 'blob', 'bytes', 'generation', 'lfsOid', 'lfsSize', 'mission', 'path', 'push', 'sha256', 'source'] as const
+  $columns = PublicationFileSchema.$columns
+  @column()
+  declare artifact: string | null
+  @column()
+  declare blob: string
+  @column()
+  declare bytes: number
+  @column()
+  declare generation: string | null
+  @column()
+  declare lfsOid: string | null
+  @column()
+  declare lfsSize: bigint | number | null
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare path: string
+  @column()
+  declare push: string
+  @column({ columnName: 'sha256' })
+  declare sha256: string
+  @column()
+  declare source: string | null
+}
+
 export class PublicationSchema extends BaseModel {
-  static $columns = ['action', 'admittedAt', 'agent', 'attempt', 'base', 'bytes', 'createdAt', 'error', 'expiresAt', 'fingerprint', 'generation', 'id', 'mission', 'oid', 'owner', 'publishedAt', 'receipt', 'ref', 'requestKey', 'retryAt', 'state', 'submission', 'tree'] as const
+  static $columns = ['action', 'admittedAt', 'agent', 'attempt', 'base', 'bytes', 'createdAt', 'error', 'expiresAt', 'fingerprint', 'generation', 'id', 'mission', 'oid', 'owner', 'publishedAt', 'receipt', 'ref', 'requestKey', 'retryAt', 'state', 'submission', 'transfer', 'tree'] as const
   $columns = PublicationSchema.$columns
   @column()
   declare action: string
@@ -438,6 +549,8 @@ export class PublicationSchema extends BaseModel {
   @column()
   declare submission: Record<string, unknown> | null
   @column()
+  declare transfer: string | null
+  @column()
   declare tree: string | null
 }
 
@@ -450,6 +563,41 @@ export class RateLimitSchema extends BaseModel {
   declare key: string
   @column()
   declare points: number
+}
+
+export class ResearchTransferSchema extends BaseModel {
+  static $columns = ['agent', 'attempt', 'base', 'completedAt', 'createdAt', 'expiresAt', 'fingerprint', 'generation', 'id', 'manifest', 'mission', 'oid', 'owner', 'policy', 'requestKey'] as const
+  $columns = ResearchTransferSchema.$columns
+  @column()
+  declare agent: string
+  @column()
+  declare attempt: string
+  @column()
+  declare base: string
+  @column.dateTime()
+  declare completedAt: DateTime | null
+  @column.dateTime({ autoCreate: true })
+  declare createdAt: DateTime
+  @column.dateTime()
+  declare expiresAt: DateTime
+  @column()
+  declare fingerprint: string
+  @column()
+  declare generation: number
+  @column()
+  declare id: string
+  @column()
+  declare manifest: ResearchFile[]
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare oid: string
+  @column()
+  declare owner: number
+  @column()
+  declare policy: FilePolicy
+  @column()
+  declare requestKey: string
 }
 
 export class TaskInputSchema extends BaseModel {
@@ -520,6 +668,23 @@ export class TrackSchema extends BaseModel {
   declare mission: string
   @column()
   declare oid: string
+}
+
+export class TransferObjectSchema extends BaseModel {
+  static $columns = ['artifact', 'mission', 'oid', 'size', 'source', 'transfer'] as const
+  $columns = TransferObjectSchema.$columns
+  @column()
+  declare artifact: string
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare oid: string
+  @column()
+  declare size: bigint | number
+  @column()
+  declare source: string | null
+  @column()
+  declare transfer: string
 }
 
 export class UserSchema extends BaseModel {

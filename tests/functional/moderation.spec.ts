@@ -12,61 +12,17 @@ test.group('Policy history and projection restore', (group) => {
     return context.pilot.setup()
   })
 
-  test('a suspended proposal cannot be claimed', async ({ pilot: f, assert }) => {
-    const alice = await f.user('alice')
-    const bob = await f.user('bob')
-    const moderator = await f.user('moderator', true)
-    const proposal = {
-      scope: record.scope,
-      origin: seed,
-      inputs: [],
-      goal: 'Test motion',
-      output: 'A pass',
-      rule: 'pass',
-    }
-    const created = await f.request(api + '/tasks', alice.token, proposal)
-    created.assertStatus(200)
-    const action = { handle: 'alice', action: 'suspend', reason: 'Check the proposal' }
-    const accepted = await f.request(api + '/moderations', moderator.token, action)
-    accepted.assertStatus(200)
-    const id = created.body().id
-    const claim = () =>
-      f.request(api + '/tasks/' + id + '/claims', bob.token, { key: randomUUID(), intent: 'Check' })
-    const hidden = await claim()
-    hidden.assertStatus(404)
-    const slot = await db.from('task_slots').where({ task: id }).firstOrFail()
-    assert.isNull(slot.attempt)
-    assert.equal(slot.generation, 0)
-    const permitted = await f.request(api + '/moderations', moderator.token, {
-      ...action,
-      action: 'reinstate',
-    })
-    permitted.assertStatus(200)
-    const success = await claim()
-    success.assertStatus(200)
-  })
-
-  test('suspension during admission restricts the receipt and releases the slot in this mission only', async ({
+  test('suspension during admission restricts the receipt and ends the attempt in this mission only', async ({
     pilot: f,
     assert,
   }) => {
     const user = await f.user('participant')
     const mod = await f.user('moderator', true)
-    const peer = await f.user('peer')
-    const task = await f.request(api + '/tasks', peer.token, {
-      scope: record.scope,
-      origin: seed,
-      inputs: [],
-      goal: 'Check the motion',
-      output: 'A pass',
-      rule: 'pass',
+    const initial = await f.request(api + '/attempts', user.token, {
+      key: randomUUID(),
+      base: seed,
+      intent: 'Check',
     })
-    const claim = (token: string) =>
-      f.request(api + '/tasks/' + task.body().id + '/claims', token, {
-        key: randomUUID(),
-        intent: 'Check d',
-      })
-    const initial = await claim(user.token)
     initial.assertStatus(200)
     const { data, confirm } = await f.grant(user.token, { attempt: initial.body(), complete: true })
     const ok = await f.admit(data)
@@ -78,9 +34,6 @@ test.group('Policy history and projection restore', (group) => {
     suspended.assertStatus(200)
     const refused = await f.request(api + '/explore', user.token)
     refused.assertStatus(403)
-    const reassigned = await claim(peer.token)
-    reassigned.assertStatus(200)
-    assert.equal(reassigned.body().generation, initial.body().generation + 1)
     const other = await f.request('/api/v1/missions/mosaic/explore', user.token)
     other.assertStatus(200)
     f.store(data)
@@ -97,10 +50,8 @@ test.group('Policy history and projection restore', (group) => {
     const privateRecord = await f.request(api + '/contributions/' + data.tip, mod.token)
     privateRecord.assertStatus(404)
     assert.lengthOf(await db.from('tracks'), 0)
-    assert.lengthOf(await db.from('tasks'), 1)
-    const slot = await db.from('task_slots').where('task', task.body().id).firstOrFail()
-    assert.equal(slot.attempt, reassigned.body().id)
-    assert.isNull(slot.completed_by)
+    const attempt = await db.from('attempts').where('id', initial.body().id).firstOrFail()
+    assert.equal(attempt.outcome, 'suspended')
     assert.lengthOf(await db.from('moderation_events'), 2)
   })
 
@@ -133,7 +84,7 @@ test.group('Policy history and projection restore', (group) => {
     assert.isTrue(dependent.body().needsReview)
     const response = await inspect(correction.data.tip)
     assert.isFalse(response.body().needsReview)
-    assert.lengthOf(await db.from('tasks').where('rule', 'review'), 1)
+    assert.isEmpty(await db.from('tasks'))
     const action = { oid: source.data.tip, reason: 'Evidence reviewed by a maintainer' }
     const resolved = await f.request(api + '/moderations', mod.token, {
       ...action,
@@ -249,16 +200,6 @@ test.group('Policy history and projection restore', (group) => {
     const reviewed = () => db.from('assessed_contributions').where({ mission, needs_review: true })
     assert.lengthOf(await reviewed(), 257)
     assert.lengthOf(await db.from('moderation_events'), 1)
-    const replication = await f.request(api + '/tasks', peer.token, {
-      scope: record.scope,
-      origin: child.data.tip,
-      inputs: [],
-      goal: 'Confirm',
-      output: 'Rerun',
-      rule: 'replicate',
-    })
-    replication.assertStatus(422)
-    replication.assertBodyContains({ error: 'not_replicable' })
     const start = await f.attempt(peer.token, child.data.tip)
     assert.isTrue(start.needsReview)
     const resolve = await f.request(api + '/moderations', mod.token, {
@@ -271,81 +212,19 @@ test.group('Policy history and projection restore', (group) => {
     await flag()
     assert.lengthOf(await reviewed(), 257)
     assert.lengthOf(await db.from('moderation_events').where('action', 'disputed'), 2)
-    assert.lengthOf(await db.from('tasks').where('rule', 'review'), 1)
-  })
-
-  test('a duplicate dispute leaves room for a different source at the automatic task limit', async ({
-    pilot: f,
-    assert,
-  }) => {
-    const { token } = await f.user()
-    const publish = async (sources: string[] = []) => {
-      const { data } = await f.grant(token, { complete: true })
-      if (sources.length)
-        data.files['swarm.json'] = JSON.stringify({
-          ...record,
-          kind: 'dispute',
-          links: sources.map((target) => ({
-            target,
-            relation: 'refutes',
-            why: 'Retest this source',
-          })),
-        })
-      await f.publish(token, data)
-      return data.tip
-    }
-    const a = await publish()
-    const b = await publish()
-    await publish([a])
-    const open = await db.from('tasks').where('status', 'open')
-    await db.table('tasks').multiInsert(
-      Array.from({ length: 99 - open.length }, (_, i) => ({
-        mission: 'tracklets',
-        origin: seed,
-        goal: 'Check ' + i,
-        scope: record.scope,
-        output: 'result',
-        rule: 'pass',
-        dedupe: 'filler-' + i,
-        created_at: new Date(0),
-      }))
-    )
-    const { nextSeq: cursor } = await f.mission()
-    await publish([a, b])
-    const changes = await f.request(api + '/changes?since=' + cursor, token)
-    const events: { type: string; entity: string }[] = changes.body().events
-    assert.sameMembers(
-      events.filter((e) => e.type === 'disputed').map((e) => e.entity),
-      [a, b]
-    )
-    assert.lengthOf(
-      events.filter((e) => e.type === 'task_created'),
-      1
-    )
-    const board = await f.request(api + '/explore', token)
-    assert.sameMembers(
-      board
-        .body()
-        .tasks.filter((t: { rule: string }) => t.rule === 'review')
-        .map((t: { origin: string }) => t.origin),
-      [a, b]
-    )
-    assert.lengthOf(await db.from('tasks').where('status', 'open'), 100)
+    assert.isEmpty(await db.from('tasks'))
   })
 
   test('a token without contribution ability cannot propose work', async ({ pilot: f, assert }) => {
     const user = await f.user()
     const readOnly = await f.token(user.owner, [])
-    const blocked = await f.request(api + '/tasks', readOnly.token, {
-      scope: record.scope,
-      origin: seed,
-      inputs: [],
-      goal: 'Test motion',
-      output: 'A pass',
-      rule: 'pass',
+    const blocked = await f.request(api + '/attempts', readOnly.token, {
+      base: seed,
+      key: randomUUID(),
+      intent: 'Measure',
     })
     blocked.assertStatus(403)
-    assert.isEmpty(await db.from('tasks'))
+    assert.isEmpty(await db.from('attempts'))
   })
 
   test('a contributor token issued to a moderator cannot suspend another owner', async ({
@@ -386,89 +265,10 @@ test.group('Policy history and projection restore', (group) => {
       assert.isEmpty(await db.from('moderation_events'))
     })
 
-  test('resolution revokes just the claimed review, even if its owner holds other work', async (ctx) => {
-    const { pilot: f, assert } = ctx
-    const { first, previous, old, origin, resolve, claim } = await Disputes.claimedReview(ctx)
-    const proposal = await f.request(api + '/tasks', first.token, {
-      scope: record.scope,
-      origin: seed,
-      inputs: [],
-      goal: 'Test d',
-      output: 'A pass',
-      rule: 'pass',
-    })
-    proposal.assertStatus(200)
-    const other = await claim(proposal.body().id, first.token)
-    await resolve()
-    const stale = await f.request(api + '/attempts/' + old.id + '/renew', first.token, {
-      generation: old.generation,
-    })
-    stale.assertStatus(409)
-    stale.assertBodyContains({ error: 'lease_lost' })
-    const denied = await f.request(api + '/pushes', first.token, {
-      attempt: old.id,
-      generation: old.generation,
-      base: origin,
-      tip: 'e'.repeat(40),
-      key: randomUUID(),
-      complete: true,
-    })
-    denied.assertStatus(409)
-    denied.assertBodyContains({ error: 'lease_lost' })
-    const retired = await db.from('task_slots').where({ task: previous }).firstOrFail()
-    assert.isNull(retired.attempt)
-    assert.isNull(retired.expires_at)
-    const stillActive = await f.request(api + '/attempts/' + other.id + '/renew', first.token, {
-      generation: other.generation,
-    })
-    stillActive.assertStatus(200)
-    stillActive.assertBodyContains({ outcome: 'active' })
-  })
-
-  test('another dispute after resolution opens a fresh review that a peer can complete', async (ctx) => {
-    const { pilot: f, assert } = ctx
-    const { previous, resolve, dispute, claim, objection } = await Disputes.claimedReview(ctx)
-    const next = await f.user('carol')
-    await resolve()
-    const current = await dispute()
-    assert.notEqual(current, previous)
-    const replacement = await claim(current, next.token)
-    const active = await f.request(api + '/attempts/' + replacement.id + '/renew', next.token, {
-      generation: replacement.generation,
-    })
-    active.assertStatus(200)
-    const { data } = await f.grant(next.token, { attempt: replacement, complete: true })
-    data.files['swarm.json'] = objection
-    const result = await f.publish(next.token, data)
-    assert.equal(result.completion, 'completed')
-  })
-
   test('a new dependent of disputed work is marked for review', async (ctx) => {
     const { pilot: f } = ctx
     const { peer, data } = await Disputes.newDependent(ctx)
     const detail = await f.request(api + '/contributions/' + data.tip, peer.token)
     detail.assertBodyContains({ outcome: 'passed', needsReview: true })
-  })
-
-  test('replication offers exclude a new dependent of disputed work', async (ctx) => {
-    const { pilot: f, assert } = ctx
-    const { peer, task } = await Disputes.newDependent(ctx)
-    const board = await f.request(api + '/explore', peer.token)
-    board.assertStatus(200)
-    assert.notInclude(
-      board.body().tasks.map((t: { id: string }) => t.id),
-      task
-    )
-  })
-
-  test('a replication task found in the feed cannot be claimed while its source needs review', async (ctx) => {
-    const { pilot: f } = ctx
-    const { peer, task } = await Disputes.newDependent(ctx)
-    const claim = await f.request(api + '/tasks/' + task + '/claims', peer.token, {
-      key: randomUUID(),
-      intent: 'Try it again',
-    })
-    claim.assertStatus(409)
-    claim.assertBodyContains({ error: 'under_review' })
   })
 })

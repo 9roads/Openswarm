@@ -9,8 +9,8 @@ import type {
 import { digest, reference } from '#lib/protocol'
 import type Mission from '#models/mission'
 import type { IndexRecord, MissionService, RestoreRow, Trx } from '#types/swarm'
-import type { Admission } from '#validators/publication'
-import AdmissionService from '#services/git/admission_service'
+import { snapshotValidator } from '#validators/publication'
+import SnapshotService from '#services/git/snapshot_service'
 import ProjectionService from '#services/git/projection_service'
 import WalgitService from '#services/git/walgit_service'
 import ArtifactVerificationService from '#services/artifact_verification_service'
@@ -19,7 +19,7 @@ import ArtifactVerificationService from '#services/artifact_verification_service
 export default class RestoreService {
   constructor(
     private git: WalgitService,
-    private admission: AdmissionService,
+    private snapshots: SnapshotService,
     private projection: ProjectionService,
     private artifacts: ArtifactVerificationService
   ) {}
@@ -32,17 +32,36 @@ export default class RestoreService {
     while (true) {
       const { rows } = await (trx ?? db).rawQuery(
         `
+        WITH page AS (
+          SELECT * FROM publications
+          WHERE mission=? AND state='published' AND (published_at,id)>(?::timestamptz,?::uuid)
+          ORDER BY published_at,id LIMIT 32
+        )
         SELECT p.*,p.published_at::text AS receipt_time,to_jsonb(e) AS evaluation,
+          to_jsonb(t) AS reservation,
+          coalesce((
+            SELECT jsonb_agg(to_jsonb(f) || jsonb_build_object('stored',to_jsonb(s),
+              'provenance',CASE WHEN f.artifact IS NULL THEN f.source IS NULL
+                WHEN f.source IS NULL THEN s.owner=p.owner
+                ELSE EXISTS (
+                  SELECT 1 FROM publication_files prior JOIN publications origin
+                    ON (origin.mission,origin.id)=(prior.mission,prior.push)
+                  WHERE (prior.mission,prior.artifact,prior.generation)=(f.mission,f.artifact,f.generation)
+                    AND origin.oid=f.source AND origin.state='published'
+                ) END) ORDER BY f.path COLLATE "C")
+            FROM publication_files f LEFT JOIN artifacts s ON (s.mission,s.id)=(f.mission,f.artifact)
+            WHERE (f.mission,f.push)=(p.mission,p.id)
+          ),'[]'::jsonb) AS file_rows,
           to_jsonb(a) AS artifact,ca.artifact IS NOT NULL AS retained
-        FROM publications p
+        FROM page p
+        LEFT JOIN research_transfers t ON (t.mission,t.id,t.owner)=(p.mission,p.transfer,p.owner)
         LEFT JOIN LATERAL (
           SELECT * FROM evaluations v WHERE (v.mission,v.oid)=(p.mission,p.oid)
             AND v.authority='automatic' ORDER BY v.created_at DESC,v.id DESC LIMIT 1
         ) e ON true
         LEFT JOIN contribution_artifacts ca ON (ca.mission,ca.push,ca.owner)=(p.mission,p.id,p.owner)
         LEFT JOIN artifacts a ON (a.mission,a.id,a.owner)=(ca.mission,ca.artifact,ca.owner)
-        WHERE p.mission=? AND p.state='published' AND (p.published_at,p.id)>(?::timestamptz,?::uuid)
-        ORDER BY p.published_at,p.id LIMIT 32`,
+        ORDER BY p.published_at,p.id`,
         [mission, time, id]
       )
       const page: RestoreRow[] = rows
@@ -68,13 +87,65 @@ export default class RestoreService {
       p.ref !== reference(p.oid, m.seed)
     )
       throw new Error('Inconsistent SQL receipt ' + p.id)
-    const snapshot = await this.git.request<
-      Pick<Admission, 'files' | 'commit' | 'base' | 'tree' | 'tip'>
-    >('/_swarm/snapshot', { repo: m.repo, tip: p.oid, base: p.base })
+    const raw = await this.git.request<unknown>('/_swarm/snapshot', {
+      repo: m.repo,
+      tip: p.oid,
+      base: p.base,
+      filePolicy: p.submission.filePolicy,
+      files: p.submission.filePolicy ? service.files : undefined,
+    })
+    const snapshot = await snapshotValidator.validate(raw)
     if (snapshot.tree !== p.tree || snapshot.tip !== p.oid || snapshot.base !== p.base)
       throw new Error('Git snapshot mismatch ' + p.id)
-    const parsed = await this.admission.parse(m, snapshot)
+    const parsed = await this.snapshots.parse(m, snapshot, p.submission)
     if (!isDeepStrictEqual(parsed, p.submission)) throw new Error('Admission mismatch ' + p.id)
+    const files = parsed.manifest ?? []
+    const transfer = p.reservation
+    if (
+      files.length !== p.file_rows.length ||
+      Boolean(transfer) !== Boolean(parsed.filePolicy) ||
+      (transfer &&
+        (!transfer.completed_at ||
+          !isDeepStrictEqual(transfer.policy, parsed.filePolicy) ||
+          !isDeepStrictEqual(transfer.manifest, files) ||
+          transfer.oid !== p.oid ||
+          transfer.base !== p.base ||
+          transfer.attempt !== p.attempt ||
+          transfer.agent !== p.agent ||
+          transfer.generation !== p.generation ||
+          transfer.request_key !== p.request_key))
+    )
+      throw new Error('Transfer mismatch ' + p.id)
+    const inputs = new Set([p.base, ...parsed.record.links.map((l) => l.target)])
+    const checked = new Set<string>()
+    for (const [index, file] of files.entries()) {
+      const row = p.file_rows[index]
+      if (
+        row.path !== file.path ||
+        row.blob !== file.blob ||
+        row.sha256 !== file.sha256 ||
+        row.bytes !== file.bytes ||
+        !row.provenance ||
+        (row.source && !inputs.has(row.source)) ||
+        (file.lfs?.oid ?? null) !== row.lfs_oid ||
+        (file.lfs?.size ?? 0) !== Number(row.lfs_size) ||
+        Boolean(row.artifact) !== Boolean(file.lfs) ||
+        Boolean(row.generation) !== Boolean(file.lfs)
+      )
+        throw new Error('File retention mismatch ' + p.id)
+      if (!file.lfs) continue
+      const stored = row.stored
+      if (
+        !stored ||
+        row.generation !== stored.generation ||
+        stored.id !== row.artifact ||
+        stored.sha256 !== file.lfs.oid ||
+        Number(stored.size) !== file.lfs.size
+      )
+        throw new Error('Missing pinned research object ' + p.id)
+      if (!checked.has(stored.id)) await this.artifacts.assertPinned(stored)
+      checked.add(stored.id)
+    }
     const pointer = parsed.artifact
     if (Boolean(pointer) !== p.retained) throw new Error('Retention mismatch ' + p.id)
     if (pointer) {
@@ -89,7 +160,9 @@ export default class RestoreService {
         throw new Error('Missing artifact ' + p.id)
       await this.artifacts.assertPinned(item)
     }
-    const expected = service.verify(parsed)
+    // Publication checked the JSONB round trip. After the exact comparison
+    // above, use that same key order when recomputing the evidence digest.
+    const expected = service.verify(p.submission)
     const e = p.evaluation
     if (
       !e ||
@@ -244,7 +317,7 @@ export default class RestoreService {
       contributions: await rows('contributions', ['oid']),
       edges: await rows('edges', ['source', 'dependent', 'relation']),
       suspensions: await rows('mission_suspensions', ['owner']),
-      ranking: digest(ranking + (await rows('replications', ['source', 'owner']))),
+      ranking: digest(ranking + (await rows('research_checks', ['source', 'owner', 'report']))),
     }
   }
 }

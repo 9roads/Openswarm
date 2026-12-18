@@ -8,6 +8,10 @@ write paths, chunks mission notifications and disables event redirects.
 [import.patch](import.patch) drains the child output while feeding a large
 ref import. Waiting for all input to be written first can fill both pipes.
 [swarm.rs](swarm.rs) is compiled as a child of upstream's smart HTTP module.
+[research.rs](research.rs) adds a ticket-bound research tree reader. The patch
+declares the upstream lockfile's existing regex crate directly for server-side
+text and path checks. It adds that dependency edge to the lockfile without
+changing resolved versions.
 
 ## Listener contract
 
@@ -32,12 +36,22 @@ A single ingest permit bounds concurrency. The command section is limited to
 2 KiB, headers to 8 KiB and the pack to 5 MiB. The stage checks the trailer, up
 to 64 submitted objects and every expanded size, including bases added during
 thin-pack repair. Limits are 2 MiB per object and 20 MiB in total. The single-parent
-commit has a simple unsigned header. Only approved regular JSON blobs are
+commit has a simple unsigned header. Under the original policy, approved regular JSON blobs are
 permitted, up to 16 KiB each and 32 KiB combined. Stored content is read by OID,
 without a checkout. Incoming objects unrelated to the permitted snapshot fail
 admission. Approved inputs and the SHA-256 digest of the raw tree go to the
 signed callback. A rejection or timeout before approval drops the private stage.
 A lost response after promotion requires exact-ref reconciliation.
+
+For [research missions](../docs/open-research.md#share-files), the signed
+ticket includes a file policy version and digest. Unknown policies fail.
+The same non-checkout walk validates nested paths, regular modes, inline
+UTF-8, the trusted attributes file and canonical LFS pointers on admission
+and restore. It visits inherited entries and rejects unrelated objects. A
+sorted manifest and exact control files fit within the 128 KiB callback.
+The app independently checks this against its reservation and pins verified
+generations. Only the app exposes an LFS Batch API. WalGit's built-in LFS
+listener remains disabled. No data object enters the Git pack.
 
 [guard.c](guard.c) clears inherited descriptors, limits resources, allows writes only
 in private scratch and limits access to trusted objects and Git runtime files.
@@ -53,13 +67,15 @@ boundary. Run a separate containment review on the target kernel before launch.
 
 Use a fresh disposable project with the default ports free. From the root,
 prepare the [host build](../README.md#host-development) with Node 24, npm and
-a host `.env`. Do not start a host server for this check.
+a host `.env` and stock Git LFS. Do not start a host server for this check.
 
 ```sh
 export COMPOSE_PROJECT_NAME=openswarm-check-local
 export SWARM_APP_URL=http://app:3333
+export SWARM_RESEARCH=true SWARM_LFS_WRITES=true
+node scripts/check_lfs_transport.mjs
 docker compose --profile full build --build-arg CONTRACT_TESTS=1 walgit
-docker compose --profile full build app
+docker compose --profile full build app postgres
 docker compose --profile full up -d --wait --no-build
 docker compose --profile full exec -T walgit sh /usr/local/share/check-sandbox.sh
 npm run build
@@ -68,10 +84,17 @@ sh scripts/check-local.sh full
 npm run test:browser
 node scripts/check_device.mjs
 node scripts/check_pilot.mjs
+node scripts/check_research.mjs
 node scripts/check_restore.mjs
 node scripts/check_refs.mjs
 docker compose --profile full down
 ```
+
+`check_lfs_transport.mjs` runs the stock client against two local origins,
+including interrupted transfers and credential isolation. `check_research.mjs`
+uses the installed CLI, isolated identities, WalGit, PostgreSQL and the storage
+emulator to share, selectively fetch, reproduce and restore research files.
+It writes permanent test refs in the disposable project.
 
 `check_device.mjs` runs the installed CLI and a real browser with an isolated
 credential helper. It checks logout and revocation when the helper fails.
@@ -92,8 +115,9 @@ want to reclaim the benchmark storage.
 local moderator in Chromium, temporarily hides a fixture and suspends its owner,
 then copies the database with `pg_dump` and `pg_restore`. It reverses those
 actions and revokes the token. Only the copy receives simulated damage and an
-applied repair. The drill compares the two missions and checks that receipts,
-verdicts, moderation history, task slots and completions stay unchanged. It
+applied repair. With research enabled the drill also rebuilds Neptune's branch
+assignments, citations and progress index. It checks that file pins, receipts,
+verdicts, moderation history, task slots and completions stay unchanged and
 removes the copy on exit. Use a disposable project without other writers.
 
 `check_refs.mjs` imports distinct SHA-1 tips under a random RustFS prefix. A
@@ -121,8 +145,9 @@ local storage. Measure actual GCS operations and billing independently.
 1. Inspect upstream changes to repository routing, receive parsing, native CAS,
    policy parsing, exact lookups, v0 rendering, the event cursor and direct import.
 2. In a separate temporary checkout, apply the two patches with `git apply --check`
-   followed by `git apply`. Copy `swarm.rs` and `policy.json` to the server's
-   `src` directory. Keep upstream's dependency lockfile intact.
+   followed by `git apply`. Copy `swarm.rs`, `research.rs`, `research-tests.json`
+   and `policy.json` to the server's `src` directory. Review the direct regex
+   dependency and keep the build locked.
 3. Refresh the small patches for the new source, the pinned context in Compose,
    the build SHA and the deployment build command. Preserve published PR history.
 4. Run the entire local contract suite and [CI workflow](../.github/workflows/contract.yml).

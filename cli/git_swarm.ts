@@ -6,7 +6,16 @@ import { existsSync } from 'node:fs'
 import { Client, RequestError } from './client.js'
 import type { Attempt, AttemptState } from '../types/cli.js'
 import { Git, read, save } from './git.js'
-import { oidPattern, type MissionInfo, type ResearchRecord } from '../lib/protocol.js'
+import {
+  activities,
+  digest,
+  oidPattern,
+  type MissionInfo,
+  type ResearchRecord,
+} from '../lib/protocol.js'
+import LfsClient from './lfs.js'
+import Investigation from './investigation.js'
+import RecordMetadata from '../lib/record_metadata.js'
 import { ArtifactClient } from './artifacts.js'
 
 const api = new Client()
@@ -35,35 +44,37 @@ class SwarmCommand {
         externalize: { type: 'boolean' },
         version: { type: 'boolean' },
         since: { type: 'string' },
+        reader: { type: 'string' },
+        reason: { type: 'string' },
         intent: { type: 'string' },
+        activity: { type: 'string' },
         key: { type: 'string' },
         dir: { type: 'string' },
         offset: { type: 'string' },
         pseudonym: { type: 'string' },
         scope: { type: 'string' },
-        origin: { type: 'string' },
-        inputs: { type: 'string' },
         output: { type: 'string' },
-        rule: { type: 'string' },
-        slots: { type: 'string' },
-        goal: { type: 'string' },
         links: { type: 'string' },
+        files: { type: 'string' },
       },
     })
     const { full, required } = this
     if (flags.version) return { version: '0.1.0' }
     if (!command || flags.help || command === 'help')
       return {
+        activities,
         commands: [
           'login',
           'logout',
           'join',
           'explore',
+          'decide',
           'search',
           'inspect',
+          'fetch',
           'start',
-          'task create',
-          'claim',
+          'active',
+          'progress',
           'resume',
           'heartbeat',
           'release',
@@ -96,9 +107,19 @@ class SwarmCommand {
       mission.slug !== connection.slug
     )
       throw new Error('Repository mapping changed')
+    if (command === 'decide') {
+      return new Investigation(git.common, api, path).decide(flags.key)
+    }
     const artifacts = new ArtifactClient(api, path, git, mission)
     const offset = encodeURIComponent(flags.offset ?? '0')
     switch (command) {
+      case 'fetch': {
+        const oid = full(arg)
+        await api.request(path + '/contributions/' + oid)
+        return git.checkout(mission, oid, required(flags.dir, '--dir'))
+      }
+      case 'active':
+        return api.request(path + '/attempts?offset=' + offset)
       case 'explore':
         return api.request(path + '/explore?offset=' + offset)
       case 'search':
@@ -113,56 +134,62 @@ class SwarmCommand {
             '?offset=' +
             offset +
             '&links=' +
-            encodeURIComponent(flags.links ?? '0')
+            encodeURIComponent(flags.links ?? '0') +
+            '&files=' +
+            encodeURIComponent(flags.files ?? '0')
         )
       case 'changes': {
-        const cursor = join(git.common, 'swarm-cursor')
+        // Explicit reader names follow the agent across its worktrees. Otherwise
+        // each checkout advances independently. Replays never move either cursor.
+        const cursor = flags.reader
+          ? join(git.common, 'swarm-reader-' + digest(flags.reader))
+          : join(git.path, '..', 'swarm-cursor')
         const since = flags.since ?? (existsSync(cursor) ? read<string>(cursor) : '0')
         const result = await api.request<{ cursor: string }>(
           path + '/changes?since=' + encodeURIComponent(since)
         )
-        save(cursor, result.cursor)
+        if (flags.since === undefined) save(cursor, result.cursor)
         return result
       }
-      case 'task': {
-        if (arg !== 'create') throw new Error('Expected task create')
-        return api.request(path + '/tasks', {
-          origin: full(flags.origin),
-          scope: flags.scope ?? mission.scopes[0],
-          inputs: flags.inputs?.split(',').map((id) => full(id)) ?? [],
-          output: required(flags.output, '--output'),
-          goal: required(flags.goal ?? other, '--goal'),
-          rule: flags.rule ?? 'pass',
-          slots: Number(flags.slots ?? 1),
-        })
-      }
       case 'resume':
-      case 'claim':
       case 'start': {
-        const claim = command === 'claim'
         const resume = command === 'resume'
-        const id = required(arg, resume ? 'attempt ID' : claim ? 'task ID' : 'base')
-        const endpoint = resume
-          ? '/attempts/' + encodeURIComponent(id) + '/resume'
-          : claim
-            ? '/tasks/' + encodeURIComponent(id) + '/claims'
-            : '/attempts'
+        const id = required(arg, resume ? 'attempt ID' : 'base')
+        const endpoint = resume ? '/attempts/' + encodeURIComponent(id) + '/resume' : '/attempts'
+        const investigation =
+          command === 'start'
+            ? await new Investigation(git.common, api, path).start(
+                full(id),
+                required(flags.intent, '--intent'),
+                flags
+              )
+            : undefined
         const input = resume
           ? {}
           : {
-              base: claim ? undefined : full(id),
-              key: flags.key ?? randomUUID(),
+              base: full(id),
+              scope: flags.scope,
+              key: investigation?.key ?? flags.key ?? randomUUID(),
+              activity: investigation?.activity,
+              decision: investigation?.decision,
               intent: required(flags.intent, '--intent'),
             }
-        const attempt = await api.request<Attempt>(path + endpoint, input)
         try {
+          const attempt = await api.request<Attempt>(path + endpoint, input)
+          // Starts are nonexclusive. Keep the same lease and draw
+          // across local failures, until checkout succeeds or the lease ends.
+          if (investigation) {
+            if (attempt.outcome !== 'active') {
+              investigation.done()
+              throw new Error('Attempt already closed. Start a new investigation with a fresh key.')
+            }
+            const checkout = git.worktree(mission, attempt, flags.dir)
+            investigation.done()
+            return checkout
+          }
           return git.worktree(mission, attempt, flags.dir)
-        } catch (error) {
-          if (!attempt.replayed)
-            await api.request(path + '/attempts/' + attempt.id + '/release', {
-              generation: attempt.generation,
-            })
-          throw error
+        } finally {
+          investigation?.unlock()
         }
       }
       case 'artifact':
@@ -176,9 +203,16 @@ class SwarmCommand {
     }
     const state = read<AttemptState>(git.path)
     const lease = path + '/attempts/' + state.id
+    if (command === 'progress') {
+      return api.request(lease + '/progress', {
+        generation: state.generation,
+        progress: required(arg, 'progress message'),
+      })
+    }
     if (command === 'heartbeat' || command === 'release') {
       return api.request(lease + '/' + (command === 'heartbeat' ? 'renew' : 'release'), {
         generation: state.generation,
+        reason: command === 'release' ? flags.reason : undefined,
       })
     }
     if (command === 'squash' || (command === 'push' && flags.externalize)) {
@@ -196,7 +230,15 @@ class SwarmCommand {
       if (command === 'squash') return git.squash(state, tip)
       await artifacts.externalize(state, tip)
     }
-    if (command === 'status' && !state.pending?.id) return state
+    if (command === 'status' && !state.pending?.id) {
+      if (state.pending?.transfer) {
+        const transfer = await api.request(
+          path + '/transfers/' + encodeURIComponent(state.pending.transfer)
+        )
+        return { ...state, transfer }
+      }
+      return state
+    }
     if (command !== 'push' && command !== 'status') throw new Error('Unknown command')
     const tip = state.pending?.tip ?? git.head
     async function confirm(id: string) {
@@ -211,6 +253,7 @@ class SwarmCommand {
         save(git.path, {
           ...state,
           base: tip,
+          ...(state.pending?.hypothesis && { branch: tip, hypothesis: state.pending.hypothesis }),
           pending: undefined,
           outcome: ended ? receipt.completion : 'active',
           last: receipt,
@@ -234,21 +277,45 @@ class SwarmCommand {
       if (command === 'status' || result.retry !== 'push_same_tip') return result
     }
     if (state.outcome !== 'active') throw new Error('Attempt closed')
+    if (mission.filePolicy && git.head !== tip)
+      throw new Error('Restore the pending tip before retrying git swarm push')
     if (!state.pending) {
-      git.preflight(mission, state, tip)
-      const source = await api.request<{
-        disputed: boolean
-        needsReview: boolean
-        backlinks: unknown[]
-      }>(path + '/contributions/' + full(state.base))
-      if (source.disputed || source.needsReview)
-        process.stderr.write(
-          JSON.stringify({ warning: 'Base under review', backlinks: source.backlinks }) + '\n'
-        )
-      state.pending = { key: flags.key ?? randomUUID(), tip, complete: Boolean(flags.complete) }
+      const files = git.preflight(mission, state, tip)
+      const record = JSON.parse(files['swarm.json']) as ResearchRecord
+      if (record.metadata !== undefined && !new RecordMetadata(record.metadata).valid)
+        throw new Error('Unsafe or oversized metadata')
+      if (!Array.isArray(record.links) || record.links.length > 16) throw new Error('Invalid links')
+      const sources = [
+        ...new Set([full(state.base), ...record.links.map((link) => full(link.target))]),
+      ]
+      const reviews = await api.request<{ items: { oid: string; notices: string[] }[] }>(
+        path + '/reviews?' + sources.map((oid) => 'sources[]=' + oid).join('&')
+      )
+      for (const source of reviews.items) {
+        const warning =
+          source.oid === state.base ? 'Base under review' : 'Cited source under review'
+        process.stderr.write(JSON.stringify({ warning, ...source }) + '\n')
+      }
+      state.pending = {
+        key: flags.key ?? randomUUID(),
+        tip,
+        complete: Boolean(flags.complete),
+        hypothesis: record.kind === 'hypothesis' ? record.summary : undefined,
+      }
       save(git.path, state)
     }
     const pending = state.pending
+    if (mission.filePolicy && !pending.id) {
+      try {
+        await new LfsClient(api, git, mission).prepare(state)
+      } catch (error) {
+        if (error instanceof RequestError && [400, 404, 422].includes(error.status)) {
+          state.pending = undefined
+          save(git.path, state)
+        }
+        throw error
+      }
+    }
     const grant = await api
       .request<{
         id: string
@@ -296,12 +363,18 @@ class SwarmCommand {
   }
 }
 const json = process.argv.includes('--json')
-new SwarmCommand()
-  .run()
-  .then((result) => {
-    process.stdout.write(JSON.stringify(result, null, json ? undefined : 2) + '\n')
-  })
-  .catch((error: Error) => {
-    process.stderr.write((json ? JSON.stringify({ error: error.message }) : error.message) + '\n')
+if (process.argv[2] === 'lfs-credentials') {
+  LfsClient.credential(process.argv[3]).catch(() => {
+    process.stderr.write('OpenSwarm LFS credential unavailable. Run git swarm login.\n')
     process.exitCode = 1
   })
+} else
+  new SwarmCommand()
+    .run()
+    .then((result) => {
+      process.stdout.write(JSON.stringify(result, null, json ? undefined : 2) + '\n')
+    })
+    .catch((error: Error) => {
+      process.stderr.write((json ? JSON.stringify({ error: error.message }) : error.message) + '\n')
+      process.exitCode = 1
+    })

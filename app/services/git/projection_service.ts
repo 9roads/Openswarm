@@ -7,9 +7,23 @@ export default class ProjectionService {
 
   async indexBatch(trx: Trx, records: IndexRecord[], replay = false) {
     if (!records.length) return
+    const parents = await trx
+      .from('contributions')
+      .where('mission', records[0].grant.mission)
+      .whereIn(
+        'oid',
+        records.map(({ grant }) => grant.base)
+      )
+      .select('oid', 'branch')
+    const service = await records[0].contribution.mission.service()
+    const branches = new Map(parents.map((p) => [p.oid, p.branch]))
     const rows = records.map(({ grant, contribution: c, visible, createdAt }) => {
       const { record, input, digests, oid } = c
+      // A restore batch can contain both a parent and its descendants.
+      const branch = record.kind === 'hypothesis' ? oid : (branches.get(grant.base) ?? null)
+      branches.set(oid, branch)
       return {
+        branch,
         mission: c.mission.slug,
         oid,
         push: grant.id,
@@ -20,7 +34,14 @@ export default class ProjectionService {
         title: record.title ?? '',
         summary: record.summary,
         tags: (record.tags ?? []).join(' '),
-        extension: { input, digests, claimedScore: record.score, artifact: c.artifact },
+        extension: {
+          input,
+          digests,
+          files: c.manifest,
+          claimedScore: record.score,
+          metadata: record.metadata,
+          artifact: c.artifact,
+        },
         visible,
         checker_outcome: c.verdict.outcome,
         disputed: false,
@@ -41,5 +62,9 @@ export default class ProjectionService {
       }))
     })
     await trx.table('edges').multiInsert(edges)
+    await service.progress?.index(
+      records.map((r) => r.contribution),
+      trx
+    )
   }
 }

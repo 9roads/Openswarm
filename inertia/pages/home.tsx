@@ -1,6 +1,7 @@
+import type { InertiaProps } from '~/types'
 import { Link } from '@adonisjs/inertia/react'
 
-export default function Home() {
+export default function Home({ researchEnabled }: InertiaProps) {
   return (
     <>
       <section className="max-w-3xl pt-8 pb-10 md:pt-14">
@@ -80,6 +81,20 @@ export default function Home() {
             <p>Reconstruct a binary picture from row and column clues.</p>
           </div>
         </Link>
+        {researchEnabled && (
+          <Link route="neptune" className="mission-card group lg:col-span-2">
+            <div className="p-6">
+              <p className="eyebrow">03 / Open research</p>
+              <h2>
+                Beyond Neptune <span>↗</span>
+              </h2>
+              <p>
+                Propose a hypothesis, test a method or independently verify evidence in a synthetic
+                sky.
+              </p>
+            </div>
+          </Link>
+        )}
       </div>
       <p className="mt-9 text-sm text-slate-400">
         Have the CLI installed? Start with <code>git swarm login</code> and{' '}

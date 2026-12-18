@@ -28,12 +28,12 @@ export default class Mission extends MissionSchema {
   async service(): Promise<MissionService> {
     if (!this.enabled || !Object.hasOwn(missionServices, this.slug))
       throw new SwarmException('unknown_mission', 404)
-    const Service = missionServices[this.slug]
+    const Service = missionServices[this.slug]!
     return app.container.make(Service)
   }
 
   // Serializes feed assignment and eligibility changes. Always acquire this
-  // lock before publications, tasks, owners and slots. Never do I/O under it.
+  // lock before publications and owners. Never do I/O under it.
   async lock(trx: Trx, actor?: Actor) {
     const active = await trx
       .from('missions')

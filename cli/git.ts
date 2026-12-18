@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   existsSync,
+  mkdirSync,
   readFileSync,
   writeFileSync,
   renameSync,
@@ -12,6 +13,7 @@ import {
 import { join, resolve, dirname, basename } from 'node:path'
 import { tmpdir } from 'node:os'
 import { limits, oidPattern, reference, secretPattern, type MissionInfo } from '../lib/protocol.js'
+import ResearchTree, { attributes, researchLimits } from '../lib/research_tree.js'
 import { apiOrigin, createTrustedUrl } from './client.js'
 
 import type { Attempt, AttemptState, Connection } from '../types/cli.js'
@@ -121,11 +123,17 @@ export class Git {
     git.run(['config', '--local', 'user.name', pseudonym ?? 'Swarm researcher'])
     git.run(['config', '--local', 'user.email', 'anonymous@example.invalid'])
     git.run(['config', '--local', 'core.hooksPath', '/dev/null'])
+    if (info.filePolicy) git.configureLfs(info)
     git.fetch(info, info.seed)
     git.run(['update-ref', 'refs/heads/main', info.seed, '0'.repeat(40)])
     git.run(['read-tree', info.seed])
     const readme = git.run(['cat-file', 'blob', info.seed + ':README.md'], { max: 16384 })
     writeFileSync(join(git.cwd, 'README.md'), readme, { flag: 'wx' })
+    if (info.filePolicy) {
+      const trusted = git.run(['cat-file', 'blob', info.seed + ':.gitattributes'], { max: 256 })
+      if (trusted !== attributes) throw new Error('Untrusted seed attributes')
+      writeFileSync(join(git.cwd, '.gitattributes'), attributes, { flag: 'wx' })
+    }
     save(join(git.common, 'swarm-mission'), {
       api: apiOrigin,
       url: info.url,
@@ -137,6 +145,41 @@ export class Git {
       seed: info.seed,
       mission: info.slug,
       notice: 'Git author metadata is public. This workspace uses a pseudonym.',
+    }
+  }
+
+  configureLfs(info: MissionInfo) {
+    if (!ResearchTree.accepts(info.filePolicy)) throw new Error('Unsupported file policy')
+    const endpoint = apiOrigin + '/api/v1/missions/' + info.slug + '/info/lfs'
+    const config = {
+      'remote.origin.url': info.url,
+      'lfs.url': endpoint,
+      ['lfs.' + endpoint + '.access']: 'basic',
+      'credential.useHttpPath': 'true',
+      'credential.helper': '',
+      'lfs.concurrenttransfers': '2',
+      'lfs.basictransfersonly': 'true',
+      'filter.lfs.clean': 'git-lfs clean -- %f',
+      'filter.lfs.smudge': 'git-lfs smudge --skip -- %f',
+      'filter.lfs.process': 'git-lfs filter-process --skip',
+      'filter.lfs.required': 'true',
+    }
+    for (const [k, v] of Object.entries(config)) this.run(['config', '--local', k, v])
+    this.run([
+      'config',
+      '--local',
+      'credential.' + endpoint + '.helper',
+      '!git swarm lfs-credentials',
+    ])
+  }
+
+  requireLfs() {
+    try {
+      this.run(['lfs', 'version'])
+    } catch {
+      throw new Error(
+        'Install Git LFS to work with data/ files. No global installation of Git hooks is needed.'
+      )
     }
   }
 
@@ -173,19 +216,25 @@ export class Git {
       throw new Error('Worktree destination already exists')
     }
     this.fetch(info, attempt.base)
+    const files = attempt.base === info.seed ? {} : this.files(info, attempt.base)
     this.run(['worktree', 'add', '--detach', '--no-checkout', '--', path, attempt.base])
     const git = new Git(path)
-    git.run(['read-tree', '--empty'])
-    const files = attempt.base === info.seed ? {} : git.files(info, attempt.base)
+    if (info.filePolicy) {
+      if (attempt.base === info.seed) files['.gitattributes'] = attributes
+      git.materialize(info, attempt.base, files)
+    } else git.run(['read-tree', '--empty'])
     for (const [name, value] of Object.entries(info.draft)) {
+      if (info.filePolicy && files[name] !== undefined) continue
       const content = files[name] ?? JSON.stringify(value, null, 2) + '\n'
       writeFileSync(join(path, name), content, { flag: 'wx' })
     }
-    const replication = attempt.rule === 'replicate'
+    const replication = attempt.activity === 'verify'
+    const propose = attempt.activity === 'explore'
     const draft = {
       v: 1,
       scope: attempt.scope,
-      kind: replication ? 'verification' : 'result',
+      kind: replication ? 'verification' : propose ? 'hypothesis' : 'result',
+      metadata: propose ? { difference: '', test: '' } : undefined,
       summary: '',
       links: replication
         ? [
@@ -195,15 +244,108 @@ export class Git {
               why: 'Recheck the exact published input.',
             },
           ]
-        : [],
+        : propose
+          ? [
+              {
+                target: attempt.base,
+                relation: 'builds_on',
+                why: 'Closest work or starting point.',
+              },
+            ]
+          : files['swarm.json'] && JSON.parse(files['swarm.json']).kind === 'hypothesis'
+            ? [
+                {
+                  target: attempt.base,
+                  relation: 'tests',
+                  why: 'Describe which prediction this tests.',
+                },
+              ]
+            : [],
     }
     save(join(path, 'swarm.json'), draft)
     save(git.path, attempt)
     return { ...attempt, path }
   }
 
+  materialize(info: MissionInfo, tip: string, files: Record<string, string>) {
+    if (!ResearchTree.accepts(info.filePolicy)) throw new Error('Unsupported file policy')
+    this.run(['read-tree', tip])
+    if (tip === info.seed) this.run(['update-index', '--force-remove', '--', 'README.md'])
+    // The worktree was just created with --no-checkout. Materialize only
+    // validated, regular UTF-8 blobs. No smudge, hooks, modes or symlinks.
+    for (const [name, text] of Object.entries(files)) {
+      let dir = this.cwd
+      for (const part of name.split('/').slice(0, -1)) {
+        dir = join(dir, part)
+        if (!existsSync(dir)) mkdirSync(dir)
+        if (!lstatSync(dir).isDirectory()) throw new Error('Unsafe worktree directory')
+      }
+      writeFileSync(join(this.cwd, name), text, { flag: 'wx', mode: 0o644 })
+    }
+  }
+
+  checkout(info: MissionInfo, tip: string, dir: string) {
+    if (!info.filePolicy || tip === info.seed)
+      throw new Error('Select a published research contribution')
+    const path = resolve(dir)
+    if (existsSync(path)) throw new Error('Destination already exists')
+    this.fetch(info, tip)
+    const files = this.files(info, tip)
+    this.run(['worktree', 'add', '--detach', '--no-checkout', '--', path, tip])
+    new Git(path).materialize(info, tip, files)
+    return { path, oid: tip }
+  }
+
+  researchFiles(info: MissionInfo, tip: string) {
+    if (!ResearchTree.accepts(info.filePolicy)) throw new Error('Unsupported file policy')
+    const entries = this.run(['ls-tree', '-rtz', tip], { max: 32768 }).split('\0').filter(Boolean)
+    if (entries.length + 2 > limits.objects) throw new Error('Too many files or directories')
+    const directories: string[] = []
+    const contents = new Map<string, string>()
+    let total = 0
+    for (const line of entries) {
+      const match = /^(040000 tree|100644 blob) ([a-f0-9]{40})\t([^\0]+)$/.exec(line)
+      if (!match) throw new Error('Only directories and non-executable regular files are supported')
+      const [, mode, id, path] = match
+      if (mode === '040000 tree') {
+        directories.push(path)
+        continue
+      }
+      const size = Number(this.run(['cat-file', '-s', id]))
+      const max = info.files.includes(path) ? limits.record : researchLimits.text
+      total += size
+      if (size > max || total > researchLimits.inline || contents.has(path))
+        throw new Error('Oversized or duplicate entry. Use Git LFS in data/.')
+      const content = this.run(['cat-file', 'blob', id], { max })
+      const entry = ResearchTree.describe(path, Buffer.from(content))
+      if (entry.blob !== id || entry.bytes !== size)
+        throw new Error('Expected a UTF-8 research file')
+      if (info.files.includes(path)) JSON.parse(content)
+      contents.set(path, content)
+    }
+    const files = Object.fromEntries(contents)
+    const tree = this.manifest(info, files)
+    if (directories.some((dir) => !tree.entries.some((e) => e.path.startsWith(dir + '/'))))
+      throw new Error('Empty tree')
+    // Fail before registering a destination so installing LFS and retrying is safe.
+    if (tree.objects.length) this.requireLfs()
+    return files
+  }
+
+  manifest(info: MissionInfo, files: Record<string, string>) {
+    const tree = new ResearchTree(
+      Object.keys(files)
+        .sort()
+        .map((path) => ResearchTree.describe(path, Buffer.from(files[path])))
+    )
+    if (!tree.valid(info.files))
+      throw new Error('Invalid research tree, paths, limits or .gitattributes')
+    return tree
+  }
+
   files(info: MissionInfo, tip: string): Record<string, string> {
     if (!oidPattern.test(tip)) throw new Error('Invalid tip')
+    if (info.filePolicy) return this.researchFiles(info, tip)
     const result: Record<string, string> = {}
     const entries = this.run(['ls-tree', '-z', tip], { max: 8192 }).split('\0').filter(Boolean)
     for (const entry of entries) {
@@ -222,8 +364,6 @@ export class Git {
   }
 
   preflight(info: MissionInfo, state: AttemptState, tip: string) {
-    if (this.run(['status', '--porcelain', '--untracked-files=normal']))
-      throw new Error('Commit or move dirty files before pushing')
     if (this.run(['rev-list', '--parents', '-1', tip]).trim() !== tip + ' ' + state.base)
       throw new Error(
         'Expected exactly one commit on this base. Use git swarm squash explicitly for longer experiments.'
@@ -231,6 +371,10 @@ export class Git {
     const commit = this.run(['cat-file', 'commit', tip], { max: limits.record })
     if (secretPattern.test(commit)) throw new Error('Potential secret')
     const files = this.files(info, tip)
+    if (info.filePolicy && !info.lfsWrites && Object.keys(files).some((p) => p.startsWith('data/')))
+      throw new Error('LFS writes are paused for this mission')
+    if (this.run(['status', '--porcelain', '--untracked-files=normal']))
+      throw new Error('Commit or move dirty files before pushing')
     if (!files['swarm.json'] || Object.keys(info.draft).some((name) => !files[name]))
       throw new Error('Missing mission files')
     return files

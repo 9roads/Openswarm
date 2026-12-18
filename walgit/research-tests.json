@@ -1,0 +1,127 @@
+[
+  [
+    "research/src/detect.py",
+    "print('inspect first')\n",
+    true
+  ],
+  [
+    "research/a/b/c/method.md",
+    "content",
+    true
+  ],
+  [
+    "research/a/b/c/d/method.md",
+    "content",
+    false
+  ],
+  [
+    "data/field-17.fits",
+    "version https://git-lfs.github.com/spec/v1\noid sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nsize 123\n",
+    true
+  ],
+  [
+    "data/x",
+    "raw",
+    false
+  ],
+  [
+    "data/x",
+    "version https://git-lfs.github.com/spec/v1\noid sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nsize 0\n",
+    false
+  ],
+  [
+    "data/x",
+    "version https://git-lfs.github.com/spec/v1\noid sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nsize 01\n",
+    false
+  ],
+  [
+    "data/x",
+    "version https://git-lfs.github.com/spec/v1\noid sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nsize 536870913\n",
+    false
+  ],
+  [
+    "data/x",
+    "version https://git-lfs.github.com/spec/v1\noid sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\nsize 1\n",
+    false
+  ],
+  [
+    "data/x",
+    "version https://git-lfs.github.com/spec/v1\noid sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nsize 12\next-x\n",
+    false
+  ],
+  [
+    "research/notes.txt",
+    "version https://git-lfs.github.com/spec/v1\noid sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nsize 1\n",
+    false
+  ],
+  [
+    "research/notes.txt",
+    "api_key = hidden-example-token",
+    false
+  ],
+  [
+    "research/notes.txt",
+    "a\u0000b",
+    false
+  ],
+  [
+    "research/.git/config",
+    "gitdir:",
+    false
+  ],
+  [
+    "research/.lfsconfig",
+    "bad",
+    false
+  ],
+  [
+    "research/sub/.gitattributes",
+    "bad",
+    false
+  ],
+  [
+    "research/../secret",
+    "bad",
+    false
+  ],
+  [
+    "research/AUX.txt",
+    "bad",
+    false
+  ],
+  [
+    "research/final.",
+    "bad",
+    false
+  ],
+  [
+    "research/file?.py",
+    "bad",
+    false
+  ],
+  [
+    "research//f",
+    "bad",
+    false
+  ],
+  [
+    "README.md",
+    "more text",
+    false
+  ],
+  [
+    "data/sub/.git",
+    "bad",
+    false
+  ],
+  [
+    ".gitattributes",
+    "data/** filter=lfs diff=lfs merge=lfs -text\n",
+    true
+  ],
+  [
+    ".gitattributes",
+    "* filter=lfs",
+    false
+  ]
+]

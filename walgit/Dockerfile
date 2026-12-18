@@ -19,7 +19,7 @@ COPY mission.patch import.patch .
 RUN git apply --check mission.patch import.patch && git apply mission.patch import.patch
 COPY guard.c .
 RUN cc -O2 -Wall -Werror guard.c -o /usr/local/bin/swarm-git
-COPY policy.json swarm.rs crates/walgit-server/src/
+COPY policy.json swarm.rs research.rs research-tests.json crates/walgit-server/src/
 ARG PROFILE=dev
 ARG CONTRACT_TESTS=0
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \

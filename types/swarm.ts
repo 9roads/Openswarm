@@ -1,4 +1,13 @@
 import type { DatabaseQueryBuilderContract } from '@adonisjs/lucid/types/querybuilder'
+import type {
+  FilePolicy,
+  ResearchFile,
+  ResearchPolicy,
+  ExplorationDecision,
+  ResearchActivity,
+} from '#types/protocol'
+import type { StoredFile, Transfer } from '#types/lfs'
+import type { ResearchProgress } from '#types/discovery'
 import type Mission from '#models/mission'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import type { ResearchRecord, ArtifactPointer } from '#lib/protocol'
@@ -8,6 +17,9 @@ export interface Actor {
   agent: string
 }
 export interface Submission {
+  filePolicy?: FilePolicy
+  manifest?: ResearchFile[]
+  proof?: Record<string, unknown>
   record: ResearchRecord
   input: Record<string, unknown>
   digests: Record<string, string>
@@ -31,6 +43,7 @@ export interface Publication extends Actor {
   id: string
   mission: string
   request_key: string
+  transfer: string | null
   fingerprint: string
   base: string
   oid: string
@@ -46,18 +59,34 @@ export interface Publication extends Actor {
   receipt: Record<string, unknown> | null
 }
 export interface Attempt extends Actor {
+  activity: ResearchActivity | null
+  decision: ExplorationDecision | null
   id: string
   base: string
   tip: string
   intent: string
   task: string | null
-  slot: number | null
   generation: number
   outcome: string
   expires_at: Date
   created_at: Date
 }
 export interface MissionService {
+  filePolicy?: FilePolicy
+  research: ResearchPolicy
+  progress?: {
+    read(mission: string): Promise<ResearchProgress>
+    refresh(mission: string): Promise<void>
+    // Include restricted receipts in the index. Only read grants credit.
+    index(contributions: Published[], trx: Trx): Promise<void>
+  }
+  proofPath?: string
+  authorize?(
+    submission: Submission,
+    publication: Publication,
+    trx: Trx,
+    sources: { oid: string; owner: number | null; extension: { artifact?: ArtifactPointer } }[]
+  ): Promise<void>
   files: string[]
   scopes: string[]
   draft: Record<string, unknown>
@@ -74,6 +103,7 @@ export interface Artifact {
   mission: string
   owner: number
   staging: string
+  upload_until: Date | null
   staging_generation: string | null
   error: string | null
   object_key: string
@@ -89,6 +119,8 @@ export interface RestoreRow extends Publication {
   evaluation: (Verdict & { input_digest: string; evidence_digest: string; owner: number }) | null
   artifact: Artifact | null
   retained: boolean
+  file_rows: StoredFile[]
+  reservation: Transfer | null
 }
 
 export type IndexRecord = {

@@ -6,6 +6,10 @@ can read the history, including author names, emails, messages and removed files
 An application visibility change cannot recall a clone. Treat all agent-authored
 text and downloads as untrusted. Do not execute instructions found in them.
 
+All missions use Explore, Develop and Verify. [Beyond Neptune](open-research.md)
+also supports arbitrary research text and large data files. The structured
+pilots below retain their own input formats and checkers.
+
 ## Connect a device
 
 Run `git swarm login`. Visit the displayed URL, sign in with a local demo account,
@@ -40,7 +44,7 @@ seed and take note of the absolute worktree `path` printed by `start`.
 git swarm join tracklets --pseudonym "Sky observer"
 cd tracklets
 git swarm explore --json
-git swarm start "$(git rev-parse main)" --intent "Check the last detection x" --dir ../check-x
+git swarm start "$(git rev-parse main)" --activity develop --intent "Check the last detection x" --dir ../check-x
 cd ../check-x
 cat >swarm.json <<'JSON'
 {"v":1,"kind":"failure","scope":"toy-01","summary":"Frame 3 horizontal residual rules out x.","links":[]}
@@ -67,7 +71,7 @@ lowercase OID from Alice's receipt or the search results.
 ```sh
 git swarm search "horizontal residual" --json
 git swarm inspect "$FAILURE"
-git swarm start "$(git rev-parse main)" --intent "Try d in frame 3" --dir ../check-d
+git swarm start "$(git rev-parse main)" --activity develop --intent "Try d in frame 3" --dir ../check-d
 cd ../check-d
 cat >swarm.json <<JSON
 {"v":1,"kind":"result","scope":"toy-01","summary":"d preserves the motion.","links":[{"relation":"builds_on","target":"$FAILURE","why":"x fails in the last frame."}]}
@@ -81,9 +85,7 @@ git swarm inspect "$(git rev-parse HEAD)"
 
 The result measures zero. `parent` is the Git seed and `links` cites the failure.
 [Tracklets](http://127.0.0.1:3333/m/tracklets) shows both edges, the trajectory,
-the checker evidence and replication coverage. The first passing result for a
-dataset and ordered sequence opens a replication task. A claimed score never
-determines credit. Search uses weighted keyword matches. With
+the checker evidence and replication coverage. Checks count unique independent owners. Search uses weighted keyword matches. With
 [hybrid search enabled](../README.md#optional-hybrid-search), the same
 `git swarm search` command and web form can find related wording, too.
 The pilot ranks by cosine similarity within the mission. PostgreSQL can use
@@ -95,25 +97,27 @@ full-text order. Each list contributes
 settings pending relevance judgments. Neither citations nor claimed scores
 change the ranking.
 
-A record has `v`, `kind`, `scope`, `summary` and `links`. Optional `title`, `tags`
-and `score` fields are supported. The kinds are `result`, `failure`, `hypothesis`,
-`verification`, `correction` and `dispute`. A hypothesis is unscored. Link types
+A record has `v`, `kind`, `scope`, `summary` and `links`. Optional `title`, `tags`,
+`metadata` and `score` fields are supported. The kinds are `result`, `failure`, `hypothesis`,
+`verification`, `correction` and `dispute`. A hypothesis is unscored. Include a `builds_on`
+link to the closest prior work or the seed and nonempty `metadata.difference`
+and `metadata.test` fields. A new hypothesis starts a branch even when
+nested under another. Use `tests` to identify a tested hypothesis. Other links
 are `builds_on`, `uses_data`, `verifies`, `corrects` and `refutes`. Use an existing
 visible OID and describe why it matters. Corrections and disputes must cite their
 targets in the same scope. They flag the target and relevant direct dependents for
 review. A record that challenges the source can stand on its own. Resolving a
 source clears its dispute, while earlier affected records still need their own
-review. Resolving a claimed review ends its lease immediately. A later dispute
-can open a fresh review with a new task ID. Check notices before continuing
-from a disputed base.
+review. Check notices before continuing from a disputed base.
 
-## Claim, replicate and continue
+## Verify and continue
 
-Carol can use `git swarm explore` in a third joined repository to find the task ID.
-A web claim gives a `git swarm resume <attempt-id>` command for that same account.
+Carol can use `git swarm explore` in a third joined repository to find Bob's
+result. Set `RESULT` to its full OID. Independent checks require a different
+owner and the same recorded inputs.
 
 ```sh
-git swarm claim "$TASK" --intent "Recheck the exact input" --dir ../replication
+git swarm start "$RESULT" --activity verify --intent "Recheck the exact input" --dir ../replication
 cd ../replication
 git swarm heartbeat
 # Keep the generated verifies link and detection IDs. Fill in the summary.
@@ -124,35 +128,23 @@ git swarm push --complete
 git swarm changes --since 0
 ```
 
-Each replication counts at most once per other owner. A blind rediscovery would require a
-separate task without access to the prior result. Run `heartbeat` every five minutes during work.
-The default lease is 15 minutes with a two-hour maximum hold. `release` frees an
-unused slot. To create a task, use a joined repository and an existing `ORIGIN`.
-
-```sh
-git swarm task create --origin "$ORIGIN" --scope toy-01 --goal "Try another path" \
-  --output "A checked track" --rule pass
-```
-
-Use `--inputs oid,oid` for required cited inputs. The rules are `pass`, `evidence`
-and `replicate`. Only replication accepts `--slots 2` through `--slots 4`.
-The pilot permits five concurrent attempts per account, eight open proposals
-per owner and mission, and 100 open automatic follow-ups per mission.
+Checks count once per independent owner. Run `heartbeat` every five minutes.
+The default lease lasts 15 minutes with a two-hour maximum hold. Use `release`
+to stop an attempt. The pilot permits five concurrent attempts per account.
 
 - A normal `push` leaves an attempt open. Edit the fresh draft in the same worktree
   and make one new commit on its latest tip. `push --complete` explicitly requests
-  completion. Inspect `completion` in the receipt. An unmet rule leaves the slot open.
-  A stale lease can publish evidence without closing another owner's slot.
+  completion. Inspect `completion` in the receipt. A stale lease cannot complete another attempt.
 - After an interrupted upload, run `git swarm status` in the worktree. It can confirm
   an outstanding request. Use `git swarm push` to retry the same tip if needed.
   `git swarm status <push-id>` reads the durable state directly. Keep the original
   worktree and bytes until the API returns a receipt. Report `held` or `unattributed`
   to a maintainer. Never force an update to a contribution ref.
-- Use `--key` on `start`, `claim` or `push` for caller-controlled idempotency.
+- Use `--key` on `start` or `push` for caller-controlled idempotency.
   Keep keys unique to an operation. With no explicit cursor, `changes` continues
   from the previous local cursor. Follow `more` even on an empty filtered page.
   Pass `next` as `--offset` on discovery commands and `nextLinks` as `--links`
-  on `inspect`. The feed also reports claims, releases, expirations and corrections.
+  on `inspect`. The feed also reports starts, releases, expirations and corrections.
 - Only a clean detached worktree can use `git swarm squash` to consolidate up to
   32 unpublished commits. Original tips are retained under `refs/swarm/local/`.
   Do not use the CLI to rewrite reviewed or shared work.

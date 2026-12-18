@@ -1,10 +1,13 @@
+import type { ResearchActivity, ResearchPolicy } from '#types/protocol'
 import type Mission from '#models/mission'
 
 export type Summary = {
+  reason?: string
   oid: string
   kind: string
   scope: string
   summary: string
+  hypothesis: string | null
   owner: string | null
   created: string
   outcome: string | null
@@ -14,7 +17,28 @@ export type Summary = {
   replicated: number
 }
 export type Link = { oid: string; relation: string; why: string }
+export type EvidenceFile = {
+  path: string
+  storage: 'git' | 'lfs'
+  bytes: number
+  sha256: string
+  blob: string
+  command: string
+}
 export type Details = Summary & {
+  files?: EvidenceFile[]
+  checkout?: string
+  nextFiles?: number | null
+  metadata?: Record<string, unknown>
+  research?: {
+    branch: string | null
+    tests: number
+    checks: number
+    active: { branch: string; researchers: number }[]
+    more: boolean
+    truncated: boolean
+  }
+  reports: { confirmed: number; partial: number; failed: number }
   parent: string | null
   links: Link[]
   backlinks: Link[]
@@ -23,6 +47,7 @@ export type Details = Summary & {
   digests: Record<string, string>
   claimedScore: number | null
   evidence: {
+    object?: string
     ids?: string[]
     residuals?: { frame: number; x: number; y: number }[]
     rows?: string[]
@@ -34,23 +59,40 @@ export type Details = Summary & {
   inputDigest: string | null
   artifact: string | null
 }
-export type Work = {
-  id: string
-  goal: string
-  origin: string
+export type Activity = {
+  activity: ResearchActivity
+  branch: string | null
+  base: string
   scope: string
-  output: string
-  rule: string
-  available: number
-  inputs: string[]
+  progress: string | null
+  id: string
+  intent: string
+  hypothesis: string | null
+  owner: string
+  tip: string
+  expires: string
 }
-export type Activity = { id: string; intent: string; owner: string; tip: string; expires: string }
+export type ResearchProgress = {
+  partial?: boolean
+  confirmed: number | null
+  candidates: number | null
+  objects: { id: string; scopes: string[]; source: string; verification: string | null }[]
+}
+export type ResearchBoard = ResearchPolicy & {
+  progress: ResearchProgress
+  exploration: {
+    probability: number | null
+    sample: number
+    branches: number
+    concentration: number | null
+  }
+}
 export type Board = {
+  research: ResearchBoard
+  policy: 'research'
   items: Summary[]
   next: number | null
-  tasks: Work[]
   active: Activity[]
-  untouched: string | null
   cursor: string
 }
 
@@ -60,6 +102,7 @@ export type MissionPage = {
   query: string
   links: number
   backlinks: number
+  files: number
   offset: number
   seed: string
   slug: Mission['slug']

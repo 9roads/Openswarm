@@ -1,5 +1,9 @@
+import RecordMetadata from '#lib/record_metadata'
 import vine from '@vinejs/vine'
-import { kinds, limits, oidPattern, relations, secretPattern } from '#lib/protocol'
+import { controlFiles, generation, objectId, requestKey } from '#validators/publication_fields'
+export { generation, objectId, requestKey }
+import { filePolicy, manifest } from '#validators/lfs'
+import { kinds, limits, relations, secretPattern } from '#lib/protocol'
 import type { Infer } from '@vinejs/vine/types'
 
 const safeText = vine.createRule((value, _, field) => {
@@ -8,9 +12,6 @@ const safeText = vine.createRule((value, _, field) => {
   field.report('Remove credentials and control characters', 'unsafeText', field)
 })
 export const publicText = vine.string().trim().use(safeText())
-export const requestKey = vine.string().regex(/^[A-Za-z0-9._-]{8,100}$/)
-export const objectId = vine.string().regex(oidPattern)
-export const generation = vine.number({ strict: true }).withoutDecimals().range([1, 2147483647])
 export const pushValidator = vine.create({
   key: requestKey.clone(),
   base: objectId.clone(),
@@ -25,26 +26,39 @@ const repositoryScope = vine.createRule((_, __, field) => {
   if (!Object.hasOwn(field.parent, 'mission')) return
   field.report('The repository determines the mission', 'unexpectedScope', field)
 })
+const snapshotFields = {
+  base: objectId.clone(),
+  tip: objectId.clone(),
+  tree: vine.string().regex(/^[0-9a-f]{64}$/),
+  commit: vine.string().maxLength(limits.record),
+  manifest: manifest.clone().optional(),
+  filePolicy: filePolicy.clone().optional(),
+  files: controlFiles.clone(),
+}
+
+export const snapshotValidator = vine.create(snapshotFields)
 export const admissionValidator = vine.create({
+  ...snapshotFields,
   repo: vine
     .string()
     .regex(/^[a-z0-9-]+\/[a-z0-9-]+$/)
     .use(repositoryScope()),
   push: vine.string().uuid(),
-  base: objectId.clone(),
-  tip: objectId.clone(),
-  tree: vine.string().regex(/^[0-9a-f]{64}$/),
-  commit: vine.string().maxLength(limits.record),
   bytes: vine.number({ strict: true }).withoutDecimals().range([32, limits.pack]),
-  files: vine.record(vine.string().minLength(2).maxLength(limits.record)).minLength(2).maxLength(4),
 })
 export type Admission = Infer<typeof admissionValidator>
+
+const safeMetadata = vine.createRule((value, _, field) => {
+  if (new RecordMetadata(value).valid) return
+  field.report('Unsafe or oversized metadata', 'invalidMetadata', field)
+})
 
 const recordLinks = vine.createRule((value, _, field) => {
   if (!Array.isArray(value)) return
   const { kind } = field.parent
   const verifies = value.filter((link) => link?.relation === 'verifies')
   if (
+    (value.some((link) => link?.relation === 'tests') && !['result', 'failure'].includes(kind)) ||
     verifies.length !== (kind === 'verification' ? 1 : 0) ||
     (kind === 'correction' && !value.some((link) => link?.relation === 'corrects')) ||
     (kind === 'dispute' && !value.some((link) => link?.relation === 'refutes'))
@@ -63,6 +77,7 @@ export const recordValidator = vine.create({
     .distinct()
     .maxLength(8)
     .optional(),
+  metadata: vine.record(vine.any().nullable()).use(safeMetadata()).optional(),
   score: vine.number({ strict: true }).optional(),
   links: vine
     .array(

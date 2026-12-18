@@ -131,6 +131,8 @@ try {
   assert.deepEqual(restore(copy, 'tracklets'), baseline)
   const mosaic = restore(copy, 'mosaic')
   assert.deepEqual(mosaic.changes, [])
+  const research = process.env.SWARM_RESEARCH === 'true' ? restore(copy, 'neptune') : null
+  if (research) assert.deepEqual(research.changes, [])
   const history = () =>
     query(
       copy,
@@ -138,8 +140,9 @@ try {
     (SELECT md5(jsonb_agg(e ORDER BY e.id)::text) FROM evaluations e),
     (SELECT md5(jsonb_agg(m ORDER BY m.id)::text) FROM moderation_events m),
     (SELECT md5(jsonb_agg(p ORDER BY p.id)::text) FROM publications p),
+    (SELECT md5(jsonb_agg(f ORDER BY f.mission,f.push,f.path)::text) FROM publication_files f),
     (SELECT md5(jsonb_agg(e ORDER BY e.mission,e.seq)::text) FROM mission_events e WHERE e.type='completed'),
-    (SELECT md5(jsonb_agg(s ORDER BY s.mission,s.task,s.ordinal)::text) FROM task_slots s)`
+    (SELECT md5(jsonb_agg(s ORDER BY s.mission,s.id)::text) FROM attempts s)`
     )
   const before = history()
   query(
@@ -158,11 +161,31 @@ try {
   assert.equal(repaired.applied, true)
   assert.deepEqual(repaired.before, dry.before)
   assert.deepEqual(repaired.after, baseline.before)
+  if (research) {
+    // Simulate losing the branch graph and the progress index. The independent
+    // file references and the signed publications must survive repair intact.
+    query(
+      copy,
+      `BEGIN;
+      DELETE FROM edges WHERE mission='neptune';
+      DELETE FROM neptune_matches WHERE mission='neptune';
+      UPDATE contributions SET branch=NULL WHERE mission='neptune';
+      COMMIT;`
+    )
+    const drift = restore(copy, 'neptune', { drift: true })
+    assert.deepEqual(drift.changes.sort(), ['contributions', 'edges', 'ranking'])
+    const fixed = restore(copy, 'neptune', { apply: true })
+    assert.equal(fixed.applied, true)
+    assert.deepEqual(fixed.before, drift.before)
+    assert.deepEqual(fixed.after, research.before)
+    assert.deepEqual(restore(copy, 'neptune'), research)
+  }
   assert.deepEqual(restore(copy, 'tracklets'), baseline)
   assert.deepEqual(restore(copy, 'mosaic'), mosaic)
   assert.equal(history(), before)
   console.log(
-    'Restored PostgreSQL copy, repaired the index, links, ranking and moderation, and verified both missions'
+    'Restored PostgreSQL copy and verified projections, moderation and retention across ' +
+      (research ? 'three missions' : 'both missions')
   )
 } finally {
   pg('dropdb', '-U', 'openswarm', copy)
