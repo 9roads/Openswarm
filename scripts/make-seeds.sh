@@ -18,7 +18,7 @@ for slug in $names; do
   case "$slug" in
     tracklets) expected=bdf1f5a079fad77c696f793b7bd8c2da42acf880 ;;
     mosaic) expected=6e1177f22692a5841c1b93f05277a98b5d5690c0 ;;
-    neptune) expected=cb149f9ebddbdc4c75abe73fa01a2bd25225c6b8 ;;
+    neptune) expected=83eeeab0647cf46cd679e14b9a0107ecf858b1fb ;;
     pack) expected=7c774ed7d62bf5c7c1961dd21a1e0ceaeeebbbdd ;;
   esac
   source="${SWARM_SEEDS:-missions}/$slug/fixtures/README.md"

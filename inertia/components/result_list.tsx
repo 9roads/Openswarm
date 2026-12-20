@@ -2,7 +2,7 @@ import { Form, Link } from '@adonisjs/inertia/react'
 import useChanges from '~/hooks/use_changes'
 import type { Data } from '@generated/data'
 
-export default function ResultList({ data }: { data: Data.Mission }) {
+export default function ResultList({ data, view }: { data: Data.Mission; view?: string }) {
   useChanges(data.slug, data.cursor)
   const route = data.slug
   return (
@@ -52,7 +52,7 @@ export default function ResultList({ data }: { data: Data.Mission }) {
           )}
         </Form>
         {data.query && (
-          <Link route={route} className="mt-3 block text-sm text-teal-300">
+          <Link route={route} qs={{ view }} className="mt-3 block text-sm text-teal-300">
             Clear search ×
           </Link>
         )}
@@ -101,7 +101,7 @@ export default function ResultList({ data }: { data: Data.Mission }) {
       ))}
       <div className="flex justify-between gap-2 p-4 text-sm text-teal-300">
         {data.offset > 0 && (
-          <Link route={route} qs={{ q: data.query || undefined }}>
+          <Link route={route} qs={{ view, q: data.query || undefined }}>
             First page
           </Link>
         )}

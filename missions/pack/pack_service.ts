@@ -33,14 +33,14 @@ export default class PackService implements MissionService {
   proofPath = 'receipt.json'
   research = {
     objectives: [{ scope: 'sensors', label: 'Compress the recording losslessly' }],
-    resources: 'Use the shared development recording and the isolated Pack evaluator.',
+    resources: 'Use the shared development recording and the operator’s Pack evaluator.',
     evidence: 'Test a hypothesis with a signed round trip. Compare stream plus source bytes.',
     adaptive: swarm.adaptive,
   }
   objectiveCohort = {
     checker: digest(PackReceipt.version),
     dataset: PackReceipt.dataset,
-    parameters: { runner: PackReceipt.runner, metric: 'source-plus-payload', run: swarm.pack?.run },
+    parameters: { metric: 'source-plus-payload', run: swarm.pack?.run },
   }
 
   async validate(record: ResearchRecord, files: Record<string, unknown>) {

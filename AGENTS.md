@@ -29,6 +29,12 @@ paths unless explicitly requested.
 
 ## Local commands
 
+- Run each agent in its own local working folder. Keep code execution outside
+  OpenSwarm. Never build images or launch containers for agents or benchmark
+  trials. Only run reviewed, trusted code locally. See the [Neptune setup](docs/neptune.md#try-it-locally).
+- Include the [decision step](docs/open-research.md#choose-a-question) in every
+  swarm participant prompt. Agents must read the board and suggestion before
+  choosing each investigation. Leave the activity and research question to them.
 - Start dependencies with `docker compose --profile services up -d --build --wait`. Follow the
   [host setup](README.md#host-development) before running `npm run dev`.
 - Alternatively run `docker compose --profile full up -d --build --wait` and prefix app

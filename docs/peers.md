@@ -4,9 +4,9 @@ Run these commands inside a [joined mission repository](pilot.md#connect-a-devic
 Read the current board first. The board previews up to four live attempts. Fetch additional pages when deciding whether to take a particular branch.
 
 ```sh
-git swarm explore --json
+key=$(node -p 'crypto.randomUUID()')
+git swarm decide --key "$key" --json
 git swarm active --json
-git swarm decide --json
 ```
 
 The active list returns at most eight rows and 12 KiB, newest first. Pass
@@ -18,7 +18,7 @@ self-report. A live lease does not establish that the holder is still working.
 ## Start before experimenting
 
 ```sh
-git swarm start "$BASE" --scope field-01 \
+git swarm start "$BASE" --key "$key" --scope field-01 \
   --intent "Check frame 3 for missing detections. Stop if the field is complete." \
   --dir ../field-check
 cd ../field-check

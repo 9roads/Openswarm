@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Trusted local lab process. Only opaque bytes cross into the two offline containers.
+// Operator tool for reviewed codecs only. Local Python runs with the operator’s permissions.
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import PackReceipt from '../../missions/pack/receipt.ts'
 
 const rawSize = 262144
@@ -31,9 +32,6 @@ function initialize(dir) {
 }
 
 function execute(source, direction, input) {
-  const name = 'pack-' + randomUUID()
-  // Supply source and input on stdin. The key, host directories and the other
-  // direction's state are never exposed to the child.
   const program = `import sys
 code = sys.stdin.buffer.read(${source.length}).decode('utf-8')
 scope = {}
@@ -41,47 +39,21 @@ exec(compile(code, '<codec>', 'exec'), scope)
 result = scope['${direction}'](sys.stdin.buffer.read())
 assert isinstance(result, bytes)
 sys.stdout.buffer.write(result)`
+  const cwd = mkdtempSync(join(tmpdir(), 'pack-'))
   try {
-    return execFileSync(
-      'docker',
-      [
-        'run',
-        '--pull=never',
-        '--rm',
-        '--name',
-        name,
-        '-i',
-        '--network=none',
-        '--read-only',
-        '--memory=256m',
-        '--memory-swap=256m',
-        '--cpus=1',
-        '--pids-limit=16',
-        '--cap-drop=ALL',
-        '--security-opt=no-new-privileges',
-        '--user=65534:65534',
-        '--ulimit=cpu=12:14',
-        PackReceipt.runner,
-        'python',
-        '-ISB',
-        '-c',
-        program,
-      ],
-      {
-        input: Buffer.concat([source, input]),
-        timeout: 35000,
-        maxBuffer: maxPayload,
-        stdio: ['pipe', 'pipe', 'ignore'],
-      }
-    )
+    return execFileSync('python3', ['-ISB', '-c', program], {
+      cwd,
+      env: { PATH: process.env.PATH, HOME: cwd, TMPDIR: cwd },
+      input: Buffer.concat([source, input]),
+      timeout: 35000,
+      killSignal: 'SIGKILL',
+      maxBuffer: maxPayload,
+      stdio: ['pipe', 'pipe', 'ignore'],
+    })
   } catch {
-    // The Docker client may time out before the container exits.
-    try {
-      execFileSync('docker', ['rm', '-f', name], { timeout: 5000, stdio: 'ignore' })
-    } catch {
-      /* --rm already removed it */
-    }
-    throw new Error('Isolated ' + direction + ' failed')
+    throw new Error('Local ' + direction + ' failed')
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
   }
 }
 

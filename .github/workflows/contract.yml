@@ -55,6 +55,13 @@ jobs:
           node scripts/check_device.mjs
       - name: Exercise stock Git, interrupted uploads and recovery
         run: node scripts/check_pilot.mjs
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Check the local benchmark tools
+        run: |
+          python3 -m pip install --only-binary=:all: -r scripts/neptune/requirements.txt
+          node --test scripts/neptune/bench.test.mjs scripts/research/worker.test.mjs
       - name: Share, reproduce and recover research files from independent checkouts
         run: node scripts/check_research.mjs
       - name: Restore a backup and repair projections in an isolated database

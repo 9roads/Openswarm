@@ -76,17 +76,55 @@ export type ResearchProgress = {
   partial?: boolean
   confirmed: number | null
   candidates: number | null
-  objects: { id: string; scopes: string[]; source: string; verification: string | null }[]
+  objects: {
+    id: string
+    scopes: string[]
+    field: string
+    source: string
+    verification: string | null
+  }[]
 }
-export type ResearchBoard = ResearchPolicy & {
-  progress: ResearchProgress
-  exploration: {
-    probability: number | null
-    sample: number
-    branches: number
-    concentration: number | null
+export type ExplorationHistory = {
+  empty: boolean
+  starts: string[]
+  branches: number
+  graph: Record<string, { hypothesis: boolean; parents: string[] }>
+  alternatives: Record<string, string[]>
+  backlog: { age: number; untested: number; firstTests: number }[]
+}
+export type OpenChecks = {
+  observationCount: number
+  source: string
+  scope: string
+  field: string
+  open: string[]
+  supported: string[]
+  disputed: string[]
+  pending?: { finding: string; objection: string; scope: string }
+}
+export type Checklist = {
+  openChecks: OpenChecks[]
+  rechecks: {
+    discovery: string
+    check: string
+    status: 'corroborated'
+    supporters: number
+    observationCount: number
+  }[]
+}
+export type ResearchBoard = ResearchPolicy &
+  Partial<Checklist> & {
+    progress: ResearchProgress
+    exploration: {
+      probability: number | null
+      baseProbability: number | null
+      untestedWeight: number
+      firstTestWeight: number
+      sample: number
+      branches: number
+      concentration: number | null
+    }
   }
-}
 export type Board = {
   research: ResearchBoard
   policy: 'research'

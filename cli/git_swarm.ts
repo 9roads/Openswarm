@@ -67,7 +67,6 @@ class SwarmCommand {
           'login',
           'logout',
           'join',
-          'explore',
           'decide',
           'search',
           'inspect',
@@ -108,7 +107,7 @@ class SwarmCommand {
     )
       throw new Error('Repository mapping changed')
     if (command === 'decide') {
-      return new Investigation(git.common, api, path).decide(flags.key)
+      return new Investigation(git.common, api, path).decide(flags.key, flags.offset)
     }
     const artifacts = new ArtifactClient(api, path, git, mission)
     const offset = encodeURIComponent(flags.offset ?? '0')
@@ -120,8 +119,6 @@ class SwarmCommand {
       }
       case 'active':
         return api.request(path + '/attempts?offset=' + offset)
-      case 'explore':
-        return api.request(path + '/explore?offset=' + offset)
       case 'search':
         return api.request(
           path + '/search?q=' + encodeURIComponent(required(arg, 'query')) + '&offset=' + offset
@@ -151,45 +148,32 @@ class SwarmCommand {
         if (flags.since === undefined) save(cursor, result.cursor)
         return result
       }
-      case 'resume':
+      case 'resume': {
+        const id = required(arg, 'attempt ID')
+        const attempt = await api.request<Attempt>(
+          path + '/attempts/' + encodeURIComponent(id) + '/resume',
+          {}
+        )
+        return git.worktree(mission, attempt, flags.dir)
+      }
       case 'start': {
-        const resume = command === 'resume'
-        const id = required(arg, resume ? 'attempt ID' : 'base')
-        const endpoint = resume ? '/attempts/' + encodeURIComponent(id) + '/resume' : '/attempts'
-        const investigation =
-          command === 'start'
-            ? await new Investigation(git.common, api, path).start(
-                full(id),
-                required(flags.intent, '--intent'),
-                flags
-              )
-            : undefined
-        const input = resume
-          ? {}
-          : {
-              base: full(id),
-              scope: flags.scope,
-              key: investigation?.key ?? flags.key ?? randomUUID(),
-              activity: investigation?.activity,
-              decision: investigation?.decision,
-              intent: required(flags.intent, '--intent'),
-            }
+        const base = full(required(arg, 'base'))
+        const intent = required(flags.intent, '--intent')
+        const investigation = new Investigation(git.common, api, path).start(flags)
         try {
-          const attempt = await api.request<Attempt>(path + endpoint, input)
-          // Starts are nonexclusive. Keep the same lease and draw
-          // across local failures, until checkout succeeds or the lease ends.
-          if (investigation) {
-            if (attempt.outcome !== 'active') {
-              investigation.done()
-              throw new Error('Attempt already closed. Start a new investigation with a fresh key.')
-            }
-            const checkout = git.worktree(mission, attempt, flags.dir)
-            investigation.done()
-            return checkout
-          }
+          const attempt = await api.request<Attempt>(path + '/attempts', {
+            base,
+            intent,
+            scope: flags.scope,
+            key: investigation.key,
+            activity: investigation.activity,
+            decision: investigation.decision,
+          })
+          if (attempt.outcome !== 'active')
+            throw new Error('Attempt already closed. Start a new investigation with a fresh key.')
           return git.worktree(mission, attempt, flags.dir)
         } finally {
-          investigation?.unlock()
+          investigation.unlock()
         }
       }
       case 'artifact':
@@ -201,19 +185,23 @@ class SwarmCommand {
         if (arg) return api.request(path + '/pushes/' + encodeURIComponent(arg))
         break
     }
-    const state = read<AttemptState>(git.path)
+    const statePath = git.path
+    const state = read<AttemptState>(statePath)
     const lease = path + '/attempts/' + state.id
-    if (command === 'progress') {
-      return api.request(lease + '/progress', {
-        generation: state.generation,
-        progress: required(arg, 'progress message'),
-      })
-    }
-    if (command === 'heartbeat' || command === 'release') {
-      return api.request(lease + '/' + (command === 'heartbeat' ? 'renew' : 'release'), {
-        generation: state.generation,
-        reason: command === 'release' ? flags.reason : undefined,
-      })
+    if (command === 'progress' || command === 'heartbeat' || command === 'release') {
+      const action = command === 'heartbeat' ? 'renew' : command
+      const update = await api.request<{ expiresAt: string; progress?: string; outcome?: string }>(
+        lease + '/' + action,
+        {
+          generation: state.generation,
+          progress: command === 'progress' ? required(arg, 'progress message') : undefined,
+          reason: command === 'release' ? flags.reason : undefined,
+        }
+      )
+      // A push may have changed the worktree state while the request was in flight.
+      const current = read<AttemptState>(statePath)
+      if (current.outcome === 'active') save(statePath, { ...current, ...update })
+      return update
     }
     if (command === 'squash' || (command === 'push' && flags.externalize)) {
       const tip = git.head

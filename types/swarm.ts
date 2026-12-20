@@ -7,7 +7,7 @@ import type {
   ResearchActivity,
 } from '#types/protocol'
 import type { StoredFile, Transfer } from '#types/lfs'
-import type { ResearchProgress } from '#types/discovery'
+import type { Checklist, ResearchProgress } from '#types/discovery'
 import type Mission from '#models/mission'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import type { ResearchRecord, ArtifactPointer } from '#lib/protocol'
@@ -74,6 +74,14 @@ export interface Attempt extends Actor {
 export interface MissionService {
   filePolicy?: FilePolicy
   research: ResearchPolicy
+  // Metadata references inherit the visibility of their corresponding Git links.
+  metadataLinks?: Record<string, string>
+  checklist?(
+    mission: string,
+    pivot: string,
+    offset: number,
+    owner: number | undefined
+  ): Promise<Checklist>
   progress?: {
     read(mission: string): Promise<ResearchProgress>
     refresh(mission: string): Promise<void>

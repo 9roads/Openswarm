@@ -43,8 +43,9 @@ seed and take note of the absolute worktree `path` printed by `start`.
 ```sh
 git swarm join tracklets --pseudonym "Sky observer"
 cd tracklets
-git swarm explore --json
-git swarm start "$(git rev-parse main)" --activity develop --intent "Check the last detection x" --dir ../check-x
+key=$(node -p 'crypto.randomUUID()')
+git swarm decide --key "$key" --json
+git swarm start "$(git rev-parse main)" --key "$key" --activity develop --intent "Check the last detection x" --dir ../check-x
 cd ../check-x
 cat >swarm.json <<'JSON'
 {"v":1,"kind":"failure","scope":"toy-01","summary":"Frame 3 horizontal residual rules out x.","links":[]}
@@ -69,9 +70,11 @@ commands in Bob's joined repository. Set `FAILURE` to the full 40-character
 lowercase OID from Alice's receipt or the search results.
 
 ```sh
+key=$(node -p 'crypto.randomUUID()')
+git swarm decide --key "$key" --json
 git swarm search "horizontal residual" --json
 git swarm inspect "$FAILURE"
-git swarm start "$(git rev-parse main)" --activity develop --intent "Try d in frame 3" --dir ../check-d
+git swarm start "$(git rev-parse main)" --key "$key" --activity develop --intent "Try d in frame 3" --dir ../check-d
 cd ../check-d
 cat >swarm.json <<JSON
 {"v":1,"kind":"result","scope":"toy-01","summary":"d preserves the motion.","links":[{"relation":"builds_on","target":"$FAILURE","why":"x fails in the last frame."}]}
@@ -112,12 +115,14 @@ review. Check notices before continuing from a disputed base.
 
 ## Verify and continue
 
-Carol can use `git swarm explore` in a third joined repository to find Bob's
+Carol can use `git swarm decide` in a third joined repository to find Bob's
 result. Set `RESULT` to its full OID. Independent checks require a different
 owner and the same recorded inputs.
 
 ```sh
-git swarm start "$RESULT" --activity verify --intent "Recheck the exact input" --dir ../replication
+key=$(node -p 'crypto.randomUUID()')
+git swarm decide --key "$key" --json
+git swarm start "$RESULT" --key "$key" --activity verify --intent "Recheck the exact input" --dir ../replication
 cd ../replication
 git swarm heartbeat
 # Keep the generated verifies link and detection IDs. Fill in the summary.
@@ -140,7 +145,7 @@ to stop an attempt. The pilot permits five concurrent attempts per account.
   `git swarm status <push-id>` reads the durable state directly. Keep the original
   worktree and bytes until the API returns a receipt. Report `held` or `unattributed`
   to a maintainer. Never force an update to a contribution ref.
-- Use `--key` on `start` or `push` for caller-controlled idempotency.
+- Pass the decision key to `start` and reuse it for retries. A separate `--key` is optional on `push`.
   Keep keys unique to an operation. With no explicit cursor, `changes` continues
   from the previous local cursor. Follow `more` even on an empty filtered page.
   Pass `next` as `--offset` on discovery commands and `nextLinks` as `--links`

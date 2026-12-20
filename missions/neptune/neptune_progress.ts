@@ -1,7 +1,9 @@
+import { checker, dataset, parameters } from './checker.js'
 import db from '@adonisjs/lucid/services/db'
 import type { Published, Trx } from '#types/swarm'
 import type { ResearchProgress } from '#types/discovery'
-import type { CatalogueMatch } from '#types/neptune'
+import type { CatalogueMatch, ConfirmedTrack, Marker, Sweep } from '#types/neptune'
+import { answers, practice, survey } from './survey.js'
 
 const windowSize = 9
 
@@ -37,8 +39,8 @@ const checks = `
       WHERE (v.mission,v.oid)=(w.mission,w.oid) AND v.authority='automatic'
       ORDER BY v.created_at DESC,v.id DESC LIMIT 1
     ) e ON true
-    WHERE e.outcome='passed' AND e.parameters='{}'::jsonb
-      AND e.checker='synthetic-track-v1' AND e.dataset='neptune-fixture-v1'
+    WHERE e.outcome='passed' AND e.parameters=?::jsonb
+      AND e.checker=? AND e.dataset=?
       AND c.visible AND NOT c.disputed AND NOT c.needs_review
       AND NOT EXISTS (SELECT 1 FROM mission_suspensions s
         WHERE (s.mission,s.owner)=(c.mission,c.owner))
@@ -75,35 +77,114 @@ export default class NeptuneProgress {
       `WITH probes AS MATERIALIZED (${shortlist} ${rotate}) ${checks}
        UPDATE neptune_matches n SET preferred=a.eligible,checked_at=clock_timestamp()
        FROM assessed a WHERE (n.mission,n.oid)=(a.mission,a.oid)`,
-      [this.catalogue.map((o) => o.id), mission, mission]
+      [
+        this.catalogue.map((o) => o.id),
+        mission,
+        mission,
+        JSON.stringify(parameters),
+        checker,
+        dataset,
+      ]
     )
   }
 
-  async read(mission: string): Promise<ResearchProgress> {
-    const { rows }: { rows: CatalogueMatch[] } = await db.rawQuery(
-      `WITH probes AS MATERIALIZED (${shortlist}) ${checks}
-       SELECT * FROM assessed ORDER BY oid`,
-      [this.catalogue.map((o) => o.id), mission]
+  async coverage(mission: string) {
+    // These are claims of coverage. Only the method digest comes from the
+    // admitted file manifest. A report alone never earns discovery credit.
+    const { rows }: { rows: Sweep[] } = await db.rawQuery(
+      `SELECT c.oid, o.handle AS owner, c.extension->'metadata'->'fields' AS fields,
+              e.method
+       FROM assessed_contributions c
+       JOIN owners o ON o.id=c.owner AND NOT o.suspended
+       JOIN LATERAL (
+         SELECT v.dataset,v.checker,v.evidence->>'method' AS method FROM evaluations v
+         WHERE (v.mission,v.oid)=(c.mission,c.oid) AND v.authority='automatic'
+         ORDER BY v.created_at DESC,v.id DESC LIMIT 1
+       ) e ON true
+       WHERE c.mission=? AND c.visible AND NOT c.disputed AND NOT c.needs_review
+         AND c.kind IN ('result','correction')
+         AND e.dataset=? AND e.checker=? AND e.method IS NOT NULL
+         AND jsonb_typeof(c.extension->'metadata'->'fields')='array'
+         AND NOT EXISTS (SELECT 1 FROM mission_suspensions s
+           WHERE (s.mission,s.owner)=(c.mission,c.owner))
+       ORDER BY c.created_at DESC,c.oid LIMIT 513`,
+      [mission, dataset, checker]
     )
+    return { reports: rows.slice(0, 512), partial: rows.length > 512 }
+  }
+
+  // Draw submitted detections only. Missing visits and predictions have no marker.
+  async tracks(mission: string): Promise<ConfirmedTrack[]> {
+    const { rows }: { rows: ConfirmedTrack[] } = await db.rawQuery(
+      `WITH probes AS MATERIALIZED (${shortlist}) ${checks}
+         SELECT DISTINCT ON (a.object_id) a.object_id AS id, a.oid AS verification,
+                m.evidence->>'field' AS field,m.evidence->'positions' AS positions
+         FROM assessed a JOIN matches m ON (m.mission,m.oid)=(a.mission,a.oid)
+         WHERE a.eligible AND a.source IS NOT NULL
+         ORDER BY a.object_id,a.oid`,
+      [this.catalogue.map((o) => o.id), mission, JSON.stringify(parameters), checker, dataset]
+    )
+    return rows
+  }
+
+  async read(mission: string): Promise<ResearchProgress> {
+    const { progress } = await this.#matches(mission, false)
+    return progress
+  }
+
+  async overview(mission: string) {
+    const { progress, rows } = await this.#matches(mission, true)
+    const object = progress.objects.find((o) => o.verification)
+    const report = rows.find((row) => row.oid === object?.verification)
+    // Only show positions from the very same eligible reproduction as the score.
+    // Before then the labelled practice example is already public.
+    const track =
+      object && report?.positions
+        ? { id: object.id, field: survey.field(object.field), positions: report.positions }
+        : { id: null, field: practice.field(answers[0].field), positions: answers[0].positions }
+    return { progress, track }
+  }
+
+  async #matches(mission: string, preview: boolean) {
+    const { rows }: { rows: (CatalogueMatch & { positions: Marker[] | null })[] } =
+      await db.rawQuery(
+        `WITH probes AS MATERIALIZED (${shortlist}) ${checks}
+       SELECT a.*,m.evidence->>'field' AS field,
+              CASE WHEN ? AND a.eligible AND a.source IS NOT NULL
+                   THEN m.evidence->'positions' END AS positions
+       FROM assessed a LEFT JOIN matches m ON (m.mission,m.oid)=(a.mission,a.oid)
+       ORDER BY a.oid`,
+        [
+          this.catalogue.map((o) => o.id),
+          mission,
+          JSON.stringify(parameters),
+          checker,
+          dataset,
+          preview,
+        ]
+      )
     let partial = false
     const objects = this.catalogue.flatMap(({ id, scopes }) => {
       const proofs = rows.filter((r) => r.object_id === id)
       const report = proofs.find((r) => r.source && r.eligible)
-      const source = report?.source ?? proofs.find((r) => !r.source && r.eligible)?.oid
+      const proof = report ?? proofs.find((r) => !r.source && r.eligible)
       if (
         !report &&
         (proofs.filter((r) => r.source && r.preferred).length >= windowSize ||
-          (!source && proofs.filter((r) => !r.source && r.preferred).length >= windowSize))
+          (!proof && proofs.filter((r) => !r.source && r.preferred).length >= windowSize))
       )
         partial = true
-      return source ? [{ id, scopes, source, verification: report?.oid ?? null }] : []
+      if (!proof?.field) return []
+      const source = proof.source ?? proof.oid
+      return [{ id, scopes, field: proof.field, source, verification: report?.oid ?? null }]
     })
     const confirmed = objects.filter((object) => object.verification).length
-    return {
+    const progress = {
       confirmed: objects.length ? confirmed : null,
       candidates: objects.length - confirmed,
       objects,
       ...(partial ? { partial: true } : {}),
     }
+    return { progress, rows }
   }
 }

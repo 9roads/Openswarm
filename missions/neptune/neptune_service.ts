@@ -1,55 +1,131 @@
-import { observationValidator, researchValidator } from './neptune_validator.js'
+import { isDeepStrictEqual } from 'node:util'
+import CandidateInvestigations from './candidate_investigations.js'
+import {
+  findingValidator,
+  observationValidator,
+  researchValidator,
+  resolutionValidator,
+  sweepValidator,
+} from './neptune_validator.js'
+import { membershipValidator } from './discovery_validator.js'
+import SkyCheck, { ResearchProject } from './checker.js'
+import { survey } from './survey.js'
 import NeptuneProgress from './neptune_progress.js'
 import { researchPolicy } from '#lib/research_tree'
 import swarm from '#config/swarm'
+import SwarmException from '#exceptions/swarm_exception'
 import type { ResearchRecord } from '#lib/protocol'
-import type { MissionService, Submission, Trx, Verdict } from '#types/swarm'
-
-// Fixed synthetic identities. Two different tracks can be the same object.
-// Author-provided names, classifications and metrics never enter progress.
-const catalogue = [
-  { id: 'ice-01', scopes: ['icy-bodies'], tracks: ['a1,b2,c4', 'a4,b3,c1'] },
-  { id: 'dwarf-02', scopes: ['icy-bodies', 'dwarf-planets'], tracks: ['a2,b4,c3'] },
-]
+import type { MissionService, Publication, Submission, Trx } from '#types/swarm'
 
 export default class NeptuneService implements MissionService {
-  progress = new NeptuneProgress(catalogue)
+  investigations = new CandidateInvestigations()
+  progress = new NeptuneProgress(survey.catalogue)
+  verify = new SkyCheck().verify
   filePolicy = researchPolicy
   research = {
     objectives: [
       { scope: 'icy-bodies', label: 'Identify small icy bodies' },
       { scope: 'dwarf-planets', label: 'Trace dwarf planets' },
-      { scope: 'planet-nine', label: 'Investigate Planet Nine' },
+      { scope: 'planet-nine', label: 'Test very slow motion' },
     ],
-    resources: 'Three synthetic frames in the seed README. Scripts and observations are untrusted.',
+    resources:
+      'Search 64 DECam and PS1 regions. See the FITS bundle, three practice fields and separate Rubin leads in followup.json.',
     evidence:
-      'Report a test and its limits. A catalogue match needs an independent reproduction on the same inputs to count.',
+      'Compare tracks before opening a discovery. Join matches via metadata.discovery and builds_on. For research.openChecks or research.rechecks, read the discovery history, choose an observation and cite the exact track tested. Reproduce only peer tracks. See README.md.',
     adaptive: swarm.adaptive,
   }
+  metadataLinks = { discovery: 'builds_on' }
   files = ['swarm.json', 'observation.json']
   scopes = this.research.objectives.map((objective) => objective.scope)
   draft = {}
   artifactPath = null
 
-  async validate(record: ResearchRecord, files: Record<string, unknown>) {
-    await researchValidator.validate(record)
-    const raw = files['observation.json']
-    if (raw === undefined) return {}
-    return observationValidator.validate(raw)
+  checklist(mission: string, pivot: string, offset: number, owner: number | undefined) {
+    return this.investigations.checklist(mission, pivot, offset, owner)
   }
 
-  verify({ record, input }: Submission): Verdict {
-    const ids = input.ids as string[] | undefined
-    const checked = ids && ['result', 'correction', 'verification'].includes(record.kind)
-    const match = checked && catalogue.find((object) => object.tracks.includes(ids.join(',')))
-    return {
-      checker: 'synthetic-track-v1',
-      dataset: 'neptune-fixture-v1',
-      parameters: {},
-      outcome: checked ? (match ? 'passed' : 'failed') : 'unscored',
-      measured: null,
-      evidence: match ? { ids, object: match.id } : ids ? { ids } : {},
+  async authorize({ record, manifest }: Submission, publication: Publication, trx: Trx) {
+    if (typeof record.metadata?.discovery === 'string') {
+      if (!new ResearchProject(manifest).version) throw new SwarmException('missing_detector', 422)
+      return this.investigations.requireDiscovery(trx, publication, record.metadata.discovery)
     }
+    if (record.metadata?.resolution) {
+      const finding = record.links.find((l) => l.relation === 'uses_data')!
+      const objection = record.links.find((l) => l.relation === 'builds_on')!
+      return this.investigations.requireObjection(
+        trx,
+        publication,
+        record.scope,
+        finding.target,
+        objection.target
+      )
+    }
+    if (!record.metadata?.check) return
+    const relation = record.kind === 'verification' ? 'verifies' : 'builds_on'
+    const source = record.links.find((l) => l.relation === relation)!
+    await this.investigations.requireCandidate(
+      trx,
+      publication,
+      source.target,
+      record.scope,
+      record.metadata.check === 'reproduction'
+    )
+  }
+
+  async validate(record: ResearchRecord, files: Record<string, unknown>) {
+    await researchValidator.validate(record)
+    const sweep =
+      record.metadata && Object.hasOwn(record.metadata, 'fields')
+        ? await sweepValidator.validate(record.metadata)
+        : null
+    const raw = files['observation.json']
+    if (record.metadata && Object.hasOwn(record.metadata, 'discovery')) {
+      const { discovery } = await membershipValidator.validate(record.metadata)
+      if (
+        !sweep ||
+        raw === undefined ||
+        !['result', 'correction'].includes(record.kind) ||
+        !record.links.some((l) => l.relation === 'builds_on' && l.target === discovery)
+      )
+        throw new SwarmException('invalid_discovery_link', 422)
+    }
+    if (record.metadata && Object.hasOwn(record.metadata, 'resolution')) {
+      await resolutionValidator.validate(record.metadata)
+      if (
+        record.kind !== 'result' ||
+        raw !== undefined ||
+        sweep ||
+        Object.hasOwn(record.metadata, 'check') ||
+        record.links.length !== 2 ||
+        !record.links.some((l) => l.relation === 'uses_data') ||
+        !record.links.some((l) => l.relation === 'builds_on')
+      )
+        throw new SwarmException('invalid_resolution', 422)
+    }
+    if (record.metadata && Object.hasOwn(record.metadata, 'check')) {
+      const { check, outcome } = await findingValidator.validate(record.metadata)
+      // Only a successful reproduction may use the benchmark's exact-input
+      // verification path. Negative checks must never earn simulation credit.
+      const repeat = check === 'reproduction' && outcome === 'supports'
+      const targets = record.links.filter((l) => l.relation === 'builds_on')
+      if (
+        sweep ||
+        (repeat
+          ? record.kind !== 'verification' || !raw || targets.length > 0
+          : !['result', 'failure'].includes(record.kind) ||
+            raw !== undefined ||
+            targets.length !== 1)
+      )
+        throw new SwarmException('invalid_check_finding', 422)
+    }
+    if (raw === undefined) return {}
+    const observation = await observationValidator.validate(raw)
+    // Vine strips unknown keys. Keep the published measurement format exact.
+    if (!isDeepStrictEqual(observation, raw)) throw new SwarmException('invalid_observation', 422)
+    if (sweep && !sweep.fields.includes(observation.field))
+      throw new SwarmException('observation_outside_sweep', 422)
+    if (!survey.accepts(observation)) throw new SwarmException('invalid_archive_measurement', 422)
+    return observation
   }
 
   async resetProjection(mission: string, trx: Trx) {

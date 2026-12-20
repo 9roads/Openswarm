@@ -12,7 +12,7 @@ import {
 import { join } from 'node:path'
 import { activities, digest } from '../lib/protocol.js'
 import type { ExplorationDecision } from '../types/protocol.js'
-import type { ResearchBoard } from '../types/discovery.js'
+import type { Board } from '../types/discovery.js'
 import { read } from './git.js'
 import type { Client } from './client.js'
 
@@ -35,25 +35,41 @@ export default class Investigation {
     }
   }
 
-  // Install a single decision atomically before making an attempt. A retry
-  // with the same key reuses it even if the board has changed in the meantime.
-  async decide(key = randomUUID() as string) {
+  #file(key: string) {
     if (!/^[A-Za-z0-9._-]{8,100}$/.test(key)) throw new Error('Invalid investigation key')
-    const file = join(this.common, 'swarm-decision-' + digest(key))
+    return join(this.common, 'swarm-decision-' + digest(key))
+  }
+
+  #explore({ draw, probability }: ExplorationDecision) {
+    return draw !== null && probability !== null && draw < probability
+  }
+
+  // Refresh the board on every read. Only the original draw and its inputs
+  // are pinned to this investigation, even when two readers race.
+  async decide(key: string = randomUUID(), offset?: string) {
+    const file = this.#file(key)
+    if (offset !== undefined && !existsSync(file))
+      throw new Error('To read another page, pass the original --key from git swarm decide')
+    const board = await this.api.request<Board>(
+      this.mission + '/explore?offset=' + encodeURIComponent(offset ?? '0')
+    )
     if (!existsSync(file)) {
-      const { research } = await this.api.request<{ research: ResearchBoard }>(
-        this.mission + '/explore'
-      )
-      const { probability, sample } = research.exploration
+      const { probability, sample } = board.research.exploration
       const draw = probability === null ? null : randomInt(1000000) / 1000000
       this.#install(file, { probability, sample, draw })
     }
     const decision = read<ExplorationDecision>(file)
-    const explore =
-      decision.draw !== null &&
-      decision.probability !== null &&
-      decision.draw < decision.probability
+    if (decision.probability === null)
+      return {
+        ...board,
+        key,
+        decision,
+        suggestion: 'free choice',
+        guidance: 'Choose Explore, Develop or Verify with --activity after reading the board.',
+      }
+    const explore = this.#explore(decision)
     return {
+      ...board,
       key,
       decision,
       suggestion: explore ? 'explore' : 'develop or verify',
@@ -97,47 +113,17 @@ export default class Investigation {
     return () => clear(path, token)
   }
 
-  async start(
-    base: string,
-    intent: string,
-    flags: {
-      activity?: string
-      reason?: string
-      key?: string
-      scope?: string
-      dir?: string
-    }
-  ) {
-    const { activity, reason, scope, dir } = flags
+  start({ key, activity, reason }: { key?: string; activity?: string; reason?: string }) {
+    if (!key || !existsSync(this.#file(key)))
+      throw new Error('Run git swarm decide first and pass its key with --key')
     if (activity !== undefined && !activities.some((choice) => choice === activity))
       throw new Error('Use explore, develop or verify')
-    // The automatic retry key can change after a successful checkout.
-    // Lock the stable argument set before reading it, through cleanup.
-    const name = digest(JSON.stringify([base, intent, scope, dir, activity, reason]))
-    const pending = join(this.common, 'swarm-start-' + name)
-    const releasePending = flags.key ? undefined : this.#checkout('start:' + name)
-    let releaseKey: (() => void) | undefined
-    const unlock = () => {
-      releaseKey?.()
-      releasePending?.()
-    }
-    try {
-      if (!flags.key && !existsSync(pending)) this.#install(pending, randomUUID())
-      const key = flags.key ?? read<string>(pending)
-      releaseKey = this.#checkout(key)
-      const result = await this.decide(key)
-      return {
-        key: result.key,
-        decision: { ...result.decision, reason },
-        activity: activity ?? (result.suggestion === 'explore' ? 'explore' : 'develop'),
-        unlock,
-        done: () => {
-          if (!flags.key && existsSync(pending)) unlinkSync(pending)
-        },
-      }
-    } catch (error) {
-      unlock()
-      throw error
+    const decision = read<ExplorationDecision>(this.#file(key))
+    return {
+      key,
+      decision: { ...decision, reason },
+      activity: activity ?? (this.#explore(decision) ? 'explore' : 'develop'),
+      unlock: this.#checkout(key),
     }
   }
 }

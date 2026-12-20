@@ -2,7 +2,15 @@ import { randomUUID } from 'node:crypto'
 import { test } from '@japa/runner'
 import db from '@adonisjs/lucid/services/db'
 import { api as tracklets, record as legacyRecord, seed } from '#tests/helpers/pilot'
-import ResearchPilot, { api, root, record, match, mission } from '#tests/helpers/research'
+import ResearchPilot, {
+  api,
+  root,
+  record,
+  match,
+  mission,
+  otherTrack,
+  bright,
+} from '#tests/helpers/research'
 import swarm from '#config/swarm'
 
 test.group('Open research', (group) => {
@@ -57,13 +65,13 @@ test.group('Open research', (group) => {
     assert.equal(original.research.branch, h)
     assert.equal(nested.research.branch, fork)
     const a = await f.start(first.token, source)
-    const weak = await f.board(first.token)
-    assert.include(weak.research.exploration, { sample: 1, probability: 0.2 })
+    const history = await f.board(first.token)
+    assert.include(history.research.exploration, { sample: 3, baseProbability: 0.5 })
     const b = await f.start(second.token, source)
     assert.notEqual(a.id, b.id)
     const board = await f.board(first.token)
     const branch = await f.detail(first.token, h)
-    assert.equal(board.research.exploration.probability, 0.5)
+    assert.equal(board.research.exploration.baseProbability, 0.5)
     assert.deepEqual(branch.research.active, [{ branch: h, researchers: 2 }])
     const check = await f.contribute(second.token, result, {
       kind: 'verification',
@@ -122,58 +130,467 @@ test.group('Open research', (group) => {
     assert.equal(await reason(), 'Awaiting a first test')
   })
 
-  test('adaptive exploration counts one latest eligible research tip per owner', async ({
+  test('a lone developer builds history across expired and completed investigations', async ({
     research: f,
     assert,
   }) => {
-    const { token } = await f.user('creator')
-    const owners = await Promise.all(Array.from({ length: 6 }, (_, i) => f.user('member' + i)))
-    const hypotheses = []
-    for (let i = 0; i < 6; i++) hypotheses.push(await f.propose(token))
-    const stats = async () => {
-      const { research } = await f.board(token)
-      return research.exploration
-    }
-    assert.include(await stats(), { probability: 0.2 })
-    await f.start(token, hypotheses[1], 'verify')
-    await f.start(token, hypotheses[2], 'explore')
+    const { token, owner } = await f.user()
+    const question = await f.propose(token)
+    await f.start(token, question, 'verify')
+    await f.start(token, question, 'explore')
     await f.start(token, root)
-    for (const owner of owners) await f.start(owner.token, hypotheses[0])
-    assert.deepEqual(await stats(), { branches: 1, sample: 6, probability: 0.5, concentration: 1 })
-    for (const owner of owners.slice(3)) {
-      const agent = await f.token(owner.owner)
-      await f.start(agent.token, hypotheses[1])
-    }
-    assert.deepEqual(await stats(), {
-      branches: 2,
-      sample: 6,
-      probability: 0.23,
-      concentration: 0.4,
+    assert.include(await f.exploration(token), {
+      sample: 0,
+      branches: 0,
+      concentration: null,
+      baseProbability: 0.2,
     })
-    for (const [i, owner] of owners.entries()) await f.start(owner.token, hypotheses[i])
-    assert.deepEqual(await stats(), { branches: 6, sample: 6, probability: 0.05, concentration: 0 })
+    await f.start(token, question)
     await db
       .from('attempts')
-      .where({ mission, owner: owners[0].owner })
+      .where({ mission, owner })
       .update({ expires_at: new Date(0) })
-    assert.include(await stats(), { sample: 5 })
+    assert.include(await f.exploration(token), {
+      sample: 1,
+      branches: 1,
+      concentration: null,
+      baseProbability: 0.2,
+    })
+    await f.contribute(token, question)
+    assert.include(await f.exploration(token), {
+      sample: 2,
+      branches: 1,
+      concentration: 1,
+      baseProbability: 0.5,
+    })
+  })
+
+  test('logout ends live work without erasing Develop starts or resetting backlog age', async ({
+    research: f,
+    client,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const peer = await f.user('peer')
+    const question = await f.propose(token)
+    await f.contribute(token, question)
+    await f.start(token, question)
+    const before = await f.exploration(peer.token)
+    assert.equal(before.sample, 2)
+    const logout = await client.delete('/api/v1/tokens/current').bearerToken(token)
+    logout.assertStatus(200)
+    const detail = await f.detail(peer.token, question)
+    assert.isEmpty(detail.research.active)
+    assert.deepEqual(await f.exploration(peer.token), before)
+  })
+
+  test('publishing a hypothesis during Develop cannot move or create a historical start', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const parent = await f.propose(token, root, 'develop')
+    const unanchored = await f.exploration(token)
+    assert.equal(unanchored.sample, 0)
+    await f.start(token, parent)
+    const child = await f.propose(token, parent, 'develop')
+    const detail = await f.detail(token, child)
+    assert.equal(detail.research.branch, child)
+    assert.include(await f.exploration(token), { sample: 2, branches: 1, concentration: 1 })
+  })
+
+  test('extra single-child hypotheses above a fork do not inflate concentration', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const top = await f.propose(token)
+    const middle = await f.propose(token, top)
+    const fork = await f.propose(token, middle)
+    const left = await f.propose(token, fork)
+    const right = await f.propose(token, fork)
+    await f.start(token, left)
+    await f.start(token, right)
+    assert.include(await f.exploration(token), { concentration: 0.5, baseProbability: 0.275 })
+  })
+
+  test('root agreement depends on shared hypotheses regardless of which one was the Git base', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const a = await f.propose(token)
+    const b = await f.propose(token)
+    const c = await f.propose(token)
+    const ab = await f.contribute(token, a, {
+      activity: 'explore',
+      links: [{ target: b, relation: 'builds_on', why: 'Adopt the second filter.' }],
+    })
+    const reuseA = {
+      activity: 'explore' as const,
+      links: [{ target: a, relation: 'builds_on' as const, why: 'Apply the first filter.' }],
+    }
+    const ba = await f.contribute(token, b, reuseA)
+    const ca = await f.contribute(token, c, reuseA)
+    await f.start(token, ab)
+    await f.start(token, ba)
+    assert.include(await f.exploration(token), { sample: 2, branches: 2, concentration: 1 })
+    await f.start(token, ca)
+    // Both pairs involving the newest start share one of two choices.
+    const w = 2 ** (-1 / 10)
+    const expected = (0.5 * (w + w ** 2) + w ** 3) / (w + w ** 2 + w ** 3)
+    const exploration = await f.exploration(token)
+    assert.closeTo(exploration.concentration, expected, 1e-12)
+  })
+
+  test('a result adds only visible builds_on ancestry to a later Develop start', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const a = await f.propose(token)
+    const b = await f.propose(token)
+    const c = await f.propose(token)
+    const method = await f.contribute(token, b, { activity: 'explore' })
+    const result = await f.contribute(token, a, {
+      links: [
+        { target: method, relation: 'builds_on', why: 'Combine both filters.' },
+        { target: c, relation: 'uses_data', why: 'Compare on common inputs.' },
+        { target: c, relation: 'tests', why: 'Measure the competing approach.' },
+      ],
+    })
+    await f.start(token, result)
+    // Publishing the result started on A. Only the next start uses both A and B.
+    const visible = await f.exploration(token)
+    assert.include(visible, { sample: 2, branches: 1, concentration: 0.5, baseProbability: 0.275 })
     const mod = await f.user('mod', true)
-    await f.expectStatus(
-      f.request(api + '/moderations', mod.token, {
-        action: 'suspend',
-        handle: 'member1',
-        reason: 'Check suspensions',
-      }),
-      200
-    )
-    assert.include(await stats(), { sample: 4 })
+    await f.moderate(mod.token, 'restrict', { oid: method })
+    assert.include(await f.exploration(token), { sample: 2, branches: 1, concentration: 1 })
+    await f.moderate(mod.token, 'restore', { oid: method })
+    assert.deepEqual(await f.exploration(token), visible)
+  })
+
+  test('a follow-up inherits a merged hypothesis and counts each fork once', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const top = await f.propose(token)
+    const left = await f.propose(token, top)
+    const right = await f.propose(token, top)
+    const first = await f.propose(token, left)
+    const second = await f.propose(token, left)
+    const merged = await f.propose(token, first, 'explore', [first, second, right])
+    const followUp = await f.propose(token, merged)
+    await f.start(token, left)
+    await f.start(token, followUp)
+    // Root agreement is 1. At top, {left} and {left, right} agree by half.
+    // Only the follow-up continued below left, so its fork has no pair.
+    assert.include(await f.exploration(token), {
+      sample: 2,
+      branches: 2,
+      concentration: 0.75,
+      baseProbability: 0.3875,
+    })
+  })
+
+  test('recency follows the start order when investigations combine unequal numbers of parents', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const a = await f.propose(token)
+    const b = await f.propose(token)
+    const both = await f.propose(token, a, 'explore', [a, b])
+    await f.start(token, b)
+    await f.start(token, a)
+    await f.start(token, both)
+    // The newest start overlaps both older starts by half. They are disjoint.
+    const w = 2 ** (-1 / 10)
+    const expected = (0.5 * (w + w ** 2)) / (w + w ** 2 + w ** 3)
+    const exploration = await f.exploration(token)
+    assert.closeTo(exploration.concentration, expected, 1e-12)
+  })
+
+  test('sharing a walk with a nearer start preserves the ancestry limit of each start', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token, owner } = await f.user()
+    const top = await f.propose(token)
+    const results = await f.history(owner, top, 257)
+    await f.start(token, results[255])
+    await f.start(token, results[256])
+    // Only the first start can reach a hypothesis in 256 steps.
+    assert.include(await f.exploration(token), {
+      sample: 2,
+      concentration: null,
+      baseProbability: 0.2,
+    })
+    await f.start(token, top)
+    assert.include(await f.exploration(token), { sample: 3, concentration: 1 })
+  })
+
+  test('an unvisited hypothesis can create a fork through a result that builds on another branch', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const a = await f.propose(token)
+    const b = await f.propose(token)
+    const child = await f.propose(token, a)
+    await f.start(token, b)
+    await f.start(token, child)
+    await f.start(token, child)
+    const result = await f.contribute(token, b, {
+      activity: 'explore',
+      links: [{ target: a, relation: 'builds_on', why: 'Adopt the first filter.' }],
+    })
+    const before = await f.exploration(token)
+    await f.propose(token, result)
+    const after = await f.exploration(token)
+    assert.isAbove(after.concentration, before.concentration)
+  })
+
+  test('visited children still establish a fork beyond the sibling scan', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token, left, right } = await f.setupWideFork()
+    await f.start(token, left)
+    await f.start(token, right)
+    assert.include(await f.exploration(token), { concentration: 0.5, baseProbability: 0.275 })
+  })
+
+  test('an unvisited sibling counts as a choice only across a visible Git path', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token, owner } = await f.user()
+    const mod = await f.user('mod', true)
+    const a = await f.propose(token)
+    const b = await f.propose(token)
+    const child = await f.propose(token, a)
+    await f.start(token, b)
+    await f.start(token, child)
+    await f.start(token, child)
+    const before = await f.exploration(token)
+    const [bridge, tip] = await f.history(owner, a, 2)
+    await f.propose(token, tip)
+    const fork = await f.exploration(token)
+    assert.isAbove(fork.concentration, before.concentration)
+    await f.moderate(mod.token, 'restrict', { oid: bridge })
+    const hidden = await f.exploration(token)
+    assert.equal(hidden.concentration, before.concentration)
+    await f.moderate(mod.token, 'restore', { oid: bridge })
+    const restored = await f.exploration(token)
+    assert.equal(restored.concentration, fork.concentration)
+  })
+
+  test('nested hypotheses share their outer branch until a hidden Git parent separates them', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token, owner } = await f.user()
+    const parent = await f.propose(token)
+    const [bridge] = await f.history(owner, parent, 1)
+    const left = await f.propose(token, bridge)
+    const right = await f.propose(token, parent)
+    await f.start(token, left)
+    await f.start(token, right)
+    // The pair agrees at the root and splits at the parent.
+    const expected = { sample: 2, branches: 2, concentration: 0.5, baseProbability: 0.275 }
+    assert.include(await f.exploration(token), expected)
+    const mod = await f.user('mod', true)
+    assert.deepEqual(await f.exploration(mod.token, 1), await f.exploration(token))
+    await f.moderate(mod.token, 'restrict', { oid: bridge })
+    assert.include(await f.exploration(token), {
+      sample: 2,
+      branches: 2,
+      concentration: 0,
+      probability: 0.05,
+    })
+  })
+
+  test('global exploration weights paths by recency without giving deeper work more influence', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const a = await f.propose(token)
+    const b = await f.propose(token)
+    const left = await f.propose(token, a)
+    const right = await f.propose(token, a)
+    await f.start(token, b)
+    await f.start(token, left)
+    await f.start(token, right)
+    const exploration = await f.exploration(token)
+    // Newest two starts agree at the root but split below A. B only sees the root.
+    const w = 2 ** (-1 / 10)
+    const rootShare = w / (w + w ** 2 + w ** 3)
+    const expected = (rootShare * ((1 + w) / 2 + w ** 2)) / (1 + w + w ** 2)
+    assert.closeTo(exploration.concentration, expected, 1e-12)
+    assert.closeTo(exploration.baseProbability, 0.05 + 0.45 * expected, 1e-12)
+  })
+
+  test('a subtree ages locally while other branches continue to develop', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const a = await f.propose(token)
+    const b = await f.propose(token)
+    const left = await f.propose(token, a)
+    const right = await f.propose(token, a)
+    await f.start(token, left)
+    await f.start(token, b)
+    await f.start(token, right)
+    await f.start(token, right)
+    const exploration = await f.exploration(token)
+    // Newest first: right, right, B, left. Only three of those enter A.
+    const w = 2 ** (-1 / 10)
+    const rootShare = (w + w ** 3 + w ** 4) / (w + w ** 2 + 2 * w ** 3 + w ** 4 + w ** 5)
+    const localShare = w / (w + w ** 2 + w ** 3)
+    const aWeight = 1 + w + w ** 3
+    const expected =
+      ((aWeight * (rootShare + localShare)) / 2 + w ** 2 * rootShare) / (aWeight + w ** 2)
+    assert.closeTo(exploration.concentration, expected, 1e-12)
+  })
+
+  test('only the most recent 256 eligible investigations in this mission enter the draw', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token, owner } = await f.user()
+    const old = await f.propose(token)
+    const current = await f.propose(token)
+    await f.start(token, old)
+    const tips = await f.history(owner, current, 256)
+    await f.activeTips(tips)
+    await f.start(token, old, 'verify')
+    assert.include(await f.exploration(token), {
+      sample: 256,
+      untestedWeight: 0,
+      firstTestWeight: 0,
+      probability: 0.5,
+      branches: 1,
+      concentration: 1,
+      baseProbability: 0.5,
+    })
+    const other = await f.request(tracklets + '/explore', token)
+    other.assertStatus(200)
+    assert.include(other.body().research.exploration, {
+      sample: 0,
+      probability: 1,
+      untestedWeight: 0,
+      firstTestWeight: 0,
+    })
+    await f.contribute(token, current, {
+      links: [{ target: old, relation: 'tests', why: 'Finally tested the old approach.' }],
+    })
+    assert.include(await f.exploration(token), { untestedWeight: 0, firstTestWeight: 1 })
+  })
+
+  test('moderation removes historical work and free choice suppresses the draw', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const peer = await f.user('peer')
+    const mod = await f.user('mod', true)
+    const question = await f.propose(token)
+    await f.start(token, question)
+    await f.contribute(peer.token, question)
+    assert.include(await f.exploration(token), { sample: 2, baseProbability: 0.5 })
+    await f.moderate(mod.token, 'suspend', { handle: 'peer' })
+    assert.include(await f.exploration(token), { sample: 1, baseProbability: 0.2 })
     const previous = swarm.adaptive
     try {
       swarm.adaptive = false
-      assert.include(await stats(), { probability: null })
+      assert.include(await f.exploration(token), { probability: null })
     } finally {
       swarm.adaptive = previous
     }
+  })
+
+  test('untested proposals lower the next draw immediately, even before anyone develops', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const first = await f.propose(token)
+    const one = await f.exploration(token)
+    assert.include(one, { baseProbability: 0.2, untestedWeight: 1, firstTestWeight: 0 })
+    assert.closeTo(one.probability, 0.125, 1e-12)
+    await f.propose(token)
+    await f.start(token, first, 'verify')
+    const two = await f.exploration(token)
+    assert.include(two, { sample: 0, untestedWeight: 2, firstTestWeight: 0 })
+    assert.closeTo(two.probability, 0.1, 1e-12)
+    assert.deepEqual(await f.exploration(token, 1), two)
+  })
+
+  test('a first test elsewhere relieves pressure and repeated tests do not refresh it', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const a = await f.propose(token)
+    await f.contribute(token, a, {
+      links: [{ target: a, relation: 'tests', why: 'Measured the original filter.' }],
+    })
+    await f.start(token, a)
+    const clear = await f.exploration(token)
+    assert.include(clear, { probability: 0.5, baseProbability: 0.5, untestedWeight: 0 })
+    const b = await f.propose(token)
+    const waiting = await f.exploration(token)
+    assert.include(waiting, { baseProbability: 0.5, untestedWeight: 1 })
+    assert.isBelow(waiting.probability, clear.probability)
+    const links = [{ target: b, relation: 'tests' as const, why: 'Compared the two filters.' }]
+    const first = await f.contribute(token, a, { kind: 'failure', links })
+    const tested = await f.exploration(token)
+    const w = 2 ** (-1 / 10)
+    assert.closeTo(tested.firstTestWeight, 1 + w ** 2, 1e-12)
+    assert.include(tested, { untestedWeight: 0, probability: 0.5 })
+    const repeat = await f.contribute(token, a, { links })
+    const again = await f.exploration(token)
+    assert.closeTo(again.firstTestWeight, w + w ** 3, 1e-12)
+    const mod = await f.user('mod', true)
+    await f.moderate(mod.token, 'restrict', { oid: first })
+    const promoted = await f.exploration(token)
+    assert.closeTo(promoted.firstTestWeight, 1 + w ** 2, 1e-12)
+    await f.moderate(mod.token, 'restrict', { oid: repeat })
+    const reopened = await f.exploration(token)
+    assert.closeTo(reopened.untestedWeight, 1, 1e-12)
+    assert.isBelow(reopened.probability, 0.5)
+    await f.moderate(mod.token, 'restore', { oid: repeat })
+    assert.deepEqual(await f.exploration(token), promoted)
+    await f.moderate(mod.token, 'restore', { oid: first })
+    assert.deepEqual(await f.exploration(token), again)
+    await f.moderate(mod.token, 'restrict', { oid: b })
+    assert.include(await f.exploration(token), { untestedWeight: 0, probability: 0.5 })
+  })
+
+  test('ten eligible Develop starts halve both weights and abandoned questions lose influence', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token, owner } = await f.user()
+    const a = await f.propose(token)
+    await f.contribute(token, a, {
+      links: [{ target: a, relation: 'tests', why: 'Measured the original filter.' }],
+    })
+    await f.propose(token)
+    assert.include(await f.exploration(token), { untestedWeight: 1, firstTestWeight: 1 })
+    const tips = await f.history(owner, a, 20)
+    await f.activeTips(tips.slice(0, 10))
+    const afterTen = await f.exploration(token)
+    assert.include(afterTen, { untestedWeight: 0.5, firstTestWeight: 0.5, baseProbability: 0.5 })
+    assert.closeTo(afterTen.probability, 0.05 + 0.45 * (1.5 / 2), 1e-12)
+    await f.activeTips(tips.slice(10))
+    const afterTwenty = await f.exploration(token)
+    assert.include(afterTwenty, { untestedWeight: 0.25, firstTestWeight: 0.25 })
+    assert.isAbove(afterTwenty.probability, afterTen.probability)
   })
 
   test('stores one decision across retries and rejects replacement draws', async ({
@@ -236,17 +653,30 @@ test.group('Open research', (group) => {
     const report = { kind: verify.kind, links: [...verify.links] }
     const self = await f.prepareResearch(author.token, source, report, match)
     await f.expectStatus(f.admit(self), 422)
-    const bad = await f.prepareResearch(peer.token, source, report, ['a1', 'b2', 'c4'])
+    const bad = await f.prepareResearch(peer.token, source, report, otherTrack)
     await f.expectStatus(f.admit(bad), 422)
     assert.include(await progress(), { candidates: 1 })
     const verification = await f.contribute(peer.token, source, report, match)
     assert.deepEqual(await progress(), {
       confirmed: 1,
       candidates: 0,
-      objects: [{ id: 'dwarf-02', scopes: ['icy-bodies', 'dwarf-planets'], source, verification }],
+      objects: [
+        {
+          id: bright.id,
+          field: match.field,
+          scopes: ['icy-bodies', 'dwarf-planets'],
+          source,
+          verification,
+        },
+      ],
     })
-    await f.contribute(author.token, root, {}, ['a1', 'b2', 'c4'])
-    await f.contribute(author.token, root, {}, ['a4', 'b3', 'c1'])
+    await f.contribute(author.token, root, {}, otherTrack)
+    await f.contribute(
+      author.token,
+      root,
+      {},
+      { ...otherTrack, measurements: otherTrack.measurements.map((p) => ({ ...p, sigma: 0.2 })) }
+    )
     assert.include(await progress(), { candidates: 1 })
     await f.contribute(peer.token, source, {
       kind: 'dispute',
@@ -323,15 +753,42 @@ test.group('Open research', (group) => {
 
   test('rejects {reason} in a submitted observation')
     .with([
-      { reason: 'shuffled frames', observation: { ids: ['b4', 'a2', 'c3'] }, rule: 'frameOrder' },
+      { reason: 'a practice field', observation: { ...match, field: 'T01' }, rule: 'enum' },
+      { reason: 'a nonexistent field', observation: { ...match, field: 'Q16' }, rule: 'enum' },
       {
-        reason: 'a fourth frame',
-        observation: { ids: [...match, 'c1'] },
-        rule: 'array.fixedLength',
+        reason: 'too few measurements',
+        observation: { ...match, measurements: match.measurements.slice(0, 2) },
+        rule: 'array.minLength',
+      },
+      {
+        reason: 'a repeated product',
+        observation: { ...match, measurements: [...match.measurements, match.measurements[0]] },
+        rule: 'distinct',
+      },
+      {
+        reason: 'a coordinate outside the image',
+        observation: { ...match, measurements: match.measurements.map((p) => ({ ...p, ra: 361 })) },
+        rule: 'range',
+      },
+      {
+        reason: 'a numeric string',
+        observation: {
+          ...match,
+          measurements: match.measurements.map((p) => ({ ...p, dec: '1' })),
+        },
+        rule: 'number',
       },
       {
         reason: 'an extra property',
-        observation: { ids: match, confirmed: true },
+        observation: { ...match, confirmed: true },
+        rule: 'invalid_observation',
+      },
+      {
+        reason: 'an unknown measurement field',
+        observation: {
+          ...match,
+          measurements: match.measurements.map((p) => ({ ...p, unexpected: true })),
+        },
         rule: 'invalid_observation',
       },
     ])
@@ -382,7 +839,15 @@ test.group('Open research', (group) => {
     assert,
   }) => {
     const { token } = await f.user()
-    const tip = await f.contribute(token, root, {}, ['a1', 'b1', 'c1'])
+    const tip = await f.contribute(
+      token,
+      root,
+      {},
+      {
+        ...match,
+        measurements: match.measurements.map((p) => ({ ...p, kind: 'prediction' as const })),
+      }
+    )
     const detail = await f.detail(token, tip)
     const board = await f.board(token)
     assert.equal(detail.outcome, 'failed')
@@ -465,7 +930,8 @@ test.group('Open research', (group) => {
       candidates: 1,
       objects: [
         {
-          id: 'dwarf-02',
+          id: bright.id,
+          field: match.field,
           scopes: ['icy-bodies', 'dwarf-planets'],
           source: fallback,
           verification: null,
@@ -488,7 +954,13 @@ test.group('Open research', (group) => {
       confirmed: 0,
       candidates: 1,
       objects: [
-        { id: 'dwarf-02', scopes: ['icy-bodies', 'dwarf-planets'], source, verification: null },
+        {
+          id: bright.id,
+          field: match.field,
+          scopes: ['icy-bodies', 'dwarf-planets'],
+          source,
+          verification: null,
+        },
       ],
     })
   })
@@ -683,7 +1155,7 @@ test.group('Open research', (group) => {
     assert.equal(latest.activity, 'develop')
     assert.notProperty(latest, 'task')
     const board = await f.board(token)
-    assert.include(board.research.exploration, { branches: 1, sample: 1 })
+    assert.include(board.research.exploration, { branches: 1, sample: 2 })
   })
 
   test('the subtree shows eight active branches and flags the rest', async ({
@@ -766,6 +1238,42 @@ test.group('Open research', (group) => {
       seen,
       data.manifest!.map((entry) => entry.path)
     )
+  })
+
+  test('inspect can page to a long filename alongside a full track and metadata', async ({
+    research: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const summary = '星'.repeat(480)
+    const question = await f.contribute(token, root, {
+      kind: 'hypothesis',
+      summary,
+      metadata: { difference: 'Use stacking', test: 'Measure recovery' },
+      links: [{ target: root, relation: 'builds_on', why: 'Survey data' }],
+    })
+    const path = 'research/' + 'a'.repeat(228) + '.py'
+    const run = await f.prepareResearch(
+      token,
+      question,
+      {
+        summary,
+        metadata: { fields: [otherTrack.field], details: '月'.repeat(1000) },
+        links: [{ target: question, relation: 'tests', why: 'Test the stack' }],
+      },
+      {
+        field: otherTrack.field,
+        measurements: otherTrack.measurements.map((p) => ({ ...p, sigma: 0.12345678901234567 })),
+      },
+      true,
+      { [path]: '# Notes', 'research/run.py': 'print([])' }
+    )
+    await f.publish(token, run)
+    const page = await f.request(api + '/contributions/' + run.tip + '?files=2', token)
+    page.assertStatus(200)
+    assert.equal(page.body().files[0].path, path)
+    assert.equal(page.body().links[0].oid, question)
+    assert.isAtMost(Buffer.byteLength(JSON.stringify(page.body())), 12288)
   })
 
   test('research reconciliation leaves numerical ranking off', async ({ research: f, assert }) => {

@@ -212,16 +212,20 @@ export class DeviceLoginSchema extends BaseModel {
 }
 
 export class EdgeSchema extends BaseModel {
-  static $columns = ['dependent', 'mission', 'relation', 'source', 'why'] as const
+  static $columns = ['dependent', 'hypothesisParent', 'mission', 'relation', 'source', 'testedAt', 'why'] as const
   $columns = EdgeSchema.$columns
   @column()
   declare dependent: string
+  @column()
+  declare hypothesisParent: string | null
   @column({ isPrimary: true })
   declare mission: string
   @column()
   declare relation: string
   @column()
   declare source: string
+  @column.dateTime()
+  declare testedAt: DateTime | null
   @column()
   declare why: string
 }

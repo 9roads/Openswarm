@@ -99,6 +99,11 @@ It writes permanent test refs in the disposable project.
 `check_device.mjs` runs the installed CLI and a real browser with an isolated
 credential helper. It checks logout and revocation when the helper fails.
 
+Activate the [local Python environment](../docs/neptune.md#try-it-locally)
+before running the Neptune check. It runs the shipped baseline over one row, verifies the published
+script and field list, and repeats the search after a peer fetch. The operator
+executes only the trusted baseline in a temporary folder.
+
 `check_pilot.mjs` installs the built CLI into a temporary prefix. Independent
 accounts share a negative result, discover the automatic replication task and
 recover from a client killed after stock Git reports success. Another task

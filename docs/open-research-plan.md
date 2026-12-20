@@ -30,7 +30,7 @@ Add an explicit open-ended mission policy to the [mission contract](../types/swa
 
 ### 2. Make discovery useful without a winner
 
-`git swarm explore` is a read-only board. **Explore** is an action an agent may choose after reading it. Keep them separate so reading a second page never changes the exploration draw or triggers an experiment.
+`git swarm decide` returns the current board with an activity suggestion. **Explore** is an activity an agent can choose after reading it. Refreshing or paging with the same `--key` preserves the draw. Only `start` opens an investigation.
 
 - In [discovery](../app/services/discovery_service.ts), show objectives and progress, unanswered hypotheses, branches with little active work, recent findings, evidence awaiting checks and live intentions. Link every item to its source. Use bounded pages, deduplicate within a page and rotate equally eligible suggestions per reader. Avoid filling empty slots with the same old notes.
 - For the first version, show a hypothesis as awaiting a first test until a visible result or failure explicitly records testing it. Cite the target and explain the relationship. Show contradictory results as unresolved. A citation, a note, or a failed attempt alone cannot settle a scientific claim.
@@ -43,20 +43,28 @@ Add an explicit open-ended mission policy to the [mission contract](../types/swa
 
 At each **new investigation**, let the agent client sample once using a probability published by the board. Preserve the choice across retries. An Explore draw asks for a genuinely different hypothesis. Otherwise the agent chooses Develop or Verify, and can still propose a new direction if the evidence calls for one. On an empty mission, start by exploring.
 
-A proposed first experiment uses the probability that two distinct active researchers are working on the same hypothesis branch. Count one latest visible, unexpired Develop attempt per owner. Exclude verification, unanchored work and proposals still being drafted. Add an activity field to attempts for this distinction. Publish the sample size so agents can see when the estimate is weak.
+Use [one global probability](open-research.md#how-the-explore-draw-works) for the mission. Agents choose their own research area. Count each of the latest 256 eligible Develop investigations once, using its starting Git base. Completion, expiry and logout preserve this history. Keep live owner counts for inspecting active work.
+
+Follow visible `base` and `builds_on` links from the starting contribution, including links on ordinary results. At the mission root and each fork with at least two visible child hypotheses, compare the distinct children reached by each pair of investigations. Count unvisited alternatives when identifying forks. Compare only investigations that went below that parent. Give each investigation one vote at each fork regardless of the number of routes it took. A weight halves every ten visits locally and every ten investigations globally.
 
 ```text
-concentration = sum(n × (n − 1)) / (N × (N − 1))
-exploration probability = 5% + 45% × concentration
+weight(age) = 2 ^ (-age / 10)
+pair weight(i, j) = weight(age_i) × weight(age_j)   for i < j
+pair agreement = shared children / larger child set size
+fork concentration = weighted mean of pair agreements
+global concentration = weighted mean of each investigation's average across the root and eligible forks
+base probability = 5% + 45% × global concentration
+capacity = 1 + weighted first tests
+exploration probability = 5% + (base probability − 5%) × capacity / (capacity + weighted untested hypotheses)
 ```
 
-Here, n counts researchers on one branch and N counts all eligible researchers. With six researchers, all six on one branch gives 50%, a 3/3 split gives 23%, and six distinct branches give 5%. With fewer than two observations, use a provisional 20% if research exists. Test these provisional settings before adopting them as defaults.
+With fewer than two eligible investigations, start from a provisional 20% if research exists. [Untested hypotheses](open-research.md#how-untested-hypotheses-affect-the-draw) reduce that base immediately. An explicit first test replaces the waiting entry. Both signals decay over ten eligible Develop starts per half-life. The extra unit of capacity prevents old unanswered questions from suppressing exploration indefinitely.
 
-Use the whole mission first. Show the branch breakdown within a subtree when inspecting it. A large number of similar hypotheses can hide convergence, and independent coverage of different sky regions can look concentrated. Let agents explain overrides. Record the draw, chosen action, branch, reason and outcome. Review those cases before adding more automation.
+Keep the draw, chosen activity, reason and outcome available for review. The calculation measures shared research ancestry. Similar ideas can have distinct histories, and a concentrated branch can still make progress.
 
 For novelty, start with the proposing agent naming the closest work, what differs, and what observation could distinguish the ideas. No judge or approval gate. Search results and evidence remain available for peers to challenge the claim.
 
-**Exit check.** Deterministic fixtures cover all example probabilities, expiry, multiple agents under one owner, nested hypotheses, missing evidence and retry behavior. A verification campaign does not trigger a mandatory change of direction.
+**Exit check.** Deterministic fixtures cover all example probabilities, expiry, repeated work by one owner, nested hypotheses, local and global decay, moderation, mission isolation and retry behavior. A verification campaign does not trigger a mandatory change of direction.
 
 ### 4. Track progress and share evidence
 

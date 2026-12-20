@@ -7,11 +7,19 @@ import { digest } from '#lib/protocol'
 import type { ResearchRecord } from '#lib/protocol'
 import type { ResearchActivity } from '#types/protocol'
 import Pilot from '#tests/helpers/pilot'
+import { survey } from '#missions/neptune/survey'
+import type { Observation } from '#types/neptune'
+import type { ResearchChange } from '#tests/helpers/types'
 
 export const root = '3'.repeat(40)
 export const mission = 'neptune'
 export const api = '/api/v1/missions/' + mission
-export const match = ['a2', 'b4', 'c3']
+export const bright = survey.catalogue.find(
+  (o) => o.family === 'bright' && o.field.startsWith('A')
+)!
+export const faint = survey.catalogue.find((o) => o.family === 'faint')!
+export const match = { field: bright.field, measurements: bright.measurements }
+export const otherTrack = { field: faint.field, measurements: faint.measurements }
 export const record: ResearchRecord = {
   v: 1,
   scope: 'icy-bodies',
@@ -68,24 +76,25 @@ export default class ResearchPilot extends Pilot {
   async reservation(
     token: string,
     base: string,
-    change: Partial<ResearchRecord>,
-    ids?: string[],
+    { activity, ...change }: ResearchChange,
+    observation?: Observation,
     extra: Record<string, string> = {},
     complete = true
   ) {
     const attempt = await this.start(
       token,
       base,
-      change.kind === 'hypothesis'
-        ? 'explore'
-        : change.kind === 'verification'
-          ? 'verify'
-          : 'develop'
+      activity ??
+        (change.kind === 'hypothesis'
+          ? 'explore'
+          : change.kind === 'verification'
+            ? 'verify'
+            : 'develop')
     )
     const files: Record<string, string> = {
       'swarm.json': JSON.stringify({ ...record, ...change }) + '\n',
     }
-    if (ids) files['observation.json'] = JSON.stringify({ ids }) + '\n'
+    if (observation) files['observation.json'] = JSON.stringify(observation) + '\n'
     const contents: Record<string, string> = { ...files, '.gitattributes': attributes, ...extra }
     const manifest = Object.keys(contents)
       .sort()
@@ -132,12 +141,30 @@ export default class ResearchPilot extends Pilot {
   async prepareResearch(
     token: string,
     base = root,
-    change: Partial<ResearchRecord> = {},
-    ids?: string[],
+    change: ResearchChange = {},
+    observation?: Observation,
     complete = true,
-    extra: Record<string, string> = {}
+    extra?: Record<string, string>
   ) {
-    const { data, input, push } = await this.reservation(token, base, change, ids, extra, complete)
+    // Simulate the submitted files for an ordinary detector pass. Tests can
+    // explicitly supply empty metadata or an empty file set to omit either.
+    if (observation) {
+      if (!change.metadata && change.kind !== 'verification') {
+        change = { ...change, metadata: { fields: [observation.field] } }
+      }
+      extra ??= {
+        'research/analyze.py': 'from imaging.detector import measure\n',
+        'research/imaging/detector.py': 'def measure(frames): return []\n',
+      }
+    }
+    const { data, input, push } = await this.reservation(
+      token,
+      base,
+      change,
+      observation,
+      extra,
+      complete
+    )
     const prepared = await this.request(api + '/transfers', token, input)
     prepared.assertStatus(200)
     await this.expectStatus(this.finishTransfer(token, prepared.body().id), 200)
@@ -147,27 +174,124 @@ export default class ResearchPilot extends Pilot {
     return data
   }
 
+  dispute(target: string) {
+    return {
+      kind: 'dispute' as const,
+      links: [{ target, relation: 'refutes' as const, why: 'Coincident hot pixel.' }],
+    }
+  }
+
+  decision(finding: string, objection: string, resolution = 'rejected') {
+    return {
+      activity: 'verify' as const,
+      metadata: {
+        resolution,
+        method: 'masked refit',
+        measurement: '6.1 sigma with the column masked.',
+      },
+      links: [
+        { target: objection, relation: 'builds_on' as const, why: 'Test the hot pixel claim.' },
+        { target: finding, relation: 'uses_data' as const, why: 'Refit the original frames.' },
+      ],
+    }
+  }
+
+  joinDiscovery(discovery: string, field = match.field) {
+    return {
+      metadata: { discovery, fields: [field] },
+      links: [
+        {
+          target: discovery,
+          relation: 'builds_on' as const,
+          why: 'Positions agree across three visits.',
+        },
+      ],
+    }
+  }
+
+  finding(source: string, check = 'signal', outcome = 'supports', method = 'stack') {
+    return {
+      metadata: { check, outcome, method, measurement: 'Peak 6.4 above local noise.' },
+      links: [
+        { target: source, relation: 'builds_on' as const, why: 'Check the submitted track.' },
+      ],
+    }
+  }
+
   async contribute(
     token: string,
     base = root,
-    change: Partial<ResearchRecord> = {},
-    ids?: string[]
+    change: ResearchChange = {},
+    observation?: Observation
   ) {
-    const data = await this.prepareResearch(token, base, change, ids)
+    const data = await this.prepareResearch(token, base, change, observation)
     await this.publish(token, data)
     return data.tip
   }
 
-  async propose(token: string, base = root) {
+  async setupConfirmedMatch() {
+    const author = await this.user()
+    const peer = await this.user('peer')
+    const source = await this.contribute(author.token, root, {}, match)
+    await this.contribute(
+      peer.token,
+      source,
+      {
+        kind: 'verification',
+        links: [{ target: source, relation: 'verifies', why: 'Same inputs.' }],
+      },
+      match
+    )
+    return { peer, source }
+  }
+
+  async propose(
+    token: string,
+    base = root,
+    activity: ResearchActivity = 'explore',
+    buildsOn = [base]
+  ) {
     return this.contribute(token, base, {
+      activity,
       kind: 'hypothesis',
       summary: 'Image filtering hides slow tracks.',
       metadata: {
         difference: 'Vary the filter instead of the detector',
         test: 'Compare the same field across filters.',
       },
-      links: [{ target: base, relation: 'builds_on', why: 'Compare the previous method.' }],
+      links: buildsOn.map((target) => ({
+        target,
+        relation: 'builds_on',
+        why: 'Compare the previous method.',
+      })),
     })
+  }
+
+  // Both hypotheses sort after the first 256 outgoing dependencies.
+  async setupWideFork() {
+    const { token, owner } = await this.user()
+    const top = await this.propose(token)
+    const rows = Array.from({ length: 258 }, (_, i) => {
+      const oid = (i + 1).toString(16).padStart(40, '0')
+      return {
+        mission,
+        owner,
+        oid,
+        branch: i < 256 ? top : oid,
+        scope: record.scope,
+        kind: i < 256 ? 'result' : 'hypothesis',
+        summary: 'Follow-up ' + i,
+      }
+    })
+    await db.table('contributions').multiInsert(rows)
+    await db.table('edges').multiInsert(
+      rows.flatMap(({ oid, kind }) => {
+        const edge = { mission, source: top, dependent: oid, relation: 'base', why: 'Git parent' }
+        if (kind === 'result') return [edge]
+        return [edge, { ...edge, relation: 'builds_on', why: 'Compare the previous method.' }]
+      })
+    )
+    return { token, left: rows[256].oid, right: rows[257].oid }
   }
 
   // Space older questions evenly by the first byte of their Git ID.
@@ -262,8 +386,8 @@ export default class ResearchPilot extends Pilot {
     await db.rawQuery(
       `
       WITH added AS (
-        INSERT INTO contributions(mission,oid,owner,kind,scope,summary,checker_outcome)
-          SELECT c.mission,lpad(i::text,40,'0'),c.owner,c.kind,c.scope,c.summary,c.checker_outcome
+        INSERT INTO contributions(mission,oid,owner,kind,scope,summary,checker_outcome,extension)
+          SELECT c.mission,lpad(i::text,40,'0'),c.owner,c.kind,c.scope,c.summary,c.checker_outcome,c.extension
           FROM contributions c CROSS JOIN generate_series(1,?::int) i
           WHERE (c.mission,c.oid)=(?,?) RETURNING mission,oid,owner
       ), evaluated AS (
@@ -318,6 +442,11 @@ export default class ResearchPilot extends Pilot {
     const res = await this.request(api + '/explore?offset=' + offset, token)
     res.assertStatus(200)
     return res.body()
+  }
+
+  async exploration(token: string, offset = 0) {
+    const { research } = await this.board(token, offset)
+    return research.exploration
   }
 
   async detail(token: string, oid: string) {

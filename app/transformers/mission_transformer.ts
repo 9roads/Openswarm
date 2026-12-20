@@ -54,35 +54,24 @@ export default class MissionTransformer extends BaseTransformer<MissionPage> {
   }
 
   private research(research: MissionPage['board']['research']) {
-    const { exploration, progress, objectives, resources, evidence } = research
-    const { probability, sample, branches } = exploration
+    const { exploration } = research
+    const { probability, baseProbability, sample, branches } = exploration
     const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 })
+    const chance = probability === null ? null : percent.format(probability)
+    const base = baseProbability === null ? null : percent.format(baseProbability)
     return {
-      objectives: objectives.map(({ scope, label }) => ({
-        scope,
-        label,
-        status: progress.objects.some((o) => o.scopes.includes(scope))
-          ? decimal.format(
-              progress.objects.filter((o) => o.scopes.includes(scope) && o.verification).length
-            ) + ' confirmed'
-          : 'Unknown',
-      })),
-      resources,
-      evidence,
-      probability: probability === null ? 'Free choice' : percent.format(probability) + ' Explore',
+      probability: chance ? chance + ' Explore' : 'Free choice',
+      backlog:
+        base && base !== chance
+          ? 'Untested hypotheses lowered the chance from ' + base + '.'
+          : null,
       coverage:
         decimal.format(sample) +
-        ' active researchers across ' +
+        (sample === 1
+          ? ' recent Develop investigation across '
+          : ' recent Develop investigations across ') +
         decimal.format(branches) +
-        ' branches',
-      partial: Boolean(progress.partial),
-      confirmed: progress.confirmed === null ? 'Unknown' : decimal.format(progress.confirmed),
-      candidates: progress.candidates === null ? 'Unknown' : decimal.format(progress.candidates),
-      objects: progress.objects.map((o) => ({
-        id: o.id,
-        source: o.source,
-        verification: o.verification,
-      })),
+        (branches === 1 ? ' branch' : ' branches'),
     }
   }
 

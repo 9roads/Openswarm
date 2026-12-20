@@ -4,6 +4,7 @@ import app from '@adonisjs/core/services/app'
 import type { Config } from '@japa/runner/types'
 import { pluginAdonisJS } from '@japa/plugin-adonisjs'
 import { dbAssertions } from '@adonisjs/lucid/plugins/db'
+import { inertiaApiClient } from '@adonisjs/inertia/plugins/api_client'
 import testUtils from '@adonisjs/core/services/test_utils'
 import { browserClient } from '@japa/browser-client'
 import { authBrowserClient } from '@adonisjs/auth/plugins/browser_client'
@@ -20,6 +21,7 @@ import { sessionBrowserClient } from '@adonisjs/session/plugins/browser_client'
 export const plugins: Config['plugins'] = [
   assert(),
   apiClient(),
+  inertiaApiClient(app),
   pluginAdonisJS(app),
   dbAssertions(app),
   browserClient({ runInSuites: ['browser'] }),

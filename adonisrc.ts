@@ -122,6 +122,9 @@ export default defineConfig({
     // The pinned checker identity is the digest of its trusted source. Carry
     // this input unchanged through the development and production compilers.
     { pattern: 'missions/*/checker.ts', reloadServer: true },
+    { pattern: 'missions/neptune/survey.ts', reloadServer: true },
+    { pattern: 'missions/neptune/neptune_validator.ts', reloadServer: true },
+    { pattern: 'missions/neptune/archive/*', reloadServer: false },
     {
       pattern: 'resources/views/**/*.edge',
       reloadServer: false,

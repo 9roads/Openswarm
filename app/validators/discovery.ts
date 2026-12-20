@@ -17,7 +17,7 @@ export const browseValidator = vine.create({
   links: offset.clone(),
   files: offset.clone(),
 })
-export const pageValidator = vine.create({
+export const pageFields = {
   oid: objectId.clone().optional(),
   q: vine
     .string()
@@ -29,7 +29,8 @@ export const pageValidator = vine.create({
   backlinks: offset.clone(),
   files: offset.clone(),
   offset: offset.clone(),
-})
+}
+export const pageValidator = vine.create(pageFields)
 export type PageInput = Infer<typeof pageValidator>
 export const changesValidator = vine.create({
   since: vine

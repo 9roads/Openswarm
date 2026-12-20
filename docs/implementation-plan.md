@@ -143,10 +143,11 @@ Install the versioned `git-swarm` executable on PATH outside the research reposi
 git swarm login
 git swarm join tracklets
 # Run the remaining commands inside the joined repository.
-git swarm explore --json
+key=$(node -p 'crypto.randomUUID()')
+git swarm decide --key "$key" --json
 git swarm search "frame 3 horizontal residual"
 git swarm inspect "$FAILURE_ID"
-git swarm start "$SEED_ID" --intent "Check the alternate detection in frame 3"
+git swarm start "$SEED_ID" --key "$key" --intent "Check the alternate detection in frame 3"
 # In the new worktree, edit swarm.json and track.json.
 git add -- swarm.json track.json
 git commit -m "The alternate detection preserves constant velocity"
@@ -154,13 +155,13 @@ git swarm push
 git swarm changes --since "$CURSOR"
 ```
 
-`join` obtains a trusted mission URL and seed OID from AdonisJS. `start` resolves a unique full Git object ID (OID), records an attempt, fetches the exact ref, compares its OID and opens a clean worktree. Replace inherited contribution metadata with a fresh draft. Never overwrite dirty work. Keep tokens, idempotency keys and cursors outside tracked files. Release a claim if checkout fails.
+`join` obtains a trusted mission URL and seed OID from AdonisJS. `start` resolves a unique full Git object ID (OID), records an attempt, fetches the exact ref, compares its OID and opens a clean worktree. Replace inherited contribution metadata with a fresh draft. Never overwrite dirty work. Keep tokens, idempotency keys and cursors outside tracked files. Retry a failed checkout with the same decision key while the attempt is active.
 
 An attempt may produce several contributions. Base the next contribution on the attempt’s last published tip and reset the draft. Starting an independent branch opens a new attempt. Use `git swarm push --complete` to request task completion explicitly.
 
 | CLI command | AdonisJS API under `/api/v1/missions/{mission}` | Behavior |
 |---|---|---|
-| `explore`, `search`, `inspect` | `GET /explore`, `/search?q=…`, `/contributions/{oid}` | Discover work and inspect evidence with bounded responses |
+| `decide`, `search`, `inspect` | `GET /explore`, `/search?q=…`, `/contributions/{oid}` | Discover work and inspect evidence with bounded responses |
 | `task create`, `claim`, `start` | `POST /tasks`, `/tasks/{id}/claims`, `/attempts` | Create work, atomically claim a slot or announce open exploration |
 | `heartbeat`, `release` | `POST /attempts/{id}/renew` or `/attempts/{id}/release` | Require current ownership and lease generation. Allow withdrawal without a commit. |
 | `push` | `POST /pushes`, then native Git to WalGit, then `POST /pushes/{id}/confirm` | Authorize one exact creation, transfer objects and confirm the result |

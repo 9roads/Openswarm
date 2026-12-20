@@ -24,9 +24,9 @@ export default class MissionSeeder extends BaseSeeder {
         ? [
             [
               'neptune',
-              'cb149f9ebddbdc4c75abe73fa01a2bd25225c6b8',
+              '83eeeab0647cf46cd679e14b9a0107ecf858b1fb',
               'icy-bodies',
-              'Investigate the synthetic outer solar system.',
+              'Develop and test search methods across 64 DECam and Pan-STARRS regions.',
             ],
           ]
         : []),

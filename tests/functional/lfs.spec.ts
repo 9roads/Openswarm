@@ -4,7 +4,7 @@ import ace from '@adonisjs/core/services/ace'
 import swarm from '#config/swarm'
 import { digest } from '#lib/protocol'
 import ResearchTree from '#lib/research_tree'
-import { api, root, mission } from '#tests/helpers/research'
+import { api, root, mission, otherTrack, faint } from '#tests/helpers/research'
 import { api as tracklets } from '#tests/helpers/pilot'
 import LfsPilot, {
   batches,
@@ -883,7 +883,7 @@ test.group('Research restore', (group) => {
     assert,
   }) => {
     const { token } = await f.user()
-    const source = await f.contribute(token, root, {}, ['a1', 'b2', 'c4'])
+    const source = await f.contribute(token, root, {}, otherTrack)
     const matches = () => db.from('neptune_matches').where({ mission })
     await matches().update({ preferred: false })
     const clean = await ace.create(SwarmRestore, [mission])
@@ -894,7 +894,7 @@ test.group('Research restore', (group) => {
     await repair.exec()
     repair.assertSucceeded()
     const restored = await matches().firstOrFail()
-    assert.include(restored, { oid: source, object_id: 'ice-01', source: null })
+    assert.include(restored, { oid: source, object_id: faint.id, source: null })
     const board = await f.board(token)
     assert.equal(board.research.progress.objects[0].source, source)
   })

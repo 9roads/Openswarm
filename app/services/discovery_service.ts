@@ -23,9 +23,9 @@ export default class DiscoveryService {
     return this.searchIndex.search(m, q, offset)
   }
 
-  async explore(m: Mission, offset = 0, reader = 'public'): Promise<Board> {
+  async explore(m: Mission, offset = 0, reader = 'public', owner?: number): Promise<Board> {
     const service = await m.service()
-    return this.research.board(m, service, offset, reader)
+    return this.research.board(m, service, offset, reader, owner)
   }
 
   async inspect(m: Mission, oid: string, offset = 0, links = 0, files = 0): Promise<Details> {
@@ -55,6 +55,18 @@ export default class DiscoveryService {
       .orderByRaw("relation IN ('refutes','corrects') DESC,c.created_at DESC,dependent,relation")
       .offset(offset)
       .limit(9)
+    // Check the full visible link set before slicing it into response pages.
+    if (extension.metadata) {
+      const service = await m.service()
+      for (const [key, relation] of Object.entries(service.metadataLinks ?? {})) {
+        if (
+          !incoming.some(
+            (link) => link.relation === relation && link.oid === extension.metadata[key]
+          )
+        )
+          delete extension.metadata[key]
+      }
+    }
     const references = incoming.filter((e) => e.relation !== 'base').slice(links)
     const details = {
       research: await this.research.inspect(m, oid, summary.replicated),
@@ -82,9 +94,13 @@ export default class DiscoveryService {
         sha256: lfs?.oid ?? sha256,
         command: lfs ? 'git lfs pull --include="' + path + '"' : 'git show ' + oid + ':' + path,
       }))
-    const filePage = BoundPage.take(evidence, files, Math.floor(budget / 3))
+    // Leave room for one entry from each remaining nonempty list. A fixed
+    // fraction can reject a single long path even when the response fits.
+    const firstSource = Buffer.byteLength(JSON.stringify(references.slice(0, 1)))
+    const firstBacklink = Buffer.byteLength(JSON.stringify(outgoing.slice(0, 1)))
+    const filePage = BoundPage.take(evidence, files, budget - firstSource - firstBacklink)
     budget -= Buffer.byteLength(JSON.stringify(filePage.items))
-    const backlinks = BoundPage.take(outgoing, offset, Math.floor(budget / 2))
+    const backlinks = BoundPage.take(outgoing, offset, budget - firstSource)
     budget -= Buffer.byteLength(JSON.stringify(backlinks.items))
     const sourcesPage = BoundPage.take(references, links, budget)
     return {
@@ -130,7 +146,8 @@ export default class DiscoveryService {
       `WITH eligible AS (
         SELECT r.owner,r.oid,r.created_at,
           CASE WHEN r.kind='verification' AND l.relation='verifies' THEN
-            CASE WHEN v.outcome='passed' AND v.measured IS NOT DISTINCT FROM e.measured THEN 'confirmed'
+            CASE WHEN e.outcome='passed' AND v.outcome='passed'
+                       AND v.measured IS NOT DISTINCT FROM e.measured THEN 'confirmed'
                  WHEN v.outcome='failed' THEN 'failed' ELSE 'partial' END
             WHEN r.kind='dispute' AND l.relation='refutes' THEN v.evidence->>'report'
           END AS status

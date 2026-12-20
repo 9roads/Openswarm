@@ -44,7 +44,7 @@ function evaluator(state, bytes, target) {
     throw new Error('Set PACK_EVALUATOR to a trusted absolute executable')
   const args = [state.id, state.base]
   if (target) args.push(target)
-  const { PATH, HOME, DOCKER_HOST, DOCKER_CONTEXT, PACK_SIGNING_FILE, PACK_DATA_FILE } = process.env
+  const { PATH, HOME, PACK_SIGNING_FILE, PACK_DATA_FILE } = process.env
   const result = spawnSync(file, args, {
     cwd: tmpdir(),
     input: bytes,
@@ -54,15 +54,13 @@ function evaluator(state, bytes, target) {
     env: {
       PATH,
       HOME,
-      DOCKER_HOST,
-      DOCKER_CONTEXT,
       PACK_RUN_ID: run,
       PACK_SIGNING_FILE,
       PACK_DATA_FILE,
     },
   })
   if (result.status !== 0)
-    throw new Error('Isolated evaluation failed. Record the observed failure with lab failure')
+    throw new Error('Evaluation failed. Record the observed failure with lab failure')
   const trial = JSON.parse(result.stdout)
   const { input, receipt } = trial
   if (
@@ -96,8 +94,6 @@ function main([command, ...args]) {
   }
   const [arg, other] = args
   switch (command) {
-    case 'feed':
-      return swarm('explore', ...args)
     case 'decide':
     case 'search':
     case 'active':

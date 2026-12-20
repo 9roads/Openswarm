@@ -12,3 +12,4 @@ yarn.lock
 .agents/skills/mission-development/
 tmp/
 docs/implementation-plan.md
+missions/neptune/archive/

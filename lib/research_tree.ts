@@ -13,9 +13,10 @@ export const researchLimits = {
   lfs: 4,
   object: 512 * 1024 * 1024,
 }
+const pythonFiles = ['__init__.py', '__main__.py']
 export const researchPolicy: FilePolicy = {
   version: 1,
-  digest: digest(JSON.stringify({ version: 1, attributes, ...researchLimits })),
+  digest: digest(JSON.stringify({ version: 1, attributes, ...researchLimits, pythonFiles })),
 }
 
 // One canonical, byte-sorted description of the entire committed snapshot.
@@ -86,8 +87,10 @@ export default class ResearchTree {
           return false
       } else {
         for (const [i, part] of parts.entries()) {
+          const packageFile =
+            parts[0] === 'research' && i === parts.length - 1 && pythonFiles.includes(part)
           if (
-            !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(part) ||
+            (!packageFile && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(part)) ||
             part.endsWith('.') ||
             /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)
           )

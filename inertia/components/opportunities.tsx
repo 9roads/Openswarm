@@ -9,6 +9,7 @@ export default function Opportunities({ data }: { data: Data.Mission }) {
       <h2 className="section-title">Next opportunities</h2>
       <section className="space-y-3 border-t border-slate-800 pt-4 text-sm leading-6 text-slate-300">
         <p className="text-teal-300">{data.research.probability}</p>
+        {data.research.backlog && <p>{data.research.backlog}</p>}
         <p>{data.research.coverage}</p>
         <p>
           <strong>Explore</strong> a different approach and propose a test that distinguishes it.

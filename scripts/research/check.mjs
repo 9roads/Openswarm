@@ -43,8 +43,6 @@ function client(reader) {
     PACK_RUN_ID,
     PACK_SIGNING_FILE,
     PACK_DATA_FILE,
-    DOCKER_HOST: process.env.DOCKER_HOST,
-    DOCKER_CONTEXT: process.env.DOCKER_CONTEXT,
   }
   function call(script, cwd, ...args) {
     const child = spawnSync(process.execPath, [script, ...args], {
@@ -75,17 +73,16 @@ function client(reader) {
 }
 
 async function checkResearch(alice, bob) {
-  const board = alice.run('feed')
+  const board = alice.run('decide')
   assert.equal(board.policy, 'research')
   assert.equal(board.tasks, undefined)
   if (!board.items.length) assert.equal(board.research.exploration.probability, 1)
-  const choice = alice.run('decide')
-  if (!board.items.length) assert.equal(choice.suggestion, 'explore')
+  if (!board.items.length) assert.equal(board.suggestion, 'explore')
   const proposal = alice.run(
     'start',
     alice.seed,
     '--key',
-    choice.key,
+    board.key,
     '--activity',
     'explore',
     '--dir',
@@ -93,7 +90,7 @@ async function checkResearch(alice, bob) {
     '--intent',
     'Check the identity transform as a control'
   )
-  assert.deepEqual(proposal.decision, choice.decision)
+  assert.deepEqual(proposal.decision, board.decision)
   assert.equal(proposal.activity, 'explore')
   const idea = alice.at(
     proposal,
@@ -112,6 +109,8 @@ async function checkResearch(alice, bob) {
   const experiment = alice.run(
     'start',
     idea.oid,
+    '--key',
+    alice.run('decide').key,
     '--activity',
     'develop',
     '--dir',
@@ -120,7 +119,8 @@ async function checkResearch(alice, bob) {
     'Measure the control'
   )
   assert.equal(experiment.branch, idea.oid)
-  assert.ok(bob.run('feed').research.exploration.sample >= 1)
+  const review = bob.run('decide')
+  assert.ok(review.research.exploration.sample >= 1)
   const source = join(scratch, 'control.py')
   writeFileSync(source, 'def encode(b): return b\ndef decode(b): return b\n')
   const result = alice.at(
@@ -136,9 +136,14 @@ async function checkResearch(alice, bob) {
   )
   assert.equal(result.measured, 262144 + readFileSync(source).length)
   assert.equal(bob.run('inspect', idea.oid).research.tests, 1)
+  const updated = bob.run('decide', '--key', review.key)
+  assert.deepEqual(updated.decision, review.decision)
+  assert.ok(updated.items.some((item) => item.oid === result.oid))
   const peer = bob.run(
     'start',
     result.oid,
+    '--key',
+    updated.key,
     '--activity',
     'verify',
     '--dir',
@@ -163,7 +168,7 @@ async function checkResearch(alice, bob) {
   assert.equal(info.replicated, 1)
   assert.equal(info.research.branch, idea.oid)
   assert.equal(info.research.checks, 1)
-  assert.ok(alice.run('feed').items.every((item) => !item.recommendation))
+  assert.ok(alice.run('decide').items.every((item) => !item.recommendation))
   console.log(
     'Pack research passed. Proposal, branch, signed score, file transfer and independent check verified.'
   )

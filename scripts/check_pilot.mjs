@@ -373,7 +373,7 @@ try {
   const carol = new Agent('carol')
   const dana = new Agent('dana')
   const root = alice.join()
-  const key = randomUUID()
+  const key = alice.cli(root.path, 'decide').key
   const start = ['start', root.seed, '--activity', 'develop', '--intent', 'Check x', '--key', key]
   const failed = alice.cli(root.path, ...start)
   const tipA = alice.commit(
@@ -399,6 +399,8 @@ try {
     peer.path,
     'start',
     peer.seed,
+    '--key',
+    bob.cli(peer.path, 'decide').key,
     '--activity',
     'develop',
     '--intent',
@@ -423,13 +425,15 @@ try {
   assert.equal(inspect.links[0].oid, tipA)
   show('Two independent worktrees shared a failure and preserved both Git tips', { tipA, tipB })
   const checker = carol.join()
-  const board = carol.cli(checker.path, 'explore')
+  const board = carol.cli(checker.path, 'decide')
   assert.equal(board.policy, 'research')
   assert.equal(board.tasks, undefined)
   const attempt = carol.cli(
     checker.path,
     'start',
     tipB,
+    '--key',
+    board.key,
     '--activity',
     'verify',
     '--intent',
@@ -492,7 +496,7 @@ try {
   )
   show('Client killed after Git, recovered exactly one receipt, event and completion', { tipC })
   // Failed checkout must keep the original draw and leave existing work alone.
-  const retryKey = randomUUID()
+  const retryKey = bob.cli(peer.path, 'decide').key
   const field = [
     'start',
     peer.seed,
@@ -517,6 +521,8 @@ try {
     root.path,
     'start',
     root.seed,
+    '--key',
+    alice.cli(root.path, 'decide').key,
     '--activity',
     'develop',
     '--scope',
@@ -574,6 +580,8 @@ try {
     mosaic.path,
     'start',
     mosaic.seed,
+    '--key',
+    bob.cli(mosaic.path, 'decide').key,
     '--activity',
     'develop',
     '--intent',
@@ -627,6 +635,8 @@ try {
     mosaic.path,
     'start',
     mosaic.seed,
+    '--key',
+    bob.cli(mosaic.path, 'decide').key,
     '--activity',
     'develop',
     '--intent',

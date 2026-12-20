@@ -10,7 +10,7 @@ test.group('Research file policy', () => {
   test('matches the policy descriptor and shared WalGit fixtures', ({ assert }) => {
     assert.equal(
       researchPolicy.digest,
-      '98f68b49d6ec3335c55ef11a8df775048701303ca772b81cb661e56329c20824'
+      '91ada7be3e22a0d4a3feb706d3df045ea836a58e4e9ecea031dbc4f9711bb066'
     )
     assert.isFalse(ResearchTree.accepts({ ...researchPolicy, digest: digest('unknown') }))
     assert.throws(() => ResearchTree.describe('research/binary', Buffer.from([0xff])))

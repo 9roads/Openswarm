@@ -2,7 +2,7 @@ use super::*;
 
 // SHA-256 of the canonical v1 descriptor in lib/research_tree.ts. Reject
 // unknown versions even when the ticket itself has a valid signature.
-const DIGEST: &str = "98f68b49d6ec3335c55ef11a8df775048701303ca772b81cb661e56329c20824";
+const DIGEST: &str = "91ada7be3e22a0d4a3feb706d3df045ea836a58e4e9ecea031dbc4f9711bb066";
 const ATTRIBUTES: &str = "data/** filter=lfs diff=lfs merge=lfs -text\n";
 
 pub(super) fn supported(value: &Value) -> bool {
@@ -38,7 +38,11 @@ fn path_ok(path: &str, allowed: &[String]) -> bool {
         return true;
     }
     let parts: Vec<_> = path.split('/').collect();
-    if parts.len() > 5 || !parts.iter().all(|s| component(s)) {
+    let Some((file, parents)) = parts.split_last() else {
+        return false;
+    };
+    let package_file = path.starts_with("research/") && matches!(*file, "__init__.py" | "__main__.py");
+    if parts.len() > 5 || !parents.iter().all(|s| component(s)) || !(component(file) || package_file) {
         return false;
     }
     if parts.len() == 1 {

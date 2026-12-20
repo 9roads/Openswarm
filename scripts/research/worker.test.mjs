@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +10,37 @@ import { journal } from './trace.mjs'
 
 const first = 'a'.repeat(40)
 const second = 'b'.repeat(40)
+
+test('local Pack runs encode and decode in separate folders without signing variables', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'local-pack-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const evaluator = join(import.meta.dirname, 'evaluator.mjs')
+  const operator = join(dir, 'operator')
+  execFileSync(process.execPath, [evaluator, 'init', operator])
+  const scratch = mkdtempSync(join(dir, 'scratch-'))
+  const input = `import os
+def encode(data):
+    assert os.path.samefile(os.getcwd(), os.environ["HOME"])
+    assert "PACK_SIGNING_FILE" not in os.environ and "PACK_DATA_FILE" not in os.environ
+    open("scratch", "x").close()
+    return data
+decode = encode
+`
+  const result = execFileSync(process.execPath, [evaluator, randomUUID(), first], {
+    input,
+    env: {
+      PATH: process.env.PATH,
+      TMPDIR: scratch,
+      PACK_RUN_ID: 'local',
+      PACK_SIGNING_FILE: join(operator, 'signing.pem'),
+      PACK_DATA_FILE: join(operator, 'dev.bin'),
+    },
+  })
+  const trial = JSON.parse(result)
+  assert.equal(trial.exact, true)
+  assert.equal(trial.score, 262144 + input.length)
+  assert.deepEqual(readdirSync(scratch), [])
+})
 
 test('an intermediate note preserves distinct choices of inputs and method tags', () => {
   const draft = publication('note', [
@@ -137,13 +170,20 @@ test('local traces retain ordered exposures without copying text, paths, signatu
     path: 'sensitive directory',
     signature: 'sensitive signature',
     token: 'sensitive token',
+    key: 'sensitive key',
+    decision: { probability: 0.6, sample: 10, draw: 0.2 },
+    suggestion: 'explore',
   }
-  log('explore', board)
+  log('decide', board)
   const path = join(root, readdirSync(root)[0])
   const content = readFileSync(path, 'utf8')
   assert.equal(statSync(path).mode & 0o077, 0)
   assert.doesNotMatch(content, /sensitive|participant/)
   const row = JSON.parse(content)
+  assert.equal(row.action, 'decide')
+  assert.equal(row.draw, board.decision.draw)
+  assert.equal(row.suggestion, board.suggestion)
+  assert.deepEqual(row.active, ['one'])
   assert.deepEqual(row.displayed, [
     { id: second, rank: 1 },
     { id: first, rank: 2 },

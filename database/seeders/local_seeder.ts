@@ -13,7 +13,7 @@ export default class LocalSeeder extends BaseSeeder {
       'bob',
       'carol',
       'dana',
-      ...(swarm.pack ? ['eli', 'finn'] : []),
+      ...(swarm.pack || swarm.research ? ['eli', 'finn'] : []),
     ]) {
       const user = await User.firstOrCreate(
         { email: handle + '@example.invalid' },

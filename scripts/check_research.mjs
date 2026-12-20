@@ -1,4 +1,6 @@
 // Destructive checks run against a disposable local Compose project only.
+import { survey } from '../missions/neptune/survey.ts'
+import { readProject, search } from './neptune/runner.mjs'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -165,7 +167,7 @@ class Researcher {
   cli(cwd, ...args) {
     return JSON.parse(this.git(cwd, 'swarm', ...args, '--json'))
   }
-  start(oid, activity, key = randomUUID()) {
+  start(oid, activity, key = this.cli(this.root.path, 'decide').key) {
     return this.cli(
       this.root.path,
       'start',
@@ -173,7 +175,7 @@ class Researcher {
       '--activity',
       activity,
       '--intent',
-      'Inspect three frames',
+      'Inspect archive and survey visits',
       '--key',
       key
     )
@@ -203,7 +205,7 @@ try {
   writeFileSync(
     stop,
     `
-    import fs,{writeFileSync,rmSync} from 'node:fs'
+    import {writeFileSync,rmSync} from 'node:fs'
     import child from 'node:child_process'
     import {syncBuiltinESMExports} from 'node:module'
     import {tmpdir} from 'node:os'
@@ -211,20 +213,6 @@ try {
     const point=process.env.POINT
     const kill=()=>{writeFileSync(process.env.HOME+'/'+point,'ok');process.kill(process.pid,'SIGKILL')}
     const sync=child.spawnSync
-    if(point==='implicit'){
-      const read=fs.readFileSync
-      fs.readFileSync=(path,...args)=>{
-        const value=read(path,...args)
-        if (String(path).includes('/swarm-start-')) {
-          const second=sync(process.execPath,process.argv.slice(1),{
-            env:{...process.env,NODE_OPTIONS:''},encoding:'utf8',timeout:15000
-          })
-          if(second.status===1&&second.stderr.includes('checkout in progress'))
-            writeFileSync(join(process.env.HOME,point),'blocked')
-        }
-        return value
-      }
-    }
     if(point==='overlap'){
       child.spawnSync=(cmd,args,options)=>{
         const result=sync(cmd,args,options)
@@ -277,6 +265,17 @@ try {
   )
   const alice = new Researcher('alice')
   const decision = alice.cli(alice.root.path, 'decide', '--key', run)
+  assert.equal(decision.policy, 'research')
+  assert.ok(Array.isArray(decision.items))
+  assert.ok(Array.isArray(decision.active))
+  assert.equal(decision.decision.probability, decision.research.exploration.probability)
+  assert.equal(decision.decision.sample, decision.research.exploration.sample)
+  assert.throws(
+    () => alice.cli(alice.root.path, 'start', alice.root.seed, '--intent', 'Skip the board'),
+    /git swarm decide/
+  )
+  assert.throws(() => alice.start(alice.root.seed, 'explore', randomUUID()), /git swarm decide/)
+  assert.throws(() => alice.cli(alice.root.path, 'decide', '--offset', '1'), /original --key/)
   for (const [host, path] of [
     ['example.invalid', 'api/v1/missions/neptune/info/lfs'],
     [new URL(api).host, 'api/v1/missions/tracklets/info/lfs'],
@@ -298,7 +297,11 @@ try {
   delete alice.env.POINT
   assert.equal(contents(sandbox, 'overlap').toString(), 'blocked')
   assert.equal(alice.start(alice.root.seed, 'explore', run).id, proposal.id)
-  assert.equal(alice.cli(proposal.path, 'heartbeat').outcome, 'active')
+  const renewal = alice.cli(proposal.path, 'heartbeat')
+  assert.equal(renewal.outcome, 'active')
+  assert.equal(alice.cli(proposal.path, 'status').expiresAt, renewal.expiresAt)
+  const update = alice.cli(proposal.path, 'progress', 'Inspecting the filters')
+  assert.equal(alice.cli(proposal.path, 'status').progress, update.progress)
   assert.deepEqual(proposal.decision, decision.decision)
   const h = alice.commit(proposal.path, {
     summary: 'Filtering can remove slow tracks',
@@ -310,26 +313,37 @@ try {
   assert.equal(published.branch, h)
   assert.equal(published.hypothesis, parse(proposal.path, 'swarm.json').summary)
   assert.equal(proposed.verdict, 'unscored')
-  assert.deepEqual(alice.cli(alice.root.path, 'decide', '--key', run), decision)
-  console.log('Published an unscored proposal with a persistent exploration draw.')
-  const implicit = [
+  const refreshed = alice.cli(alice.root.path, 'decide', '--key', run)
+  assert.equal(refreshed.key, decision.key)
+  assert.deepEqual(refreshed.decision, decision.decision)
+  assert.equal(refreshed.suggestion, decision.suggestion)
+  assert.ok(refreshed.items.some((item) => item.oid === h))
+  const page = alice.cli(alice.root.path, 'decide', '--key', run, '--offset', '1')
+  assert.deepEqual(page.decision, decision.decision)
+  assert.ok(!page.items.some((item) => item.oid === refreshed.items[0].oid))
+  console.log('Refreshed and paged the board without redrawing after publication.')
+  const nextDecision = alice.cli(alice.root.path, 'decide')
+  if (nextDecision.decision.probability === null) {
+    assert.equal(nextDecision.suggestion, 'free choice')
+    assert.equal(nextDecision.decision.draw, null)
+  }
+  const abandoned = alice.start(h, 'develop')
+  alice.cli(abandoned.path, 'release')
+  assert.equal(alice.cli(abandoned.path, 'status').outcome, 'released')
+  const start = [
     'start',
     h,
+    '--key',
+    nextDecision.key,
     '--activity',
     'develop',
     '--intent',
-    'Inspect three frames',
+    'Inspect archive and survey visits',
     '--json',
   ]
-  alice.interrupt(alice.root.path, 'started', implicit)
-  // Block an overlapping process between reading the pending key and
-  // sending the retry. The failed process must leave the original key intact.
-  alice.env.NODE_OPTIONS = '--import=' + stop
-  alice.env.POINT = 'implicit'
-  const test = JSON.parse(alice.git(alice.root.path, 'swarm', ...implicit))
-  delete alice.env.NODE_OPTIONS
-  delete alice.env.POINT
-  assert.equal(contents(sandbox, 'implicit').toString(), 'blocked')
+  alice.interrupt(alice.root.path, 'started', start)
+  const test = JSON.parse(alice.git(alice.root.path, 'swarm', ...start))
+  assert.deepEqual(test.decision, nextDecision.decision)
   assert.equal(contents(sandbox, 'started-id').toString(), test.id)
   assert.equal(
     sql(
@@ -339,23 +353,31 @@ try {
     ),
     '1'
   )
-  console.log(
-    'Recovered a lost start response without duplicating an investigation during a concurrent retry.'
-  )
+  console.log('Recovered a lost start response without duplicating an investigation.')
   const dir = test.path
   assert.equal(parse(dir, 'swarm.json').links[0].relation, 'tests')
-  mkdirSync(join(dir, 'research', 'tools'), { recursive: true })
+  mkdirSync(join(dir, 'research'), { recursive: true })
   mkdirSync(join(dir, 'data', 'survey'), { recursive: true })
-  const method = 'research/tools/method.py'
-  const original = '# Synthetic fixture. Never executed by the server.\n'
-  writeFileSync(join(dir, method), original)
+  const method = 'research/detection.py'
+  const project = readProject(join(import.meta.dirname, 'neptune/baseline'))
+  for (const [path, contents] of project.files) writeFileSync(join(dir, path), contents)
+  const original = project.files.get(method).toString()
   const paths = ['data/survey/field-17.fits', 'data/survey/mask.fits']
   const payloads = [randomBytes(6 * 1024 * 1024), randomBytes(513)]
   paths.forEach((p, i) => writeFileSync(join(dir, p), payloads[i]))
-  writeFileSync(join(dir, 'observation.json'), '{"ids":["a2","b4","c3"]}\n')
+  const fields = survey.tiles.slice(48, 56)
+  const batch = fields.map((id) => ({
+    ...survey.field(id),
+    fits: survey.fits(id),
+  }))
+  const track = search(project, batch).find((o) => survey.match(o))
+  assert.ok(track, 'The reference detector should find an object in the smoke-test row')
+  const { field, measurements } = track
+  const positions = survey.positions(field, measurements)
+  writeFileSync(join(dir, 'observation.json'), JSON.stringify({ field, measurements }) + '\n')
   const tip = alice.commit(dir, {
     summary: 'Found a track',
-    metadata: { inputVersion: 'fixture-v1', metric: 'tracks' },
+    metadata: { fields },
   })
   assert.match(
     alice.git(dir, 'show', 'HEAD:' + paths[0]),
@@ -422,6 +444,10 @@ try {
   )
   const bob = new Researcher('bob')
   const detail = bob.cli(bob.root.path, 'inspect', tip)
+  const sky = await (await fetch(api + '/m/neptune/sky')).json()
+  const report = sky.reports.find((r) => r.oid === tip)
+  assert.deepEqual(report.fields, fields)
+  assert.equal(report.method, project.source)
   assert.equal(detail.research.branch, h)
   assert.equal(detail.hypothesis, published.hypothesis)
   assert.equal(detail.files.find((f) => f.path === paths[0]).sha256, key)
@@ -443,7 +469,7 @@ try {
   const checkout = bob.cli(bob.root.path, 'fetch', tip, '--dir', destination).path
   assert.equal(contents(checkout, method).toString(), original)
   for (const path of paths) assert.ok(contents(checkout, path).length < 160)
-  // Both key modes must recover the same live attempt and choice after
+  // Retrying must recover the same live attempt and choice after
   // a local checkout failure, even though no worktree was created.
   const retryStart = (activity, ...flags) => {
     const args = [
@@ -472,9 +498,27 @@ try {
     assert.equal(bob.cli(recovered.path, 'heartbeat').outcome, 'active')
     return recovered
   }
-  const child = retryStart('develop')
+  const child = retryStart('develop', '--key', bob.cli(bob.root.path, 'decide').key)
   writeFileSync(join(child.path, method), original + '# Check an alternative.\n')
-  const next = bob.commit(child.path, { summary: 'Compared an alternative method' })
+  rmSync(join(child.path, 'observation.json'))
+  const next = bob.commit(child.path, {
+    summary: 'Measured displacement on the submitted track',
+    metadata: {
+      check: 'motion',
+      outcome: 'inconclusive',
+      method: 'endpoint displacement',
+      measurement:
+        'Pixel displacement ' +
+        Math.hypot(
+          positions.at(-1).x - positions[0].x,
+          positions.at(-1).y - positions[0].y
+        ).toFixed(2) +
+        ' before comparison with stationary stars.',
+    },
+    links: [
+      { target: tip, relation: 'builds_on', why: 'Check motion across the observed visits.' },
+    ],
+  })
   assert.equal(bob.cli(child.path, 'push', '--complete').oid, next)
   assert.ok(
     !existsSync(
@@ -491,11 +535,34 @@ try {
   const choice = bob.cli(bob.root.path, 'decide', '--key', run)
   const peer = retryStart('verify', '--key', run)
   assert.deepEqual(peer.decision, choice.decision)
-  console.log('Recovered implicit and explicit starts after missing Git LFS without redrawing.')
-  const reproduction = bob.commit(peer.path, { summary: 'Reproduced from pinned inputs' })
+  // Only execute the shipped control after confirming the downloaded bytes.
+  const copy = readProject(join(peer.path, 'research'))
+  assert.equal(copy.source, project.source)
+  assert.deepEqual(search(copy, batch)[0], parse(peer.path, 'observation.json'))
+  console.log('Recovered starts after missing Git LFS without redrawing.')
+  const reproduction = bob.commit(peer.path, {
+    summary: 'Reproduced from pinned inputs',
+    metadata: {
+      check: 'reproduction',
+      outcome: 'supports',
+      method: 'original search',
+      measurement: 'The exact method reproduced all observed positions.',
+    },
+  })
   assert.equal(bob.cli(peer.path, 'push', '--complete').verdict, 'passed')
-  const board = bob.cli(bob.root.path, 'explore')
+  const board = bob.cli(bob.root.path, 'decide')
   assert.ok(board.research.progress.confirmed >= 1)
+  const candidateUrl = api + '/m/neptune/candidates/' + tip
+  const candidate = await (await fetch(candidateUrl)).json()
+  assert.equal(candidate.ready, false)
+  assert.deepEqual(
+    candidate.history.map((item) => item.oid),
+    [reproduction, next]
+  )
+  assert.equal(candidate.checks.find((c) => c.check === 'motion').status, 'open')
+  assert.equal(candidate.checks.find((c) => c.check === 'reproduction').status, 'supported')
+  assert.ok(Array.isArray(board.research.openChecks))
+  assert.deepEqual(board.research.rechecks, [])
   assert.ok(!('tasks' in board))
   const oids = [tip, reproduction, next].map((v) => "'" + v + "'").join(',')
   assert.equal(
@@ -514,8 +581,50 @@ try {
     ),
     '6'
   )
+  const objection = alice.start(next, 'develop')
+  const dispute = alice.commit(objection.path, {
+    kind: 'dispute',
+    summary: 'Check the endpoint displacement calculation',
+    links: [{ target: next, relation: 'refutes', why: 'Was the final frame included?' }],
+  })
+  assert.equal(alice.cli(objection.path, 'push', '--complete').oid, dispute)
+  const carol = new Researcher('carol')
+  const pending = carol
+    .cli(carol.root.path, 'decide')
+    .research.openChecks.find((c) => c.source === tip)
+  assert.deepEqual(pending.pending, { finding: next, objection: dispute })
+  const review = carol.start(dispute, 'verify')
+  const resolution = carol.commit(review.path, {
+    kind: 'result',
+    summary: 'Checked the endpoints using the published coordinates',
+    metadata: {
+      resolution: 'rejected',
+      method: 'endpoint distance',
+      measurement:
+        'Including the final frame gives ' +
+        Math.hypot(
+          positions.at(-1).x - positions[0].x,
+          positions.at(-1).y - positions[0].y
+        ).toFixed(2) +
+        ' pixels.',
+    },
+    links: [
+      { target: dispute, relation: 'builds_on', why: 'Test the frame selection objection.' },
+      { target: next, relation: 'uses_data', why: 'Compare the reported displacement.' },
+    ],
+  })
+  assert.equal(carol.cli(review.path, 'push', '--complete').verdict, 'unscored')
+  const resolved = await (await fetch(candidateUrl)).json()
+  assert.deepEqual(resolved.history.find((h) => h.oid === next).objection, {
+    oid: dispute,
+    resolution,
+    decision: 'rejected',
+    challenged: false,
+  })
+  assert.deepEqual(resolved.checks, candidate.checks)
   const restore = JSON.parse(ace('swarm:restore', 'neptune'))
   assert.deepEqual(restore.changes, [])
+  assert.deepEqual(await (await fetch(candidateUrl)).json(), resolved)
   console.log(
     'Selected exact LFS bytes in a clean checkout, reused both files, reproduced the observation and restored the graph.'
   )

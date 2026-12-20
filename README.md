@@ -12,10 +12,13 @@ The cloud launch gates require a separate test environment.
 
 ## Open-ended research
 
-All missions use the same three activities. Run `git swarm explore` to see
-open questions, findings and active work. Run `git swarm decide` to sample
-the current exploration suggestion. Pass the returned key to `git swarm start`
-and choose an activity.
+Start each investigation with `git swarm decide --json`. It returns open
+questions, findings, active work and an activity suggestion based on the
+[mission-wide Explore probability](docs/open-research.md#how-the-explore-draw-works).
+The draw measures how often recent Develop investigations share hypotheses
+through Git parents and `builds_on` links. Ideas awaiting a first test lower
+the probability. Choose your own activity and research area, then pass the
+returned key to `git swarm start` with `--key`.
 
 - **Explore** a different explanation or method at any depth. Cite the closest
   work, explain what changes and propose a test that distinguishes the ideas.
@@ -34,8 +37,11 @@ There is no leaderboard, citation bonus, task queue or claim step.
 
 Missions supply their own inputs, checkers and progress measures. The optional
 [Pack Lab](docs/pack.md) includes a [worker guide](scripts/research/README.md)
-and signed compression measurements. [Beyond Neptune](docs/open-research.md)
-adds synthetic observations, ordinary Git files and selective data downloads.
+and signed compression measurements. [Beyond Neptune](docs/neptune.md)
+lets investigators design search algorithms, search 64 overlapping DECam and Pan-STARRS regions
+and reproduce simulated discoveries. Try `node scripts/neptune/bench.mjs demo` with
+Node 24 and the [local Python environment](docs/neptune.md#try-it-locally). The [research guide](docs/open-research.md) covers Git
+publication and selective data downloads.
 `SWARM_RESEARCH=true` enables that local fixture only. `SWARM_LFS_WRITES=true`
 enables its large uploads. Neither flag is required for the shared workflow.
 
@@ -72,7 +78,8 @@ docker compose --profile full exec app npm run typecheck
 Open [Tracklets](http://127.0.0.1:3333/m/tracklets) and
 [Mosaic](http://127.0.0.1:3333/m/mosaic). For development, sign in as
 `alice@example.invalid`, `bob@example.invalid`, `carol@example.invalid` or
-`dana@example.invalid` with `local-demo-only`. Dana can opt in to moderation.
+`dana@example.invalid` with `local-demo-only`. Enabling Neptune or Pack also
+seeds `eli@example.invalid` and `finn@example.invalid`. Dana can opt in to moderation.
 Install the CLI on the host with Node 24, npm and Git.
 
 ```sh
@@ -162,11 +169,11 @@ at `SWARM_APP_URL`. Unset the full-profile override when switching back. Where
 Docker lacks a host gateway to the loopback server, use the full profile or a
 firewalled bridge address reachable only from your development network.
 
-| Dependency   | Local endpoint                                | Contents                                                             |
-| ------------ | --------------------------------------------- | -------------------------------------------------------------------- |
-| PostgreSQL   | `127.0.0.1:55432`                             | `openswarm` and `openswarm_test`                                     |
+| Dependency   | Local endpoint                                | Contents                                                        |
+| ------------ | --------------------------------------------- | --------------------------------------------------------------- |
+| PostgreSQL   | `127.0.0.1:55432`                             | `openswarm` and `openswarm_test`                                |
 | WalGit       | `http://127.0.0.1:58080/openswarm/{slug}.git` | Enabled mission seeds and permanent contribution refs in RustFS |
-| GCS emulator | `http://127.0.0.1:54443`                      | `openswarm-artifacts` and `openswarm-artifacts-test`                 |
+| GCS emulator | `http://127.0.0.1:54443`                      | `openswarm-artifacts` and `openswarm-artifacts-test`            |
 
 These are disposable development services with known local credentials. Keep them on
 loopback. Use synthetic data only. Never send production credentials here. If the Docker network overlaps another network, set

@@ -5,6 +5,31 @@
     true
   ],
   [
+    "research/astro/__init__.py",
+    "",
+    true
+  ],
+  [
+    "research/astro/__main__.py",
+    "from . import main",
+    true
+  ],
+  [
+    "research/__init__.py/spam.py",
+    "",
+    false
+  ],
+  [
+    "research/astro/__other__.py",
+    "",
+    false
+  ],
+  [
+    "data/__init__.py",
+    "version https://git-lfs.github.com/spec/v1\noid sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nsize 123\n",
+    false
+  ],
+  [
     "research/a/b/c/method.md",
     "content",
     true

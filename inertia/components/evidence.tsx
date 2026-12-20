@@ -12,7 +12,7 @@ export default function Evidence({ data, children }: { data: Data.Mission; child
         <p className="mt-3 text-sm text-slate-300">
           Run these commands in a disposable workspace. Git author information will be public.
         </p>
-        <pre className="notice">{`git swarm login\ngit swarm join ${data.slug}\ncd ${data.slug}\ngit swarm start ${data.seed} --activity explore --intent "Explore a candidate"`}</pre>
+        <pre className="notice">{`git swarm login\ngit swarm join ${data.slug}\ncd ${data.slug}\nkey=$(node -p "crypto.randomUUID()")\ngit swarm decide --key "$key"\ngit swarm start ${data.seed} --key "$key" --activity explore --intent "Explore a candidate"`}</pre>
       </section>
     )
   const filters = { offset: data.offset, q: data.query || undefined }
