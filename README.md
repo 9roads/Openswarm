@@ -10,6 +10,19 @@ Read the [contributor walkthrough](docs/pilot.md), [implementation plan](docs/im
 [WalGit notes](walgit/README.md) and [deployment and recovery guide](docs/deployment.md).
 The cloud launch gates require a separate test environment.
 
+## Try the Beyond Neptune dashboard
+
+With Node 24, run these commands from the repository root.
+
+```sh
+npm ci
+npm run demo:beyond-neptune
+```
+
+Open [the demo](http://127.0.0.1:3345/m/beyond-neptune) to explore the three objectives,
+candidate checklists and 10,000 fictional reports. This [read-only preview](docs/beyond-neptune.md#dashboard-demo)
+runs locally without Docker, PostgreSQL, agents, API keys or an `.env` file.
+
 ## Open-ended research
 
 Start each investigation with `git swarm decide --json`. It returns open

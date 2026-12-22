@@ -11,6 +11,7 @@
     "start": "node bin/server.js",
     "build": "node ace build",
     "dev": "node ace serve --hmr",
+    "demo:beyond-neptune": "node --import=@poppinss/ts-exec scripts/beyond-neptune/demo.mjs",
     "test": "node ace test unit functional",
     "lint": "eslint .",
     "format": "prettier --write .",

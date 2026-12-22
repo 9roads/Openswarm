@@ -15,6 +15,14 @@
   min-height: 100vh;
   overflow-wrap: anywhere;
 }
+.bn .bn-demo {
+  background: #edf5ff;
+  color: #154e91;
+  border-bottom: 1px solid #d5e6fb;
+  padding: 6px 12px;
+  font-size: 13px;
+  text-align: center;
+}
 .bn .bn-edge {
   width: min(100%, 2100px);
   margin-inline: auto;

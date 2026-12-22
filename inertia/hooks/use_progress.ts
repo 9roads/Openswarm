@@ -6,7 +6,7 @@ import { listen } from '~/lib/transmit'
 
 type Snapshot = Data.Beyond['page']['sync']
 
-export default function useProgress(sync: Snapshot) {
+export default function useProgress(sync: Snapshot, demo = false) {
   const [status, setStatus] = useState('Connecting')
   const request = useHttp({ route: 'beyond.cursor' })
   const read = useEffectEvent(() => request.submit())
@@ -15,6 +15,7 @@ export default function useProgress(sync: Snapshot) {
   const expire = useRef<() => void>(() => {})
 
   useEffect(() => {
+    if (demo) return
     let closed = false
     let subscribed = false
     let caughtUp = false
@@ -144,13 +145,14 @@ export default function useProgress(sync: Snapshot) {
       window.clearTimeout(poll)
       window.clearTimeout(burst)
     }
-  }, [sync.channel])
+  }, [sync.channel, demo])
 
   useEffect(() => {
-    if (!sync.expires) return
+    if (demo || !sync.expires) return
     const delay = Math.max(0, Date.parse(sync.expires) - Date.parse(sync.serverTime))
     const timeout = window.setTimeout(() => expire.current(), delay + 150)
     return () => window.clearTimeout(timeout)
-  }, [sync.expires, sync.serverTime])
+  }, [sync.expires, sync.serverTime, demo])
+  if (demo) return 'Sample activity'
   return status + ' · Last synced ' + sync.time
 }

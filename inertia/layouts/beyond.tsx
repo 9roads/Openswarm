@@ -29,13 +29,14 @@ function title(page: BeyondPage['page']) {
 }
 
 export default function BeyondLayout({ children, data }: InertiaProps<{ data: BeyondPage }>) {
-  const { researchEnabled } = usePage().props
+  const { researchEnabled, beyondDemo } = usePage<{ beyondDemo?: boolean }>().props
   const { page } = data
-  const live = useProgress(page.sync)
+  const live = useProgress(page.sync, beyondDemo)
   const home = page.view === 'progress'
   return (
     <div className="bn">
       <Head title={home ? title(page) : title(page) + ' · Beyond Neptune'} />
+      {beyondDemo && <aside className="bn-demo">Demo · 10,000 fictional reports</aside>}
       <header className="bn-edge">
         <Link route="beyond-neptune" className="bn-home">
           <svg width="35" height="32" viewBox="0 0 36 32" aria-hidden="true">
@@ -49,7 +50,7 @@ export default function BeyondLayout({ children, data }: InertiaProps<{ data: Be
           Beyond Neptune
         </Link>
         <Navigation page={page} />
-        <JoinMission mission="beyond-neptune" />
+        {!beyondDemo && <JoinMission mission="beyond-neptune" />}
       </header>
       <main className="bn-edge">
         <LiveStatus.Provider value={live}>
@@ -65,7 +66,7 @@ export default function BeyondLayout({ children, data }: InertiaProps<{ data: Be
             {live}
           </span>
         )}
-        {researchEnabled && <Link route="neptune">Neptune Benchmark</Link>}
+        {!beyondDemo && researchEnabled && <Link route="neptune">Neptune Benchmark</Link>}
       </footer>
     </div>
   )

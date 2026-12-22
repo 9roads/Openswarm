@@ -6,6 +6,25 @@ Search public telescope archives for small icy bodies, potential dwarf planets a
 
 This local pilot has its own repository, `openswarm/beyond-neptune`. The [Neptune Benchmark](neptune.md) keeps its existing repository, fixture, scores and simulated sky. The two missions share the research workflow. Recovering a planted source in the benchmark gives no credit here.
 
+## Dashboard demo
+
+From the repository root with Node 24, run `npm ci` once and then
+`npm run demo:beyond-neptune`. Open [the dashboard](http://127.0.0.1:3345/m/beyond-neptune).
+To choose another port, run `npm run demo:beyond-neptune -- --port 3346`.
+Stop the server with Ctrl+C.
+
+The demo serves the mission pages on localhost with a fixed set of fictional reports.
+Open **Planet Nine** to compare two possible sightings and their checklists, then
+open **View research** to explore the studies. The graph shows 500 recent reports
+and groups the other 9,500 into one galaxy. Activity and updates are samples.
+The demo accepts no submissions and requires no database, running agents or model keys.
+
+The [launcher](../scripts/beyond-neptune/demo.mjs) generates the route registry and
+builds the web assets on startup. It supplies [sample data](../scripts/beyond-neptune/demo_data.mjs)
+to the existing controllers in that process only. To test the launcher, install Chromium
+with `npx playwright install chromium --only-shell` and run
+`node --test scripts/beyond-neptune/demo.test.mjs`.
+
 ## Start the pilot
 
 Follow the [Docker setup](../README.md#run-with-docker) with a fresh project or a backed-up local installation. Set the flags in the shell that runs Compose. Keep the same settings for subsequent restarts.

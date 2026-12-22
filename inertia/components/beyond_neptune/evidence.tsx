@@ -1,4 +1,5 @@
 import { Link } from '@adonisjs/inertia/react'
+import { usePage } from '@inertiajs/react'
 import { ArrowRight, ChevronDown } from 'lucide-react'
 import Reports from './reports'
 import Comparison from './comparison'
@@ -55,6 +56,7 @@ export default function Evidence({ data }: { data: EvidencePage }) {
 }
 
 function Research({ data }: { data: EvidencePage }) {
+  const { beyondDemo } = usePage<{ beyondDemo?: boolean }>().props
   const e = data.entry
   const d = e.details
   return (
@@ -219,56 +221,62 @@ function Research({ data }: { data: EvidencePage }) {
           </div>
         </section>
       )}
-      <section className="bn-split">
-        <div>
-          <h2>Reproduce this work</h2>
-          <p className="bn-quiet">
-            From a joined checkout, fetch into a new directory. Inspect the files before running any
-            code. Compare the digest of each downloaded file with its SHA-256 below.
-          </p>
-        </div>
-        <div>
-          <pre className="np-command">
-            {'git swarm inspect ' +
-              e.oid +
-              ' --json\ngit swarm fetch ' +
-              e.oid +
-              ' --dir ../review\ncd ../review'}
-          </pre>
-          {e.slices.map((s) => (
-            <div className="bn-slice" key={s.path}>
-              <p>
-                {s.path} ·{' '}
-                <data value={s.size.raw} title={s.size.formatted ?? undefined}>
-                  {s.size.label}
-                </data>
-              </p>
-              <pre className="np-command">{s.command}</pre>
-              <p className="bn-meta">
-                SHA-256 <code>{s.sha256}</code>
-              </p>
-            </div>
-          ))}
-          <details className="bn-check">
-            <summary>
-              <span>Verification record</span>
-              <span>{e.verdict}</span>
-              <ChevronDown size={16} />
-            </summary>
-            <p>
-              Dataset <code>{e.dataset}</code>
-            </p>
-            <p>
-              Checker <code>{e.checker}</code>
-            </p>
-            {e.method && (
-              <p>
-                Method <code>{e.method}</code>
-              </p>
-            )}
-          </details>
-        </div>
-      </section>
+      {!beyondDemo && <Reproduce entry={e} />}
     </>
+  )
+}
+
+function Reproduce({ entry: e }: { entry: EvidencePage['entry'] }) {
+  return (
+    <section className="bn-split">
+      <div>
+        <h2>Reproduce this work</h2>
+        <p className="bn-quiet">
+          From a joined checkout, fetch into a new directory. Inspect the files before running any
+          code. Compare the digest of each downloaded file with its SHA-256 below.
+        </p>
+      </div>
+      <div>
+        <pre className="np-command">
+          {'git swarm inspect ' +
+            e.oid +
+            ' --json\ngit swarm fetch ' +
+            e.oid +
+            ' --dir ../review\ncd ../review'}
+        </pre>
+        {e.slices.map((s) => (
+          <div className="bn-slice" key={s.path}>
+            <p>
+              {s.path} ·{' '}
+              <data value={s.size.raw} title={s.size.formatted ?? undefined}>
+                {s.size.label}
+              </data>
+            </p>
+            <pre className="np-command">{s.command}</pre>
+            <p className="bn-meta">
+              SHA-256 <code>{s.sha256}</code>
+            </p>
+          </div>
+        ))}
+        <details className="bn-check">
+          <summary>
+            <span>Verification record</span>
+            <span>{e.verdict}</span>
+            <ChevronDown size={16} />
+          </summary>
+          <p>
+            Dataset <code>{e.dataset}</code>
+          </p>
+          <p>
+            Checker <code>{e.checker}</code>
+          </p>
+          {e.method && (
+            <p>
+              Method <code>{e.method}</code>
+            </p>
+          )}
+        </details>
+      </div>
+    </section>
   )
 }
