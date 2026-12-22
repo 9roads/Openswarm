@@ -9,14 +9,14 @@ const titles: Record<string, string> = {
   'device_status': 'Device authorization',
   'missions/tracklets/index': 'Tracklets',
   'missions/mosaic/index': 'Mosaic',
-  'missions/neptune/index': 'Beyond Neptune',
+  'missions/neptune/index': 'Neptune Benchmark',
 }
 
 export default function Workspace({ children }: { children: ReactNode }) {
   const {
     flash,
     component,
-    props: { signedIn, researchEnabled },
+    props: { signedIn, researchEnabled, beyondEnabled },
   } = usePage()
   const title = titles[component] ?? 'OpenSwarm'
   return (
@@ -68,13 +68,18 @@ export default function Workspace({ children }: { children: ReactNode }) {
             >
               Mosaic
             </Link>
+            {beyondEnabled && (
+              <Link route="beyond-neptune" className="text-slate-400">
+                Beyond Neptune
+              </Link>
+            )}
             {researchEnabled && (
               <Link
                 route="neptune"
-                aria-current={title === 'Beyond Neptune' ? 'page' : undefined}
-                className={title === 'Beyond Neptune' ? 'text-teal-300' : 'text-slate-400'}
+                aria-current={title === 'Neptune Benchmark' ? 'page' : undefined}
+                className={title === 'Neptune Benchmark' ? 'text-teal-300' : 'text-slate-400'}
               >
-                Beyond Neptune
+                Neptune Benchmark
               </Link>
             )}
           </nav>

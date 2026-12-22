@@ -1,0 +1,97 @@
+{
+  "inputs": [
+    {
+      "source": "huangzs/decam-tno-candidates",
+      "release": "8a4843a7ce89b6bf69aca327899eda2b490d9e92",
+      "attribution": "Zesen Huang and the OpenRSI Astronomy team",
+      "terms": "CC BY 4.0",
+      "id": "c009-positions",
+      "product": "bodies/C009/positions.csv",
+      "bytes": 4436,
+      "sha256": "4fd61a018f7a48ca630d6f17b3a0e67caff7fe30904096c99d69ade24129a5bb",
+      "tool": "openswarm-archive-v1",
+      "planes": [
+        "table"
+      ],
+      "selection": "complete table",
+      "transform": "none"
+    },
+    {
+      "source": "NOIRLab-DECam",
+      "release": "v1",
+      "attribution": "CTIO Blanco, DECam, 2014B-0404 via NOIRLab Astro Data Lab",
+      "terms": "Check NOIRLab and proposal terms before sharing",
+      "id": "392753-science",
+      "product": "c4d_141229_045156_ooi_r_v1.fits.fz",
+      "bytes": 290880,
+      "sha256": "0ebbd82f37d0bf7831e4b7f7ae4800b9eef63f9bdaed336b6e1204b2fcd3dda7",
+      "tool": "openswarm-archive-v1",
+      "exposure": "392753",
+      "detector": "52",
+      "providerChecksum": "full-product-md5:3b5de618d2fa75be93f521260ad91e9c",
+      "reduction": "v1",
+      "planes": [
+        "science"
+      ],
+      "selection": "extn=51 ICRS 113.162701,22.917521 deg square width 0.02 deg",
+      "transform": "Data Lab FITS cutout"
+    },
+    {
+      "source": "NOIRLab-DECam",
+      "release": "v1",
+      "attribution": "CTIO Blanco, DECam, 2014B-0404 via NOIRLab Astro Data Lab",
+      "terms": "Check NOIRLab and proposal terms before sharing",
+      "id": "392753-mask",
+      "product": "c4d_141229_045156_ood_r_v1.fits.fz",
+      "bytes": 290880,
+      "sha256": "d16d4b2d91cd3b73c88488f3bf4a3d2318a94512535e0a3e301e017908e8dbc7",
+      "tool": "openswarm-archive-v1",
+      "exposure": "392753",
+      "detector": "52",
+      "providerChecksum": "full-product-md5:21f288f0749fcccf7b3e4640f424ada3",
+      "reduction": "v1",
+      "planes": [
+        "mask"
+      ],
+      "selection": "extn=51 ICRS 113.162701,22.917521 deg square width 0.02 deg",
+      "transform": "Data Lab FITS cutout"
+    },
+    {
+      "source": "NOIRLab-DECam",
+      "release": "v1",
+      "attribution": "CTIO Blanco, DECam, 2014B-0404 via NOIRLab Astro Data Lab",
+      "terms": "Check NOIRLab and proposal terms before sharing",
+      "id": "392753-weight",
+      "product": "c4d_141229_045156_oow_r_v1.fits.fz",
+      "bytes": 290880,
+      "sha256": "61e126a45a813db58849a24996b8294672eacc6cb9a6fa5a1ae308ab112c17e1",
+      "tool": "openswarm-archive-v1",
+      "exposure": "392753",
+      "detector": "52",
+      "providerChecksum": "full-product-md5:5a20bc5ba6e9759a8754112e4a9b0eb8",
+      "reduction": "v1",
+      "planes": [
+        "weight"
+      ],
+      "selection": "extn=51 ICRS 113.162701,22.917521 deg square width 0.02 deg",
+      "transform": "Data Lab FITS cutout"
+    },
+    {
+      "source": "huangzs/decam-tno-candidates",
+      "release": "8a4843a7ce89b6bf69aca327899eda2b490d9e92",
+      "attribution": "Zesen Huang and the OpenRSI Astronomy team",
+      "terms": "CC BY 4.0",
+      "id": "c002-other-archive-coverage",
+      "product": "bodies/C002/other_archive_coverage.csv",
+      "bytes": 2120,
+      "sha256": "79afc9262d1361a440718de5f028cc46e504e3d5a8fc4226f54d0857fc74b472",
+      "tool": "openswarm-archive-v1",
+      "providerChecksum": "git-blob-sha1:16e4240f724a929c62f50aa30f50b717d66d7adf",
+      "planes": [
+        "table"
+      ],
+      "selection": "complete table",
+      "transform": "none"
+    }
+  ]
+}

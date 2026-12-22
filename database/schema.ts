@@ -135,6 +135,129 @@ export class AuthAccessTokenSchema extends BaseModel {
   declare updatedAt: DateTime | null
 }
 
+export class BeyondCountSchema extends BaseModel {
+  static $columns = ['amount', 'metric', 'mission'] as const
+  $columns = BeyondCountSchema.$columns
+  @column()
+  declare amount: bigint | number
+  @column()
+  declare metric: string
+  @column({ isPrimary: true })
+  declare mission: string
+}
+
+export class BeyondDependencySchema extends BaseModel {
+  static $columns = ['dependent', 'mission', 'source'] as const
+  $columns = BeyondDependencySchema.$columns
+  @column()
+  declare dependent: string
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare source: string
+}
+
+export class BeyondNightSchema extends BaseModel {
+  static $columns = ['day', 'mission', 'reports'] as const
+  $columns = BeyondNightSchema.$columns
+  @column()
+  declare day: string
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare reports: bigint | number
+}
+
+export class BeyondReportSchema extends BaseModel {
+  static $columns = ['blocked', 'body', 'category', 'claim', 'conclusion', 'conflicts', 'contentKey', 'contested', 'correctionAt', 'countedDays', 'countedHypothesis', 'countedReproduction', 'credits', 'dissent', 'document', 'evidence', 'exposures', 'findingAt', 'identified', 'identity', 'independent', 'independentTest', 'item', 'mission', 'oid', 'outcome', 'passed', 'refuted', 'repeatOf', 'repeated', 'requirements', 'resolves', 'status', 'subject', 'survivors', 'version', 'viable', 'waiting'] as const
+  $columns = BeyondReportSchema.$columns
+  @column()
+  declare blocked: boolean
+  @column()
+  declare body: string | null
+  @column()
+  declare category: string | null
+  @column()
+  declare claim: string | null
+  @column()
+  declare conclusion: string | null
+  @column()
+  declare conflicts: any
+  @column()
+  declare contentKey: string
+  @column()
+  declare contested: boolean
+  @column.dateTime()
+  declare correctionAt: DateTime | null
+  @column()
+  declare countedDays: any
+  @column()
+  declare countedHypothesis: boolean
+  @column()
+  declare countedReproduction: boolean
+  @column()
+  declare credits: any
+  @column()
+  declare dissent: boolean
+  @column()
+  declare document: string | null
+  @column()
+  declare evidence: string | null
+  @column()
+  declare exposures: any
+  @column.dateTime()
+  declare findingAt: DateTime | null
+  @column()
+  declare identified: boolean
+  @column()
+  declare identity: string | null
+  @column()
+  declare independent: boolean
+  @column()
+  declare independentTest: boolean
+  @column()
+  declare item: string | null
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare oid: string
+  @column()
+  declare outcome: string | null
+  @column()
+  declare passed: any
+  @column()
+  declare refuted: any
+  @column()
+  declare repeatOf: string | null
+  @column()
+  declare repeated: boolean
+  @column()
+  declare requirements: any
+  @column()
+  declare resolves: string | null
+  @column()
+  declare status: string | null
+  @column()
+  declare subject: string | null
+  @column()
+  declare survivors: bigint | number | null
+  @column()
+  declare version: number
+  @column()
+  declare viable: boolean
+  @column()
+  declare waiting: any
+}
+
+export class BeyondVisitSchema extends BaseModel {
+  static $columns = ['exposure', 'mission'] as const
+  $columns = BeyondVisitSchema.$columns
+  @column()
+  declare exposure: string
+  @column({ isPrimary: true })
+  declare mission: string
+}
+
 export class ContributionArtifactSchema extends BaseModel {
   static $columns = ['artifact', 'mission', 'owner', 'push'] as const
   $columns = ContributionArtifactSchema.$columns
@@ -228,6 +351,127 @@ export class EdgeSchema extends BaseModel {
   declare testedAt: DateTime | null
   @column()
   declare why: string
+}
+
+export class EditorBlockSchema extends BaseModel {
+  static $columns = ['body', 'category', 'edition', 'headline', 'kind', 'limitation', 'mission', 'position', 'previous', 'reason', 'scope', 'story', 'withdrawnAt'] as const
+  $columns = EditorBlockSchema.$columns
+  @column()
+  declare body: string
+  @column()
+  declare category: string | null
+  @column()
+  declare edition: string
+  @column()
+  declare headline: string | null
+  @column()
+  declare kind: string
+  @column()
+  declare limitation: string | null
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare position: number
+  @column()
+  declare previous: string | null
+  @column()
+  declare reason: string | null
+  @column()
+  declare scope: string | null
+  @column()
+  declare story: string | null
+  @column.dateTime()
+  declare withdrawnAt: DateTime | null
+}
+
+export class EditorEditionSchema extends BaseModel {
+  static $columns = ['id', 'mission', 'publishedAt', 'revision', 'seed', 'through', 'version'] as const
+  $columns = EditorEditionSchema.$columns
+  @column()
+  declare id: string
+  @column({ isPrimary: true })
+  declare mission: string
+  @column.dateTime()
+  declare publishedAt: DateTime
+  @column()
+  declare revision: bigint | number
+  @column()
+  declare seed: string
+  @column()
+  declare through: bigint | number
+  @column()
+  declare version: number
+}
+
+export class EditorRunSchema extends BaseModel {
+  static $columns = ['finishedAt', 'firstSeq', 'id', 'lastSeq', 'mission', 'model', 'outcome', 'promptVersion', 'seed', 'snapshot', 'startedAt', 'tokens', 'version'] as const
+  $columns = EditorRunSchema.$columns
+  @column.dateTime()
+  declare finishedAt: DateTime | null
+  @column()
+  declare firstSeq: bigint | number
+  @column()
+  declare id: string
+  @column()
+  declare lastSeq: bigint | number
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare model: string
+  @column()
+  declare outcome: string
+  @column()
+  declare promptVersion: number
+  @column()
+  declare seed: string
+  @column()
+  declare snapshot: string | null
+  @column.dateTime()
+  declare startedAt: DateTime
+  @column()
+  declare tokens: number | null
+  @column()
+  declare version: number
+}
+
+export class EditorSourceSchema extends BaseModel {
+  static $columns = ['edition', 'fingerprint', 'mission', 'oid', 'ordinal', 'position', 'state'] as const
+  $columns = EditorSourceSchema.$columns
+  @column()
+  declare edition: string
+  @column()
+  declare fingerprint: string
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare oid: string
+  @column()
+  declare ordinal: number
+  @column()
+  declare position: number
+  @column()
+  declare state: string
+}
+
+export class EditorStateSchema extends BaseModel {
+  static $columns = ['dueAt', 'expiresAt', 'failures', 'lease', 'mission', 'processed', 'seed', 'version'] as const
+  $columns = EditorStateSchema.$columns
+  @column.dateTime()
+  declare dueAt: DateTime
+  @column.dateTime()
+  declare expiresAt: DateTime | null
+  @column()
+  declare failures: number
+  @column()
+  declare lease: string | null
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare processed: bigint | number
+  @column()
+  declare seed: string
+  @column()
+  declare version: number
 }
 
 export class EvaluationSchema extends BaseModel {
@@ -377,7 +621,7 @@ export class MissionSuspensionSchema extends BaseModel {
 }
 
 export class MissionSchema extends BaseModel {
-  static $columns = ['artifactBytes', 'auditAfter', 'auditFrom', 'auditSeen', 'dirty', 'enabled', 'nextSeq', 'repo', 'seed', 'slug', 'version'] as const
+  static $columns = ['artifactBytes', 'auditAfter', 'auditFrom', 'auditSeen', 'dirty', 'editionRevision', 'enabled', 'nextSeq', 'repo', 'seed', 'slug', 'version'] as const
   $columns = MissionSchema.$columns
   @column()
   declare artifactBytes: bigint | number
@@ -389,6 +633,8 @@ export class MissionSchema extends BaseModel {
   declare auditSeen: string | null
   @column()
   declare dirty: boolean
+  @column()
+  declare editionRevision: bigint | number
   @column()
   declare enabled: boolean
   @column()

@@ -22,11 +22,17 @@ export const reconciliationValidator = vine.create({
   audit: vine.boolean({ strict: true }).optional(),
 })
 
+const refName = vine.string().regex(/^refs\/(heads\/main|swarm\/c\/[0-9a-f]{40})$/)
+
 export const auditValidator = vine.create({
+  repo: vine.string(),
+  checked: vine
+    .array(vine.object({ name: refName.clone(), oid: objectId.clone().nullable() }))
+    .maxLength(17),
   refs: vine
     .array(
       vine.object({
-        name: vine.string().regex(/^refs\/(heads\/main|swarm\/c\/[0-9a-f]{40})$/),
+        name: refName.clone(),
         oid: vine.string().regex(/^[0-9a-f]{40}$/),
       })
     )

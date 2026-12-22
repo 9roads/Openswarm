@@ -11,6 +11,8 @@
     "@adonisjs/limiter",
     "@adonisjs/lucid",
     "@adonisjs/session",
+    "@adonisjs/transmit-client",
+    "@adonisjs/transmit",
     "@vinejs/vine",
     "edge.js"
   ],

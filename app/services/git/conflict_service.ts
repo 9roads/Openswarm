@@ -6,23 +6,46 @@ import type Mission from '#models/mission'
 export default class ConflictService {
   // An audit can discover a lost ref long after a successful publication.
   // Retain the original signed-in owner's receipt for operator recovery.
-  async hold(m: Mission, ref: string, observed: string | null, expected: string) {
+  async hold(m: Mission, mismatches: { ref: string; observed: string | null; expected: string }[]) {
+    if (!mismatches.length) return
     const mission = m.slug
     await db.transaction(async (trx) => {
       await m.lock(trx)
-      await this.record(mission, ref, observed, expected, 'published_ref_mismatch', trx)
-      if (ref === 'refs/heads/main') {
+      await this.recordMany(
+        mission,
+        mismatches.map((row) => ({ ...row, reason: 'published_ref_mismatch' })),
+        trx
+      )
+      if (mismatches.some((row) => row.ref === 'refs/heads/main')) {
         await m.disable(trx)
         return
       }
-      const [row] = await trx
+      const held = await trx
         .from('publications')
-        .where({ mission, ref, oid: expected, state: 'published' })
+        .where({ mission, state: 'published' })
+        .whereIn(
+          ['ref', 'oid'],
+          mismatches.map(({ ref, expected }) => [ref, expected])
+        )
         .update({ state: 'held', error: 'ref_conflict' })
-        .returning('id')
-      if (!row) return
-      await trx.from('contributions').where({ mission, push: row.id }).update({ visible: false })
-      await m.emit(trx, 'conflict', row.id)
+        .returning(['id', 'oid'])
+      if (!held.length) return
+      await trx
+        .from('contributions')
+        .where({ mission })
+        .whereIn(
+          'push',
+          held.map((row) => row.id)
+        )
+        .update({ visible: false })
+      await m.reconsider(
+        trx,
+        held.map((row) => row.oid)
+      )
+      await m.emitMany(
+        trx,
+        held.map((row) => ({ type: 'conflict', entity: row.id }))
+      )
     })
   }
 

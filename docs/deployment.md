@@ -271,6 +271,11 @@ contribution is held and a divergent seed disables the mission. Never assign
 ownership based on Git authorship. Investigate `git_conflicts` and held receipts
 even if the scheduler reports successful delivery.
 
+Deploy matching app and WalGit builds before resuming scheduled audits. Each
+audit request compares a page of Git refs with the receipts and checks up to
+16 published names plus the seed against the same snapshot. A reply with a
+wrong repository, different names or missing results cannot advance the cursors.
+
 Collect structured `Git admission` and `Mission reconciliation` logs. Alert on
 repeated 5xx responses, increasing oldest admission age, missed scheduler runs,
 WAL gaps, conflicts, failed verification, old uploads and maintenance retries.
@@ -291,8 +296,9 @@ object stores. A live drill must also exercise restoration of both buckets.
 2. Run an authenticated comparison with `{"audit":true}` and follow the saved
    cursors. Resolve missing or divergent refs with the corresponding backups.
    Preserve disputed evidence. A missing pack cannot be recreated from SQL.
-3. In the restored app run `node ace swarm:restore tracklets` and
-   `node ace swarm:restore mosaic`. The dry run rolls back and reports before/after
+3. In the restored app run `node ace swarm:restore SLUG` for each enabled
+   mission, including `neptune` and `beyond-neptune` when enabled.
+   The dry run rolls back and reports before/after
    hashes for contributions including owners, edges, suspensions and the mission
    ranking. Exit code 1 indicates drift or a failure. Review the report and the
    actual error. Use the same mission version and checker sources as the
@@ -300,7 +306,7 @@ object stores. A live drill must also exercise restoration of both buckets.
    file as input to its SHA-256 identity. The restore job reruns the checker
    and refuses mismatched evidence, unknown builds and missing receipts.
 4. Only after verifying those backups, run `node ace swarm:restore SLUG --apply`
-   on the restored copy to repair projections. Rerun both dry checks, confirm
+   on the restored copy to repair projections. Rerun each dry check, confirm
    no duplicate completions or verdicts, compare sample searches and
    moderation decisions, then cut over. Keep the original stores until validated.
 
@@ -316,10 +322,42 @@ Do not reset migration history or overwrite conflicting refs.
 
 ## Research files
 
-[Neptune](open-research.md) is a synthetic development fixture. Production does
-not register the fixture, even if `SWARM_RESEARCH` is set. The steps below
-describe the release gates for a future, explicitly registered private research
-mission. No cloud environment is needed for the local workflow.
+The [Neptune Benchmark](open-research.md) and [Beyond Neptune](beyond-neptune.md)
+are independent local pilots. The production registry omits both even if
+`SWARM_RESEARCH` or `SWARM_BEYOND_NEPTUNE` is set. The gates below must pass
+before registering a private deployment. Local use requires no cloud account.
+
+### Beyond Neptune release gates
+
+- Keep survey products at their source. Review provider permissions, rates,
+  transfer limits and attribution for each adapter. Restrict sharing to
+  redistributable slices. Keep `SWARM_BEYOND_SHARING` off until operators have
+  tested authorization, storage and recovery with `SWARM_LFS_WRITES` enabled
+  on a disposable deployment. The owner allowance is 128 MiB. Alert at
+  80 GiB of reserved mission bytes and deny new reservations beyond 100 GiB.
+  Track Git history, temporary staging, transferred bytes and storage costs
+  separately. Check that reads, reuse at capacity and text submissions survive.
+- The [live page](mission-editor-plan.md#real-time-delivery) uses a single
+  Transmit process with a 30-second heartbeat. Before adding instances, install
+  a shared transport, route connection and subscription requests correctly,
+  disable proxy buffering and compression on `text/event-stream` and test
+  cross-instance delivery, forced reconnects and spare capacity for Git.
+  Verify both public cursors after missed events and at the request timeout.
+- Keep `SWARM_EDITOR=false` until the service owner approves the public fields
+  sent to the configured external model. Use a dedicated managed secret,
+  an explicit model ID and a cost cap. Test the actual provider with permitted
+  fixtures. Monitor failures, call counts, timeouts, expired leases, backlog
+  and withdrawals. Disable generation without blocking reconciliation.
+- Back up the entire database, including moderation history, research receipts
+  and the `editor_*` tables. Restore in isolation with generation disabled.
+  Use `node ace swarm:restore beyond-neptune` to compare the projected reviews,
+  relationships, distinct visits and objective totals with authenticated
+  receipts. The command checks each table even on an empty board. A missing
+  visit record can cause a repeat to count twice while an extra record can
+  hide a new visit. Investigate changes to `ranking` before `--apply`.
+  Verify that superseded stories remain withdrawn.
+  Preserve versioned checkers, source pins and the original seed. Rebuilding
+  Git indexes cannot regenerate editorial history.
 
 ### Rollout and pause
 

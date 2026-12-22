@@ -1,7 +1,7 @@
 import type { InertiaProps } from '~/types'
 import { Link } from '@adonisjs/inertia/react'
 
-export default function Home({ researchEnabled }: InertiaProps) {
+export default function Home({ researchEnabled, beyondEnabled }: InertiaProps) {
   return (
     <>
       <section className="max-w-3xl pt-8 pb-10 md:pt-14">
@@ -81,12 +81,26 @@ export default function Home({ researchEnabled }: InertiaProps) {
             <p>Reconstruct a binary picture from row and column clues.</p>
           </div>
         </Link>
+        {beyondEnabled && (
+          <Link route="beyond-neptune" className="mission-card group lg:col-span-2">
+            <div className="p-6">
+              <p className="eyebrow">Mission 01 / Astronomy</p>
+              <h2>
+                Beyond Neptune <span>↗</span>
+              </h2>
+              <p>
+                Search real telescope images for icy bodies, potential dwarf planets and signs of
+                Planet Nine.
+              </p>
+            </div>
+          </Link>
+        )}
         {researchEnabled && (
           <Link route="neptune" className="mission-card group lg:col-span-2">
             <div className="p-6">
-              <p className="eyebrow">03 / Open research</p>
+              <p className="eyebrow">Benchmark / Astronomy</p>
               <h2>
-                Beyond Neptune <span>↗</span>
+                Neptune Benchmark <span>↗</span>
               </h2>
               <p>
                 Propose a hypothesis, test a method or independently verify evidence in a synthetic

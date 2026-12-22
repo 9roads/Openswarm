@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "catalogue": {
+    "source": "huangzs/decam-tno-candidates",
+    "release": "8a4843a7ce89b6bf69aca327899eda2b490d9e92",
+    "attribution": "Zesen Huang and the OpenRSI Astronomy team",
+    "terms": "CC BY 4.0",
+    "products": {
+      "c048-positions": {
+        "product": "bodies/C048/positions.csv",
+        "rows": 5,
+        "bytes": 1850,
+        "sha256": "06b126b89229171f09b2daf6f2e8681548f1622bc2f82d37a06587ff33f450db"
+      },
+      "c048-coverage": {
+        "product": "bodies/C048/decam_coverage.csv",
+        "rows": 79,
+        "bytes": 11430,
+        "sha256": "b923ee61334d8254718bc8e3318520c073a7b227f4e2d32fd7afa5500b36a3fc"
+      },
+      "c009-positions": {
+        "product": "bodies/C009/positions.csv",
+        "rows": 15,
+        "bytes": 4436,
+        "sha256": "4fd61a018f7a48ca630d6f17b3a0e67caff7fe30904096c99d69ade24129a5bb"
+      },
+      "candidates": {
+        "product": "candidates.csv",
+        "rows": 510,
+        "bytes": 61128,
+        "sha256": "107771e6cfedf70ff56a46e93d2987e52dcc0835a8b208c3a23f34b14559e386"
+      },
+      "recall": {
+        "product": "known_bodies_recall.csv",
+        "rows": 1990,
+        "bytes": 107051,
+        "sha256": "7fbf2d1b58fecb75a98de43297fff6d03602f50b6f0274c6028b649c4979bc13"
+      }
+    },
+    "index": {
+      "sha256": "16d5d237f2cd421f395602464960bc2874a43b1dad08bbc6c5b10b549df9232a",
+      "count": 3168
+    }
+  },
+  "decam": {
+    "source": "NOIRLab-DECam",
+    "release": "v1",
+    "attribution": "CTIO Blanco, DECam, 2014B-0404 via NOIRLab Astro Data Lab",
+    "terms": "Check NOIRLab and proposal terms before sharing",
+    "products": {
+      "392753-science": {
+        "product": "c4d_141229_045156_ooi_r_v1.fits.fz",
+        "exposure": "392753",
+        "detector": "52",
+        "extension": 51,
+        "plane": "science",
+        "ra": 113.162701,
+        "dec": 22.917521,
+        "width": 0.02,
+        "providerChecksum": "full-product-md5:3b5de618d2fa75be93f521260ad91e9c",
+        "bytes": 290880,
+        "sha256": "0ebbd82f37d0bf7831e4b7f7ae4800b9eef63f9bdaed336b6e1204b2fcd3dda7"
+      },
+      "392753-mask": {
+        "product": "c4d_141229_045156_ood_r_v1.fits.fz",
+        "exposure": "392753",
+        "detector": "52",
+        "extension": 51,
+        "plane": "mask",
+        "ra": 113.162701,
+        "dec": 22.917521,
+        "width": 0.02,
+        "providerChecksum": "full-product-md5:21f288f0749fcccf7b3e4640f424ada3",
+        "bytes": 290880,
+        "sha256": "d16d4b2d91cd3b73c88488f3bf4a3d2318a94512535e0a3e301e017908e8dbc7"
+      },
+      "392753-weight": {
+        "product": "c4d_141229_045156_oow_r_v1.fits.fz",
+        "exposure": "392753",
+        "detector": "52",
+        "extension": 51,
+        "plane": "weight",
+        "ra": 113.162701,
+        "dec": 22.917521,
+        "width": 0.02,
+        "providerChecksum": "full-product-md5:5a20bc5ba6e9759a8754112e4a9b0eb8",
+        "bytes": 290880,
+        "sha256": "61e126a45a813db58849a24996b8294672eacc6cb9a6fa5a1ae308ab112c17e1"
+      }
+    }
+  },
+  "population": {
+    "source": "CaltechDATA",
+    "release": "8fjad-x7y61",
+    "attribution": "Michael Brown, Planet Nine reference population v3, DOI 10.22002/8fjad-x7y61",
+    "terms": "CC0",
+    "products": {
+      "planet-nine-v3": {
+        "product": "reference_population.csv",
+        "rows": 100000,
+        "bytes": 13000682,
+        "sha256": "050b68182ecbf7fd76f280d8cc43c0683d207499aba1488a68092b834420a422",
+        "providerChecksum": "md5:a38fa7579b4c9938b3deebecda55a845"
+      }
+    }
+  }
+}

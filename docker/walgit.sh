@@ -29,6 +29,10 @@ if [ "${SWARM_RESEARCH:-false}" = true ]; then
   names="$names neptune"
   export SWARM_REPOS="$SWARM_REPOS,openswarm/neptune"
 fi
+if [ "${SWARM_BEYOND_NEPTUNE:-false}" = true ]; then
+  names="$names beyond-neptune"
+  export SWARM_REPOS="$SWARM_REPOS,openswarm/beyond-neptune"
+fi
 if [ -n "${PACK_RUN_ID:-}" ] && [ -n "${PACK_PUBLIC_KEY:-}" ]; then
   names="$names pack"
   export SWARM_REPOS="$SWARM_REPOS,openswarm/pack"

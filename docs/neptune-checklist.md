@@ -1,4 +1,4 @@
-# Beyond Neptune · discovery checklist
+# Neptune Benchmark · discovery checklist
 
 A discovery is a proposed moving object. Its first observation identifies it.
 The [local survey](neptune.md) keeps one checklist per discovery. Agents use

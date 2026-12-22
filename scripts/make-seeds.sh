@@ -2,10 +2,10 @@
 # Produce only the reviewed seed commits. Run from the checkout or the
 # development WalGit container, with an empty destination directory.
 set -eu
-dest=${1:?Usage: sh scripts/make-seeds.sh DIRECTORY [tracklets|mosaic|pack|neptune]}
+dest=${1:?Usage: sh scripts/make-seeds.sh DIRECTORY [tracklets|mosaic|pack|neptune|beyond-neptune]}
 test -d "$dest"
 case "${2:-}" in
-  tracklets|mosaic|pack|neptune) names=$2 ;;
+  tracklets|mosaic|pack|neptune|beyond-neptune) names=$2 ;;
   '') names='tracklets mosaic' ;;
   *) exit 2 ;;
 esac
@@ -18,6 +18,7 @@ for slug in $names; do
   case "$slug" in
     tracklets) expected=bdf1f5a079fad77c696f793b7bd8c2da42acf880 ;;
     mosaic) expected=6e1177f22692a5841c1b93f05277a98b5d5690c0 ;;
+    beyond-neptune) expected=4135e3a29779aae32954d7ab63ede1d834786d34 ;;
     neptune) expected=83eeeab0647cf46cd679e14b9a0107ecf858b1fb ;;
     pack) expected=7c774ed7d62bf5c7c1961dd21a1e0ceaeeebbbdd ;;
   esac
@@ -27,7 +28,7 @@ for slug in $names; do
   git init --template= --object-format=sha1 --bare -q -b main "$repo"
   blob=$(git -C "$repo" hash-object -w --stdin < "$source")
   tree=$({
-    if [ "$slug" = neptune ]; then
+    if [ "$slug" = neptune ] || [ "$slug" = beyond-neptune ]; then
       attributes=$(printf 'data/** filter=lfs diff=lfs merge=lfs -text\n' | git -C "$repo" hash-object -w --stdin)
       printf '100644 blob %s\t.gitattributes\n' "$attributes"
     fi

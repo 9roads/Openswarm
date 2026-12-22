@@ -71,6 +71,8 @@ if (
 }
 
 export default {
+  beyond: !production && (env.get('NODE_ENV') === 'test' || env.get('SWARM_BEYOND_NEPTUNE', false)),
+  beyondSharing: env.get('NODE_ENV') === 'test' || env.get('SWARM_BEYOND_SHARING', false),
   research: !production && (env.get('NODE_ENV') === 'test' || env.get('SWARM_RESEARCH', false)),
   adaptive: env.get('SWARM_ADAPTIVE_EXPLORATION', true),
   lfsWrites: env.get('NODE_ENV') === 'test' || env.get('SWARM_LFS_WRITES', false),

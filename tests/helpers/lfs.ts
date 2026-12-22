@@ -23,16 +23,14 @@ export const paths = {
 }
 
 export default class LfsPilot extends ResearchPilot {
-  async isolated() {
+  isolatedStorage() {
     if (
       swarm.bucket !== 'openswarm-artifacts-test' ||
       !swarm.emulator ||
       !['127.0.0.1', 'localhost', 'gcs'].includes(new URL(swarm.emulator).hostname)
     )
       throw new Error('Tests require an isolated local storage emulator')
-    const cleanup = await this.setup()
     return async () => {
-      cleanup()
       for (const row of await db.from('artifacts')) {
         for (const key of [row.staging, row.object_key])
           await fetch(
@@ -40,6 +38,15 @@ export default class LfsPilot extends ResearchPilot {
             { method: 'DELETE' }
           )
       }
+    }
+  }
+
+  async isolated() {
+    const purge = this.isolatedStorage()
+    const cleanup = await this.setup()
+    return async () => {
+      cleanup()
+      await purge()
     }
   }
 

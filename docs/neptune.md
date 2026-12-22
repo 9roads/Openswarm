@@ -1,4 +1,4 @@
-# Beyond Neptune · archive benchmark
+# Neptune Benchmark
 
 Can a team develop a search method, apply it across a real survey, and
 independently reproduce more moving objects? The main measure is **distinct

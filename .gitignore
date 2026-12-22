@@ -37,3 +37,6 @@ yarn-error.log
 .codex/agents/flow-*
 .agents/skills/mission-development/
 .adonisjs/
+
+# Local astronomy readers
+__pycache__/

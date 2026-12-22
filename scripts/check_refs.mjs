@@ -47,7 +47,8 @@ if (process.argv[2] === 'fixture') {
   const run = randomUUID()
   const fixture = 'admission-' + run
   const prefix = 'ref-test/' + run + '/'
-  const image = 'openswarm-walgit:swarm'
+  const image = docker('compose', '--profile', 'full', 'images', '-q', 'walgit')
+  assert.match(image, /^(?:sha256:)?[0-9a-f]{12,64}$/)
   const network = project + '_default'
   const secret = randomBytes(32).toString('hex')
   const httpKey = randomBytes(32).toString('hex')

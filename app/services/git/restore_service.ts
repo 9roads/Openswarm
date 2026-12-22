@@ -8,6 +8,7 @@ import type {
 } from '@adonisjs/lucid/types/querybuilder'
 import { digest, reference } from '#lib/protocol'
 import type Mission from '#models/mission'
+import EditorialService from '#services/editorial_service'
 import type { IndexRecord, MissionService, RestoreRow, Trx } from '#types/swarm'
 import { snapshotValidator } from '#validators/publication'
 import SnapshotService from '#services/git/snapshot_service'
@@ -250,9 +251,12 @@ export default class RestoreService {
       if (!checked.digest().equals(replayed.digest()))
         throw new Error('Receipts changed during restore')
       await this.#replayPolicy(trx, mission)
+      await service.progress?.reconsider?.(mission, null, trx)
       const after = await this.#fingerprint(trx, mission, service)
       const changes = Object.keys(before).filter((key) => before[key] !== after[key])
       if (apply && changes.length) {
+        if (service.editorial)
+          await EditorialService.withdrawChanged(m, trx, service.editorial, null)
         await m.emit(trx, 'restored', mission)
         await trx.commit()
       } else await trx.rollback()
@@ -311,8 +315,10 @@ export default class RestoreService {
   ): Promise<Record<string, string>> {
     const rows = (table: string, keys: string[]) =>
       this.#hashRows(trx, trx.from(table).where({ mission }).orderBy(keys))
-    const projection = service.projection?.(mission, trx)
-    const ranking = projection ? await this.#hashRows(trx, projection) : ''
+    // Reuse the transaction cursor sequentially, including for empty tables.
+    const projections = service.projections?.(mission, trx) ?? []
+    let ranking = ''
+    for (const query of projections) ranking += await this.#hashRows(trx, query)
     return {
       contributions: await rows('contributions', ['oid']),
       edges: await rows('edges', ['source', 'dependent', 'relation']),

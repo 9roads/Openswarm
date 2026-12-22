@@ -7,11 +7,14 @@ import type {
   ResearchActivity,
 } from '#types/protocol'
 import type { StoredFile, Transfer } from '#types/lfs'
-import type { Checklist, ResearchProgress } from '#types/discovery'
+import type { Checklist, ResearchProgress, DiscoveryReview } from '#types/discovery'
 import type Mission from '#models/mission'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import type { ResearchRecord, ArtifactPointer } from '#lib/protocol'
 export type Trx = TransactionClientContract
+// A transaction-bound query keeps large sets of affected receipts in PostgreSQL.
+export type ReviewSelection = { query: ReturnType<Trx['knexRawQuery']> } | null
+export type ResearchChange = string[] | { owner: number } | null
 export interface Actor {
   owner: number
   agent: string
@@ -59,6 +62,7 @@ export interface Publication extends Actor {
   receipt: Record<string, unknown> | null
 }
 export interface Attempt extends Actor {
+  scope?: string | null
   activity: ResearchActivity | null
   decision: ExplorationDecision | null
   id: string
@@ -73,9 +77,13 @@ export interface Attempt extends Actor {
 }
 export interface MissionService {
   filePolicy?: FilePolicy
+  storage?: { owner: number; mission: number; alert: number; sharing: boolean }
+  validateManifest?(submission: Submission, restoring: boolean): void
+  editorial?: import('#types/editor').EditorialBrief
+  explicitScope?: boolean
   research: ResearchPolicy
   // Metadata references inherit the visibility of their corresponding Git links.
-  metadataLinks?: Record<string, string>
+  metadataLinks?: Record<string, string | readonly string[]>
   checklist?(
     mission: string,
     pivot: string,
@@ -84,7 +92,10 @@ export interface MissionService {
   ): Promise<Checklist>
   progress?: {
     read(mission: string): Promise<ResearchProgress>
+    review?(mission: string, oid: string): Promise<DiscoveryReview | undefined>
     refresh(mission: string): Promise<void>
+    // null means to rebuild from all receipts in SQL instead of returning an unbounded list.
+    reconsider?(mission: string, changed: ResearchChange, trx: Trx): Promise<ReviewSelection>
     // Include restricted receipts in the index. Only read grants credit.
     index(contributions: Published[], trx: Trx): Promise<void>
   }
@@ -93,7 +104,17 @@ export interface MissionService {
     submission: Submission,
     publication: Publication,
     trx: Trx,
-    sources: { oid: string; owner: number | null; extension: { artifact?: ArtifactPointer } }[]
+    sources: {
+      oid: string
+      owner: number | null
+      scope: string
+      kind: string
+      extension: {
+        artifact?: ArtifactPointer
+        input: Record<string, unknown>
+        metadata?: Record<string, unknown>
+      }
+    }[]
   ): Promise<void>
   files: string[]
   scopes: string[]
@@ -102,7 +123,8 @@ export interface MissionService {
   validate(record: ResearchRecord, files: Record<string, unknown>): Promise<Record<string, unknown>>
   verify(submission: Submission): Verdict
   resetProjection?(mission: string, trx: Trx): Promise<void>
-  projection?(mission: string, trx: Trx): DatabaseQueryBuilderContract
+  // Restore streams each derived table separately. Give each a stable, unique order.
+  projections?(mission: string, trx: Trx): DatabaseQueryBuilderContract[]
   projectBatch?(contributions: Published[], trx: Trx): Promise<boolean | void>
   onPublished(contribution: Published, trx: Trx): Promise<void>
 }

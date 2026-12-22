@@ -152,6 +152,67 @@ test.group('Git recovery and the signed inbox', (group) => {
     assert.lengthOf(await db.from('mission_events').where('type', 'conflict'), 1)
   })
 
+  test('publication during a repository audit stays visible after the older snapshot returns', async ({
+    pilot: f,
+  }) => {
+    const { token } = await f.user()
+    const first = await f.grant(token, { complete: true })
+    await f.publish(token, first.data)
+    const { data } = await f.grant(token, { complete: true })
+    f.repo.afterAuditSnapshot = async (repo) => {
+      if (repo !== data.repo) return
+      await f.publish(token, data)
+    }
+    const result = await f.internal('/internal/reconcile', { audit: true })
+    result.assertStatus(200)
+    const receipt = await f.request(api + '/pushes/' + data.push, token)
+    receipt.assertBodyContains({ state: 'published' })
+    const visible = await f.request(api + '/contributions/' + data.tip, token)
+    visible.assertStatus(200)
+  })
+
+  test('an incomplete audit holds only explicitly confirmed mismatches', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const receipts = []
+    for (let i = 0; i < 3; i++) {
+      const { data } = await f.grant(token, { complete: true })
+      await f.publish(token, data)
+      receipts.push(data)
+    }
+    const [missing, changed, uncertain] = receipts.sort((a, b) => a.tip.localeCompare(b.tip))
+    const prefix = 'test/tracklets/refs/swarm/c/'
+    f.repo.refs.delete(prefix + missing.tip)
+    f.repo.refs.set(prefix + changed.tip, 'e'.repeat(40))
+    f.repo.incompleteAt = prefix + uncertain.tip
+    const failed = await f.internal('/internal/reconcile', { audit: true })
+    failed.assertStatus(503)
+    const held = await f.request(api + '/pushes/' + missing.push, token)
+    held.assertBodyContains({ state: 'held', error: 'ref_conflict' })
+    const divergent = await f.request(api + '/pushes/' + changed.push, token)
+    divergent.assertBodyContains({ state: 'held', error: 'ref_conflict' })
+    const visible = await f.request(api + '/contributions/' + uncertain.tip, token)
+    visible.assertStatus(200)
+    f.repo.incompleteAt = undefined
+    f.repo.refs.delete(prefix + uncertain.tip)
+    const resumed = await f.internal('/internal/reconcile', {})
+    resumed.assertStatus(200)
+    const result = await f.request(api + '/pushes/' + uncertain.push, token)
+    result.assertBodyContains({ state: 'held', error: 'ref_conflict' })
+    const replay = await f.internal('/internal/reconcile', { audit: true })
+    replay.assertStatus(200)
+    const updates = await db
+      .from('mission_events')
+      .where({ mission: 'tracklets', type: 'conflict' })
+      .select('entity')
+    assert.sameMembers(
+      updates.map(({ entity }) => entity),
+      receipts.map((r) => r.push)
+    )
+  })
+
   test('a changed root disables only the affected mission', async ({ pilot: f, assert }) => {
     const mission = await f.mission()
     f.repo.refs.set(mission.repo + '/refs/heads/main', 'e'.repeat(40))
@@ -268,6 +329,25 @@ test.group('Git recovery and the signed inbox', (group) => {
 
   test('a bad audit page with {reason} preserves the two cursors')
     .with([
+      { reason: 'a foreign readback', patch: { repo: 'test/other' } },
+      {
+        reason: 'a different checked name',
+        patch: { checked: [{ name: 'refs/swarm/c/' + seed, oid: null }] },
+      },
+      { reason: 'a missing readback value', patch: { checked: [{ name: 'refs/heads/main' }] } },
+      {
+        reason: 'a malformed readback value',
+        patch: { checked: [{ name: 'refs/heads/main', oid: '123' }] },
+      },
+      {
+        reason: 'an unrequested readback',
+        patch: {
+          checked: [
+            { name: 'refs/heads/main', oid: seed },
+            { name: 'refs/heads/main', oid: null },
+          ],
+        },
+      },
       { reason: 'a string sequence', patch: { through: '10' } },
       { reason: 'a negative head', patch: { head: -1 } },
       { reason: 'a malformed name', patch: { refs: [{ name: 'HEAD', oid: seed }] } },

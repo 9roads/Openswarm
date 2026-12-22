@@ -8,6 +8,7 @@ export default class InertiaMiddleware extends BaseInertiaMiddleware {
     return {
       errors: ctx.inertia.always(this.getValidationErrors(ctx)),
       signedIn: ctx.inertia.always(Boolean(ctx.auth?.user)),
+      beyondEnabled: ctx.inertia.always(swarm.beyond),
       researchEnabled: ctx.inertia.always(swarm.research),
     }
   }

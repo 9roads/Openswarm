@@ -77,6 +77,8 @@ export default class AdmissionService {
         !(await this.coordination.current(trx, mission, attempt))
       )
         throw new SwarmException('lease_lost')
+      if (service.explicitScope && attempt.scope !== record.scope)
+        throw new SwarmException('scope_mismatch', 422)
       const targets = [...new Set([p.base, ...links.map((link) => link.target)])]
       const sources = await trx
         .from('contributions')

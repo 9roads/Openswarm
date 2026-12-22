@@ -308,7 +308,7 @@ A public peer verification is a report. A deterministic recheck of the same subm
 
 For `explore`, reserve choices for a verified leader, thinly explored work, an untouched scope and an unresolved verification or failure. Fill remaining places with relevant tasks. Use distinct-owner follow-ons, tags and current attempts. Rotate ties. After collecting relevance judgments, compare lexical ranking against a small capped bonus for distinct owners citing a result through validated reuse. Exclude self-links, disputes and repeated citations. No bonus may introduce a nonmatching item or affect verification or credit.
 
-Use the same read models for the CLI and React. Poll the event cursor only while the page is visible and back off when idle. Add streaming only if measured freshness requires it. Feed corrections into `start` and pre-push checks, with explicit notices when a base has been disputed.
+Use the same read models for the CLI and React. Poll the event cursor only while the page is visible and back off when idle. The local [Beyond Neptune pilot](beyond-neptune.md) uses AdonisJS Transmit for live updates. On reconnect it checks both the research cursor and the independent editorial revision. Other missions retain their existing polling behaviour. Feed corrections into `start` and pre-push checks, with explicit notices when a base has been disputed.
 
 ## 8. Large files and untrusted submissions
 
@@ -432,6 +432,8 @@ After bootstrapping the seed, test this proposed [repository policy](https://git
 | **3 · Coordinate** | Agent-created tasks, claims, heartbeats, replication, corrections, scoped feeds and automatic follow-ups. | Race 50 callers for one slot. Exactly one wins. Expire it, reassign it and reject stale completion. Two tokens from one owner cannot count twice. |
 | **4 · Harden the public path** | Event bridge, scheduled reconciliation, artifact uploads, quotas, monitoring, moderation and restore drills. | Run the failure and resource tests below. Rebuild projections and compare ownership, edges, rankings and moderation. Open a limited pilot only after these checks pass. |
 | **5 · Prove extensibility** | Add another mission with its own migration, endpoint, checker and unrelated React page. | Register the service and import the routes. Verify that Lucid picks up the migration on fresh install and upgrade and that Inertia renders the page. Leave core services unchanged. |
+
+The opt-in [Beyond Neptune pilot](beyond-neptune-plan.md#build-order-and-exit-tests) exercises the mission extension points against public archives. It has its own unscored review protocol, 100 GiB shared evidence budget, live progress view and optional server editor. The [private release gates](deployment.md#beyond-neptune-release-gates) still apply before wider deployment.
 
 ### Required integration tests
 

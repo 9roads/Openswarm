@@ -1,3 +1,4 @@
+import { errors as shieldErrors } from '@adonisjs/shield'
 import app from '@adonisjs/core/services/app'
 import { type HttpContext, ExceptionHandler } from '@adonisjs/core/http'
 import type { HttpError, StatusPageRange, StatusPageRenderer } from '@adonisjs/core/types/http'
@@ -37,6 +38,13 @@ export default class HttpExceptionHandler extends ExceptionHandler {
    * response to the client
    */
   async handle(error: unknown, ctx: HttpContext) {
+    // A redirect to a page looks like a successful subscription to EventSource clients.
+    if (
+      error instanceof shieldErrors.E_BAD_CSRF_TOKEN &&
+      ['subscribe', 'unsubscribe'].includes(ctx.route?.name ?? '')
+    ) {
+      return ctx.response.forbidden({ message: 'Session expired' })
+    }
     // Stock LFS expects a Basic challenge and a message object, even on a
     // malformed batch or middleware error. Never echo a transfer grant.
     if (ctx.route?.name !== 'lfs_batch') return super.handle(error, ctx)

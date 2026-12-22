@@ -43,6 +43,14 @@ admission. Approved inputs and the SHA-256 digest of the raw tree go to the
 signed callback. A rejection or timeout before approval drops the private stage.
 A lost response after promotion requires exact-ref reconciliation.
 
+For a two-way audit the app selects up to 16 published receipts before
+requesting the next Git page. The first request also checks the mission seed.
+WalGit returns the forward page and the requested exact names in one read
+of the synchronized repository. Only an explicit null object ID confirms
+absence. If the reply contains a valid prefix, the app holds confirmed
+mismatches together and retries from the same cursors. Rebuild the app and
+WalGit together when changing this internal request format.
+
 For [research missions](../docs/open-research.md#share-files), the signed
 ticket includes a file policy version and digest. Unknown policies fail.
 The same non-checkout walk validates nested paths, regular modes, inline
@@ -73,6 +81,7 @@ a host `.env` and stock Git LFS. Do not start a host server for this check.
 export COMPOSE_PROJECT_NAME=openswarm-check-local
 export SWARM_APP_URL=http://app:3333
 export SWARM_RESEARCH=true SWARM_LFS_WRITES=true
+export SWARM_BEYOND_NEPTUNE=true SWARM_BEYOND_SHARING=true
 node scripts/check_lfs_transport.mjs
 docker compose --profile full build --build-arg CONTRACT_TESTS=1 walgit
 docker compose --profile full build app postgres
@@ -94,7 +103,10 @@ docker compose --profile full down
 including interrupted transfers and credential isolation. `check_research.mjs`
 uses the installed CLI, isolated identities, WalGit, PostgreSQL and the storage
 emulator to share, selectively fetch, reproduce and restore research files.
-It writes permanent test refs in the disposable project.
+It writes permanent test refs in the disposable project. With both Beyond
+Neptune flags enabled, it checks the independent research seed, a two-slice
+publication, the public download instructions, a selective pull, a second
+owner's repeat, storage reuse and replay from the compiled application.
 
 `check_device.mjs` runs the installed CLI and a real browser with an isolated
 credential helper. It checks logout and revocation when the helper fails.

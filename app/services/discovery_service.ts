@@ -56,12 +56,16 @@ export default class DiscoveryService {
       .offset(offset)
       .limit(9)
     // Check the full visible link set before slicing it into response pages.
+    const service = await m.service()
     if (extension.metadata) {
-      const service = await m.service()
       for (const [key, relation] of Object.entries(service.metadataLinks ?? {})) {
         if (
           !incoming.some(
-            (link) => link.relation === relation && link.oid === extension.metadata[key]
+            (link) =>
+              link.oid === extension.metadata[key] &&
+              (typeof relation === 'string'
+                ? relation === link.relation
+                : relation.includes(link.relation))
           )
         )
           delete extension.metadata[key]
@@ -70,6 +74,7 @@ export default class DiscoveryService {
     const references = incoming.filter((e) => e.relation !== 'base').slice(links)
     const details = {
       research: await this.research.inspect(m, oid, summary.replicated),
+      discovery: await service.progress?.review?.(mission, oid),
       metadata: extension.metadata,
       checkout: extension.files?.length
         ? 'git swarm fetch ' + oid + ' --dir evidence-' + oid.slice(0, 8)

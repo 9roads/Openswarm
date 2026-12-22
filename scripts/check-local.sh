@@ -15,6 +15,7 @@ ready
 before=$(seed tracklets)
 second=$(seed mosaic)
 if [ "${SWARM_RESEARCH:-false}" = true ]; then research=$(seed neptune); fi
+if [ "${SWARM_BEYOND_NEPTUNE:-false}" = true ]; then beyond=$(seed beyond-neptune); fi
 fixture="select id from users where email = 'researcher@example.invalid'"
 user=$(sql openswarm "$fixture")
 test -n "$user"
@@ -49,6 +50,7 @@ ready
 test "$before" = "$(seed tracklets)"
 test "$second" = "$(seed mosaic)"
 if [ -n "${research:-}" ]; then test "$research" = "$(seed neptune)"; fi
+if [ -n "${beyond:-}" ]; then test "$beyond" = "$(seed beyond-neptune)"; fi
 test "$user" = "$(sql openswarm "$fixture")"
 test "$(curl -fsS "$url?alt=media")" = OpenSwarm
 echo "Verified $profile restart, development fixture, artifact and Tracklets seed $before and Mosaic seed $second"

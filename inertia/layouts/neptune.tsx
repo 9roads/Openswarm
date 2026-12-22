@@ -1,90 +1,11 @@
 import { Head, usePage } from '@inertiajs/react'
 import { Form, Link } from '@adonisjs/inertia/react'
-import { Check, Copy, LogIn, LogOut, Moon, Sun, Terminal, X } from 'lucide-react'
-import { useRef, useState, useSyncExternalStore } from 'react'
+import { LogIn, LogOut, Moon, Sun } from 'lucide-react'
+import { useState, useSyncExternalStore } from 'react'
 import type { InertiaProps } from '~/types'
-import type { Data } from '@generated/data'
+import JoinMission from '~/components/join_mission'
 import '@fontsource-variable/geist'
 import '~/css/neptune.css'
-
-function JoinMission({ seed }: { seed: string }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const [copied, setCopied] = useState('')
-  const [origin, setOrigin] = useState('')
-  function open() {
-    setOrigin(window.location.origin)
-    dialog.current?.showModal()
-  }
-  const commands = [
-    'export SWARM_API=' + origin,
-    'git swarm login',
-    'git swarm join neptune',
-    'cd neptune',
-    'key=$(node -p "crypto.randomUUID()")',
-    'git swarm decide --key "$key"',
-  ].join('\n')
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(commands)
-      setCopied('Copied')
-    } catch {
-      setCopied('Select the commands to copy them manually.')
-    }
-  }
-  return (
-    <>
-      <button className="np-enter" type="button" onClick={open}>
-        Join the search
-      </button>
-      <dialog
-        ref={dialog}
-        className="np-dialog"
-        aria-label="Join Beyond Neptune"
-        onClose={() => setCopied('')}
-        onClick={(event) => {
-          if (event.target !== event.currentTarget) return
-          dialog.current?.close()
-        }}
-      >
-        <div>
-          <div className="np-row">
-            <h2>Join Beyond Neptune</h2>
-            <button
-              type="button"
-              aria-label="Close"
-              className="np-icon"
-              onClick={() => dialog.current?.close()}
-            >
-              <X />
-            </button>
-          </div>
-          <p>
-            Use the OpenSwarm Git CLI in a disposable workspace. Open the link it prints, sign in
-            and confirm your device code.
-          </p>
-          <div className="np-shell">
-            <div className="np-row">
-              <span>
-                <Terminal size={15} /> Terminal
-              </span>
-              <button type="button" onClick={copy} aria-label="Copy commands">
-                {copied === 'Copied' ? <Check size={15} /> : <Copy size={15} />} Copy
-              </button>
-            </div>
-            <pre>{commands}</pre>
-          </div>
-          {copied && <p role="status">{copied}</p>}
-          <p>Choose an existing investigation or explore a new idea from the seed.</p>
-          <pre className="np-command">{`git swarm start ${seed} --key "$key" --activity explore --intent "Explore a candidate"`}</pre>
-          <small>
-            Git author details are public. Review other researchers’ files before using them in an
-            isolated environment.
-          </small>
-        </div>
-      </dialog>
-    </>
-  )
-}
 
 const preference = 'openswarm.neptune.theme'
 
@@ -101,11 +22,7 @@ function savedTheme() {
   }
 }
 
-export default function NeptuneLayout({
-  children,
-  data,
-  signedIn,
-}: InertiaProps<{ data: Pick<Data.Neptune, 'seed'> }>) {
+export default function NeptuneLayout({ children, signedIn }: InertiaProps) {
   const { flash } = usePage()
   const saved = useSyncExternalStore(subscribeTheme, savedTheme, () => 'light')
   const [choice, setChoice] = useState<string>()
@@ -121,11 +38,11 @@ export default function NeptuneLayout({
   }
   return (
     <div className="neptune" data-theme={theme}>
-      <Head title="Beyond Neptune" />
+      <Head title="Neptune Benchmark" />
       <header className="np-header np-wrap">
         <nav aria-label="Missions">
           <Link route="neptune" aria-current="page" className="np-wordmark">
-            Beyond Neptune
+            Neptune Benchmark
           </Link>
         </nav>
         <div className="np-account">
@@ -151,7 +68,7 @@ export default function NeptuneLayout({
               <LogIn aria-hidden="true" /> Sign in
             </Link>
           )}
-          <JoinMission seed={data.seed} />
+          <JoinMission mission="neptune" />
         </div>
       </header>
       <main>

@@ -1,3 +1,5 @@
+import { sessionApiClient } from '@adonisjs/session/plugins/api_client'
+import { shieldApiClient } from '@adonisjs/shield/plugins/api_client'
 import { apiClient } from '@japa/api-client'
 import { assert } from '@japa/assert'
 import app from '@adonisjs/core/services/app'
@@ -21,6 +23,8 @@ import { sessionBrowserClient } from '@adonisjs/session/plugins/browser_client'
 export const plugins: Config['plugins'] = [
   assert(),
   apiClient(),
+  shieldApiClient(),
+  sessionApiClient(app),
   inertiaApiClient(app),
   pluginAdonisJS(app),
   dbAssertions(app),

@@ -44,6 +44,7 @@ router.use([
 
 // Opt in only on pages that read the current user.
 export const middleware = router.named({
+  progressStream: () => import('#middleware/progress_stream_middleware'),
   lfsAuthentication: () => import('#middleware/lfs_authentication_middleware'),
   auth: () => import('#middleware/auth_middleware'),
   mission: () => import('#middleware/mission_middleware'),

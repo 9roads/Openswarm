@@ -39,8 +39,8 @@ export default class MosaicService implements MissionService {
     await trx.from('mosaics').where({ mission }).delete()
   }
 
-  projection(mission: string, trx: Trx) {
-    return trx.from('mosaics').where({ mission }).orderBy('oid')
+  projections(mission: string, trx: Trx) {
+    return [trx.from('mosaics').where({ mission }).orderBy('oid')]
   }
 
   async onPublished(c: Published, trx: Trx) {

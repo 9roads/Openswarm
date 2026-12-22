@@ -1,0 +1,233 @@
+import BeyondReviewService from './beyond_review_service.js'
+import { digest } from '#lib/protocol'
+import db from '@adonisjs/lucid/services/db'
+import type { Published, Trx } from '#types/swarm'
+import type { ResearchProgress, Checklist } from '#types/discovery'
+import type { PublicClaim, BeyondTotals } from '#types/beyond_neptune'
+import type { Claim, Evidence, Finding, Repeat } from '#types/beyond_neptune'
+import { creditedMetrics, checklistVersions, standards } from './standards.js'
+import Exposure from './exposure.js'
+
+export default class BeyondProgress extends BeyondReviewService {
+  // All inputs here are already admitted. Exact Verify carries the original
+  // input tree, but contributes just a repeat, never an object or another visit.
+  async index(batch: Published[], trx: Trx) {
+    const dependencies: { mission: string; dependent: string; source: string }[] = []
+    const reports = batch.map(
+      ({ mission: { slug: mission }, oid, record, input, owner, digests }) => {
+        const data = input as Evidence
+        const verification = record.kind === 'verification'
+        const claim = !verification ? data.discovery : undefined
+        const report = record.metadata?.finding ? (record.metadata as Finding) : undefined
+        const test = report?.finding
+        const peer = verification ? (record.metadata as Repeat).repeat : undefined
+        for (const source of claim?.dependencies ?? [])
+          dependencies.push({ mission, dependent: oid, source })
+        const body = claim && 'body' in claim.parameters ? claim.parameters.body : null
+        const exposures = verification
+          ? []
+          : (data.observation?.measurements
+              .filter((m) => m.kind === 'detection' || m.kind === 'upper-limit')
+              .map((m) => new Exposure(m, data.inputs ?? []).key) ?? [])
+        const submittedAt = trx.raw(
+          '(SELECT created_at FROM contributions WHERE mission=? AND oid=?)',
+          [mission, oid]
+        )
+        return {
+          mission,
+          oid,
+          claim: claim ? oid : (report?.discovery ?? null),
+          evidence: report?.evidence ?? null,
+          resolves: report?.resolves ?? null,
+          repeat_of: verification ? record.links[0].target : null,
+          version: claim ? (checklistVersions[claim.conclusion] ?? 1) : 1,
+          category: claim?.type ?? null,
+          conclusion: claim?.conclusion ?? null,
+          subject: claim?.subject ?? null,
+          body,
+          identity: claim?.type === 'moving-object' ? claim.parameters.match : null,
+          requirements: claim ? [...standards[claim.conclusion].items] : [],
+          item: test?.item ?? null,
+          outcome: test?.outcome ?? peer?.outcome ?? null,
+          independent: Boolean(test?.independent),
+          viable: claim ? this.#viable(claim) : false,
+          exposures,
+          finding_at: test ? submittedAt : null,
+          correction_at:
+            ['correction', 'dispute'].includes(record.kind) ||
+            test?.outcome === 'challenges' ||
+            test?.outcome === 'rules-out' ||
+            peer?.outcome === 'disagrees'
+              ? submittedAt
+              : null,
+          content_key: digest(owner + ':' + digests.manifest),
+          document: claim
+            ? trx.raw("to_tsvector('english',?)", [
+                record.summary + ' ' + claim.subject + ' ' + claim.claim,
+              ])
+            : null,
+          survivors: claim?.type === 'search-limit' ? claim.parameters.survivors : null,
+        }
+      }
+    )
+    await trx.table('beyond_reports').multiInsert(reports).onConflict(['mission', 'oid']).ignore()
+    if (dependencies.length)
+      await trx
+        .table('beyond_dependencies')
+        .multiInsert(dependencies)
+        .onConflict(['mission', 'dependent', 'source'])
+        .ignore()
+  }
+
+  #viable(claim: Claim) {
+    if (claim.type === 'moving-object') {
+      const { match, association } = claim.parameters
+      if (claim.conclusion === 'position') return true
+      if (association === 'unresolved' || match === 'unresolved') return false
+      return claim.conclusion !== 'planet-nine-candidate' || match === 'none'
+    }
+    if (claim.type === 'physical-characterization' && claim.conclusion === 'dwarf-candidate') {
+      const { component, criteria, candidacy } = claim.parameters
+      return (
+        component === 'primary' &&
+        !!candidacy &&
+        !!criteria &&
+        criteria.solarOrbit.outcome === 'consistent' &&
+        Object.values(criteria).every((c) => c.outcome !== 'excluded') &&
+        [criteria.notSatellite, criteria.uncleared, criteria.equilibrium].some(
+          (c) => c.outcome === 'consistent'
+        )
+      )
+    }
+    if (claim.type === 'search-limit') {
+      const { usable, survivors, efficiency } = claim.parameters
+      return usable > 0 && (claim.conclusion !== 'exclusion' || (survivors === 0 && efficiency > 0))
+    }
+    return true
+  }
+
+  async totals(mission: string, trx?: Trx): Promise<BeyondTotals> {
+    const {
+      rows: [{ counts, searching, first, last }],
+    }: {
+      rows: {
+        counts: Record<string, number>
+        searching: boolean
+        first: string | null
+        last: string | null
+      }[]
+    } = await (trx ?? db).rawQuery(
+      `
+        SELECT min(day) AS first,max(day) AS last,
+          -- Planet Nine keeps every direct claim for comparison. Only multiple
+          -- supported claims can require deduplication by body on the card.
+          (SELECT coalesce(jsonb_object_agg(metric,
+            CASE WHEN metric='candidate' AND amount>1 THEN (
+              SELECT count(DISTINCT r.body) FROM beyond_reports r
+              WHERE r.mission=c.mission AND r.category='moving-object'
+                AND r.credits @> ARRAY['candidate']
+            ) ELSE amount END),'{}') FROM beyond_counts c WHERE c.mission=?) AS counts,
+          EXISTS (SELECT 1 FROM research_intents WHERE mission=? AND scope='planet-nine') AS searching
+        FROM beyond_nights WHERE mission=?
+      `,
+      [mission, mission, mission]
+    )
+    let planetNine = 'No searches reported'
+    if (counts.candidate) planetNine = 'Model-compatible candidate'
+    else if (counts.pending) planetNine = 'Candidate under investigation'
+    else if (searching) planetNine = 'Searching'
+    else if (counts.survivors) planetNine = 'Search under review'
+    else if (counts.limits) planetNine = 'No candidate reported'
+    else if (counts.searches) planetNine = 'Search under review'
+    return {
+      icyBodies: counts.icy ?? 0,
+      dwarfPlanets: counts.dwarf ?? 0,
+      planetNineCandidates: counts.candidate ?? 0,
+      planetNineInvestigating: counts.pending ?? 0,
+      unresolved: counts.unresolved ?? 0,
+      searchLimits: counts.limits ?? 0,
+      orbitTests: counts.orbits ?? 0,
+      hasPlanetEvidence: creditedMetrics['planet-nine'].some((metric) => counts[metric] > 0),
+      planetNine,
+      exposures: counts.visits ?? 0,
+      nights: counts.nights ?? 0,
+      spanDays: first && last ? (Date.parse(last) - Date.parse(first)) / 86400000 + 1 : 0,
+      ruledOut: counts.ruledOut ?? 0,
+      hypotheses: counts.hypotheses ?? 0,
+      reproductions: counts.reproductions ?? 0,
+    }
+  }
+
+  async read(mission: string): Promise<ResearchProgress> {
+    const objectives = await this.totals(mission)
+    return { confirmed: null, candidates: objectives.icyBodies, objects: [], objectives }
+  }
+
+  async refresh() {
+    // Decisions are updated at write time. Reconciliation has no extra work.
+  }
+
+  async review(mission: string, oid: string) {
+    // Look up the exact revision under review, including when inspecting a
+    // finding or a peer's repeat. Hidden sources cannot supply a claim ID.
+    const {
+      rows: [r],
+    }: { rows: PublicClaim[] } = await db.rawQuery(
+      `SELECT c.* FROM beyond_public r
+       LEFT JOIN beyond_public p ON (p.mission,p.oid)=(r.mission,r.repeat_of)
+       JOIN beyond_claims c ON (c.mission,c.oid)=(r.mission,coalesce(r.claim,p.claim))
+       WHERE r.mission=? AND r.oid=?`,
+      [mission, oid]
+    )
+    if (!r) return undefined
+    return {
+      source: r.oid,
+      type: r.category,
+      conclusion: r.conclusion,
+      version: r.version,
+      status: r.status,
+      required: r.requirements,
+      supported: r.passed.filter((id) => !r.conflicts.includes(id)),
+      awaitingRepeat: r.waiting,
+      contested: r.conflicts,
+      refuted: r.refuted,
+      dissent: r.dissent,
+      independentTest: r.independent_test,
+      blocked: r.blocked,
+    }
+  }
+
+  async checklist(mission: string, pivot: string, offset: number): Promise<Checklist> {
+    // Two index ranges rotate the list without sorting every open claim.
+    const { rows }: { rows: PublicClaim[] } = await db.rawQuery(
+      `
+      SELECT * FROM (
+        (SELECT 0 AS part,* FROM beyond_claims WHERE mission=:mission
+          AND status IN ('Investigating','Disputed') AND oid>=:pivot ORDER BY oid LIMIT :take)
+        UNION ALL
+        (SELECT 1 AS part,* FROM beyond_claims WHERE mission=:mission
+          AND status IN ('Investigating','Disputed') AND oid<:pivot ORDER BY oid LIMIT :take)
+      ) ranges ORDER BY part,oid LIMIT 4 OFFSET :offset`,
+      { mission, pivot, take: offset + 4, offset }
+    )
+    return {
+      openChecks: rows.map((r) => ({
+        source: r.oid,
+        scope: r.scope,
+        field: r.subject,
+        type: r.category,
+        conclusion: r.conclusion,
+        version: r.version,
+        status: r.status,
+        awaitingRepeat: r.waiting,
+        observationCount: r.exposures.length,
+        open: r.requirements.filter(
+          (key) => !r.passed.includes(key) && !r.conflicts.includes(key) && !r.refuted.includes(key)
+        ),
+        supported: r.passed.filter((id) => !r.conflicts.includes(id)),
+        disputed: r.conflicts,
+      })),
+      rechecks: [],
+    }
+  }
+}

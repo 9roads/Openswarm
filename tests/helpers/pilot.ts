@@ -28,6 +28,8 @@ class Repository extends WalgitService {
   refs = new Map<string, string>()
   snapshots = new Map<string, Admission>()
   unavailable = false
+  incompleteAt?: string
+  afterAuditSnapshot?: (repo: string) => Promise<void>
   gap?: number[]
   events: GitEvent[] = []
   audited = false
@@ -37,7 +39,7 @@ class Repository extends WalgitService {
   onSnapshot?: () => Promise<void>
   override async request<T>(path: string, input: Record<string, unknown>): Promise<T> {
     if (path === '/_events/notify') {
-      const match = String(input.key).match(/^repos\/(test\/[a-z]+)\/manifest\.pb$/)
+      const match = String(input.key).match(/^repos\/(test\/[a-z-]+)\/manifest\.pb$/)
       if (!match) throw new Error('Invalid manifest key')
       if (this.paused === match[1]) throw new Error('Simulated bridge outage')
       return [{ repo: match[1], gap: this.gap }] as T
@@ -50,6 +52,13 @@ class Repository extends WalgitService {
     }
     if (path === '/_swarm/audit') {
       this.audited = true
+      if (this.unavailable) throw new Error('Simulated read timeout')
+      const names = input.check as string[]
+      const checked = []
+      for (const name of names) {
+        if (this.incompleteAt === prefix + name) break
+        checked.push({ name, oid: this.refs.get(prefix + name) ?? null })
+      }
       const refs = [...this.refs]
         .filter(([key]) => key.startsWith(prefix))
         .map(([key, oid]) => ({ name: key.slice(prefix.length), oid }))
@@ -57,7 +66,16 @@ class Repository extends WalgitService {
         .sort((a, b) => a.name.localeCompare(b.name))
         .slice(0, 100)
       const events = this.events.filter((e) => e.repo === input.repo)
-      return { events, refs, through: 20, head: 20, ...this.auditPage } as T
+      await this.afterAuditSnapshot?.(String(input.repo))
+      return {
+        repo: input.repo,
+        checked,
+        events,
+        refs,
+        through: 20,
+        head: 20,
+        ...this.auditPage,
+      } as T
     }
     if (path === '/_swarm/maintain') return { checkpoint: null } as T
     if (path === '/_swarm/snapshot') {

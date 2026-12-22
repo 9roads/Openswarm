@@ -52,6 +52,7 @@ export default class ModerationService {
         .table('moderation_events')
         .insert({ mission, actor: actor.owner, action, oid, owner, reason })
         .returning('id')
+      await m.reconsider(trx, owner !== undefined ? { owner } : [oid!])
       // Never publish the moderation reason, the subject's handle or restricted OID.
       await m.emit(trx, 'policy_changed', String(event.id))
       return { id: event.id, action }

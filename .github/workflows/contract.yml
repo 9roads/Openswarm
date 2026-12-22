@@ -17,6 +17,8 @@ jobs:
       COMPOSE_PROJECT_NAME: openswarm-check-ci
       SWARM_APP_URL: http://app:3333
       SWARM_RESEARCH: 'true'
+      SWARM_BEYOND_NEPTUNE: 'true'
+      SWARM_BEYOND_SHARING: 'true'
       SWARM_LFS_WRITES: 'true'
     steps:
       - uses: actions/checkout@v6
@@ -62,6 +64,7 @@ jobs:
         run: |
           python3 -m pip install --only-binary=:all: -r scripts/neptune/requirements.txt
           node --test scripts/neptune/bench.test.mjs scripts/research/worker.test.mjs
+          python3 -m unittest discover -s scripts/beyond-neptune -v
       - name: Share, reproduce and recover research files from independent checkouts
         run: node scripts/check_research.mjs
       - name: Restore a backup and repair projections in an isolated database

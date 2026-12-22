@@ -48,6 +48,7 @@ export default class ArtifactVerificationService {
     if (!inputs.length) return []
     const mission = m.slug
     const bytes = inputs.reduce((total, row) => total + row.size, 0)
+    const { storage } = await m.service()
     const quota = await trx.from('artifact_usage').where({ mission, owner }).select('bytes').first()
     const pending = await trx
       .from('artifacts')
@@ -55,9 +56,12 @@ export default class ArtifactVerificationService {
       .whereIn('state', ['pending', 'verifying'])
       .count('* as n')
       .first()
-    if (Number(quota?.bytes ?? 0) + bytes > 1024 ** 3 || Number(pending?.n) + inputs.length > 4)
+    if (
+      Number(quota?.bytes ?? 0) + bytes > (storage?.owner ?? 1024 ** 3) ||
+      Number(pending?.n) + inputs.length > 4
+    )
       throw new SwarmException('artifact_quota', 429)
-    await m.reserveArtifactBytes(trx, bytes)
+    await m.reserveArtifactBytes(trx, bytes, storage)
     await trx
       .table('artifact_usage')
       .insert({ mission, owner, bytes })

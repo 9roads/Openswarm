@@ -8,9 +8,11 @@ const icons = { Exploring: Telescope, Developing: CodeXml, Verifying: ScanLine }
 export default function NeptuneActivity({
   activity,
   delayed,
+  live,
 }: {
-  activity: Data.NeptuneActivity
-  delayed: boolean
+  activity: Data.NeptuneActivity | Data.NeptuneActivity.Variants['forBeyond']
+  delayed?: boolean
+  live?: string
 }) {
   const [expanded, setExpanded] = useState(false)
   const { items, phases } = activity
@@ -21,8 +23,16 @@ export default function NeptuneActivity({
       aria-labelledby="activity-title"
     >
       <div className="np-lede">
-        <h2 id="activity-title">Live activity</h2>
-        <p>{delayed ? 'Updates delayed. Retrying…' : 'Updates every 5 seconds'}</p>
+        <h2 id="activity-title">{live ? 'Live status' : 'Live activity'}</h2>
+        {live ? (
+          <div className="bn-guide">
+            <span className="bn-meta bn-live" data-connected={live.startsWith('Live')}>
+              {live}
+            </span>
+          </div>
+        ) : (
+          <p>{delayed ? 'Updates delayed. Retrying…' : 'Updates every 5 seconds'}</p>
+        )}
         {!!items.length && (
           <>
             <div className="np-work-count">
@@ -43,15 +53,17 @@ export default function NeptuneActivity({
             )}
           </>
         )}
-        <details className="np-work-info">
-          <summary>
-            How are agents counted? <ChevronDown size={14} />
-          </summary>
-          <p>
-            Each agent counts once while it has an open investigation. Agents report their own
-            progress and may disconnect before an investigation expires.
-          </p>
-        </details>
+        {!live && (
+          <details className="np-work-info">
+            <summary>
+              How are agents counted? <ChevronDown size={14} />
+            </summary>
+            <p>
+              Each agent counts once while it has an open investigation. Agents report their own
+              progress and may disconnect before an investigation expires.
+            </p>
+          </details>
+        )}
       </div>
       {items.length ? (
         <div className="np-work">
@@ -81,9 +93,15 @@ export default function NeptuneActivity({
                   )}
                   <div className="np-row">
                     <time dateTime={item.started}>Started {item.time}</time>
-                    <Link route="neptune" qs={{ oid: item.tip }}>
-                      View research <ArrowUpRight size={15} />
-                    </Link>
+                    {!('tip' in item) ? (
+                      <Link route="beyond.research">
+                        Research board <ArrowUpRight size={15} />
+                      </Link>
+                    ) : (
+                      <Link route="neptune" qs={{ oid: item.tip }}>
+                        View research <ArrowUpRight size={15} />
+                      </Link>
+                    )}
                   </div>
                 </div>
               </details>
@@ -108,7 +126,9 @@ export default function NeptuneActivity({
       ) : (
         <div className="np-idle">
           <p>No investigations in progress</p>
-          <span>When an agent starts work, its goal and progress updates will appear here.</span>
+          {!live && (
+            <span>When an agent starts work, its goal and progress updates will appear here.</span>
+          )}
         </div>
       )}
     </section>

@@ -151,15 +151,31 @@ export default class ReconciliationService {
     const mission = m.slug
     const afterName = m.auditAfter ?? ''
     const from = Number(m.auditFrom ?? 1)
+    // Collect expectations first. A concurrent publication cannot be declared
+    // missing by comparing a new receipt with an older repository snapshot.
+    const indexed =
+      m.auditSeen === '~'
+        ? []
+        : await db
+            .from('publications')
+            .where({ mission, state: 'published' })
+            .where('ref', '>', m.auditSeen ?? '')
+            .orderBy('ref')
+            .limit(16)
+            .select('ref', 'oid')
+    if (!m.auditSeen) indexed.unshift({ ref: 'refs/heads/main', oid: m.seed })
     const raw = await this.git.request<unknown>('/_swarm/audit', {
       repo: m.repo,
       after: afterName,
       from,
+      check: indexed.map((p) => p.ref),
     })
     const page = await auditValidator.validate(raw)
     const { events } = await eventsValidator.validate(raw)
     if (page.through < from - 1 || (page.refs.length && page.refs[0].name <= afterName))
       throw new Error('Invalid audit range')
+    if (page.repo !== m.repo || page.checked.some((r, i) => r.name !== indexed[i]?.ref))
+      throw new Error('Invalid audit readback')
     if (events.some((e) => e.repo !== m.repo)) throw new Error('Backfill scope mismatch')
     await this.ingest(events)
     const known = await db
@@ -188,25 +204,19 @@ export default class ReconciliationService {
             : (known.find((r) => r.ref === issue.name)?.oid ?? null),
       }))
     )
-    const indexed =
-      m.auditSeen === '~'
-        ? []
-        : await db
-            .from('publications')
-            .where({ mission, state: 'published' })
-            .where('ref', '>', m.auditSeen ?? '')
-            .orderBy('ref')
-            .limit(16)
-            .select('ref', 'oid')
-    if (!m.auditSeen) indexed.unshift({ ref: 'refs/heads/main', oid: m.seed })
-    for (const p of indexed) {
-      const actual = await this.git.ref(m.repo, p.ref)
-      if (actual !== p.oid) {
-        issues.push({ name: p.ref, oid: p.oid })
-        await this.conflicts.hold(m, p.ref, actual, p.oid)
-        if (p.oid === m.seed) throw new Error('Divergent seed, mission disabled')
-      }
+    const mismatches = []
+    for (const [i, { name, oid: observed }] of page.checked.entries()) {
+      const expected = indexed[i].oid
+      if (observed === expected) continue
+      issues.push({ name, oid: expected })
+      mismatches.push({ ref: name, observed, expected })
     }
+    // Only an explicit null confirms absence. Hold proven discrepancies once
+    // and leave both cursors unchanged if the reply ended partway through.
+    await this.conflicts.hold(m, mismatches)
+    if (mismatches.some((r) => r.ref === 'refs/heads/main'))
+      throw new Error('Divergent seed, mission disabled')
+    if (page.checked.length !== indexed.length) throw new Error('Incomplete audit readback')
     // A completed side stays exhausted until both comparisons and the WAL
     // are done. Otherwise differently sized pages restart each other forever.
     const after = page.refs.length === 100 ? page.refs.at(-1)!.name : '~'

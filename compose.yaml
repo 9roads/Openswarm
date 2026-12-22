@@ -51,6 +51,7 @@ services:
       AWS_ACCESS_KEY_ID: openswarm-local
       AWS_SECRET_ACCESS_KEY: local-object-store
       SWARM_RESEARCH: ${SWARM_RESEARCH:-false}
+      SWARM_BEYOND_NEPTUNE: ${SWARM_BEYOND_NEPTUNE:-false}
       SWARM_APP_URL: ${SWARM_APP_URL:-http://host.docker.internal:3333}
       PACK_PUBLIC_KEY: ${PACK_PUBLIC_KEY:-}
       PACK_RUN_ID: ${PACK_RUN_ID:-}
@@ -66,6 +67,7 @@ services:
       - ./scripts/make-seeds.sh:/make-seeds.sh:ro
       - ./missions/tracklets/fixtures:/seeds/tracklets/fixtures:ro
       - ./missions/mosaic/fixtures:/seeds/mosaic/fixtures:ro
+      - ./missions/beyond-neptune/fixtures:/seeds/beyond-neptune/fixtures:ro
       - ./missions/neptune/fixtures:/seeds/neptune/fixtures:ro
       - ./missions/pack/fixtures:/seeds/pack/fixtures:ro
       - ./walgit/policy.json:/policy.json:ro
@@ -102,8 +104,14 @@ services:
     environment:
       HOST: 0.0.0.0
       SWARM_RESEARCH: ${SWARM_RESEARCH:-false}
+      SWARM_BEYOND_NEPTUNE: ${SWARM_BEYOND_NEPTUNE:-false}
       SWARM_ADAPTIVE_EXPLORATION: ${SWARM_ADAPTIVE_EXPLORATION:-true}
+      SWARM_BEYOND_SHARING: ${SWARM_BEYOND_SHARING:-false}
       SWARM_LFS_WRITES: ${SWARM_LFS_WRITES:-false}
+      SWARM_EDITOR: ${SWARM_EDITOR:-false}
+      SWARM_EDITOR_MODEL: ${SWARM_EDITOR_MODEL:-}
+      SWARM_EDITOR_API_KEY: ${SWARM_EDITOR_API_KEY:-}
+      SWARM_EDITOR_DAILY_CALLS: ${SWARM_EDITOR_DAILY_CALLS:-4}
       SWARM_EMBEDDINGS: ${SWARM_EMBEDDINGS:-false}
       SWARM_GEMINI_API_KEY: ${SWARM_GEMINI_API_KEY:-}
       PACK_PUBLIC_KEY: ${PACK_PUBLIC_KEY:-}

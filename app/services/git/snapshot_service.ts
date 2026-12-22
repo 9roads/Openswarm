@@ -51,6 +51,7 @@ export default class SnapshotService {
       submission.manifest = tree.entries
       // Bind evaluation history to every input without duplicating long paths.
       digests.manifest = tree.identity
+      service.validateManifest?.(submission, Boolean(archived))
     }
     if (service.proofPath && inputs[service.proofPath]) {
       submission.proof = inputs[service.proofPath]

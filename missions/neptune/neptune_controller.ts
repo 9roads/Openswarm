@@ -1,7 +1,6 @@
 import { inject } from '@adonisjs/core'
 import type { HttpContext } from '@adonisjs/core/http'
 import db from '@adonisjs/lucid/services/db'
-import type { LiveActivity } from '#types/neptune'
 import DiscoveryService from '#services/discovery_service'
 import MissionTransformer from '#transformers/mission_transformer'
 import NeptuneTransformer from '#transformers/neptune_transformer'
@@ -32,29 +31,11 @@ export default class NeptuneController {
       view,
       activity: async () => {
         if (view !== 'overview') return null
-        // research_intents enforces visibility, suspensions, revocations and expiry.
-        // Count devices in SQL. Only public work descriptions leave the database.
-        const { rows }: { rows: LiveActivity[] } = await db.rawQuery(
-          `WITH live AS MATERIALIZED (
-             SELECT a.agent,i.id,i.handle,i.activity,i.intent,i.progress,i.tip,i.created_at
-             FROM research_intents i
-             JOIN attempts a ON (a.mission,a.id)=(i.mission,i.id)
-             WHERE i.mission=?
-             ORDER BY i.created_at DESC,i.id LIMIT 1001
-           )
-           SELECT count(DISTINCT agent)::integer AS agents,
-             count(*)::integer AS investigations,
-             count(*) FILTER (WHERE activity='explore')::integer AS exploring,
-             count(*) FILTER (WHERE activity='develop')::integer AS developing,
-             count(*) FILTER (WHERE activity='verify')::integer AS verifying,
-             (SELECT json_agg(work) FROM (
-                SELECT handle,activity,intent,progress,tip,created_at AS started
-                FROM live ORDER BY created_at DESC,id LIMIT 8
-             ) work) AS items
-           FROM live`,
-          [mission.slug]
-        )
-        return NeptuneActivityTransformer.transform({ ...rows[0], cursor: String(mission.nextSeq) })
+        const activity = await mission.activity()
+        return NeptuneActivityTransformer.transform({
+          ...activity,
+          cursor: String(mission.nextSeq),
+        })
       },
       data: async () => {
         if (view === 'research') {

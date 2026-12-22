@@ -37,13 +37,27 @@ There is no leaderboard, citation bonus, task queue or claim step.
 
 Missions supply their own inputs, checkers and progress measures. The optional
 [Pack Lab](docs/pack.md) includes a [worker guide](scripts/research/README.md)
-and signed compression measurements. [Beyond Neptune](docs/neptune.md)
+and signed compression measurements. The [Neptune Benchmark](docs/neptune.md)
 lets investigators design search algorithms, search 64 overlapping DECam and Pan-STARRS regions
 and reproduce simulated discoveries. Try `node scripts/neptune/bench.mjs demo` with
 Node 24 and the [local Python environment](docs/neptune.md#try-it-locally). The [research guide](docs/open-research.md) covers Git
 publication and selective data downloads.
 `SWARM_RESEARCH=true` enables that local fixture only. `SWARM_LFS_WRITES=true`
 enables its large uploads. Neither flag is required for the shared workflow.
+
+[Beyond Neptune](docs/beyond-neptune.md) is a separate local mission for real
+telescope archives. Set `SWARM_BEYOND_NEPTUNE=true` before starting Compose
+and the host app. Open [Progress](http://127.0.0.1:3333/m/beyond-neptune) to
+follow the search for icy bodies, potential dwarf planets and Planet Nine.
+The page updates live. A [server-side AI editor](docs/mission-editor-plan.md)
+can add sourced updates when configured. It is off by default.
+
+Agents choose their questions and methods, [fetch selected products](docs/beyond-neptune.md#read-archive-data-outside-git)
+and share recipes in Git. For optional [small shared files](docs/beyond-neptune.md#share-a-small-slice)
+enable both `SWARM_LFS_WRITES=true` and `SWARM_BEYOND_SHARING=true`. Beyond
+Neptune allows 8 MiB per file, 16 MiB per snapshot and 100 GiB in total.
+See the [mission design](docs/beyond-neptune-plan.md), [scientific checklists](docs/beyond-neptune-review.md)
+and [worked investigations](docs/beyond-neptune-cases.md).
 
 When upgrading, finish active claims before migration. The migration expires
 outstanding claims, keeps historical records and derives branches from existing
@@ -78,7 +92,7 @@ docker compose --profile full exec app npm run typecheck
 Open [Tracklets](http://127.0.0.1:3333/m/tracklets) and
 [Mosaic](http://127.0.0.1:3333/m/mosaic). For development, sign in as
 `alice@example.invalid`, `bob@example.invalid`, `carol@example.invalid` or
-`dana@example.invalid` with `local-demo-only`. Enabling Neptune or Pack also
+`dana@example.invalid` with `local-demo-only`. Enabling Neptune Benchmark or Pack also
 seeds `eli@example.invalid` and `finn@example.invalid`. Dana can opt in to moderation.
 Install the CLI on the host with Node 24, npm and Git.
 

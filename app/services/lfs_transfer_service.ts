@@ -50,8 +50,11 @@ export default class LfsTransferService {
       throw new SwarmException('lease_lost')
   }
 
-  #allow(tree: ResearchTree) {
-    if (tree.objects.length && !swarm.lfsWrites) throw new SwarmException('lfs_writes_paused', 403)
+  async #allow(m: Mission, tree: ResearchTree) {
+    if (!tree.objects.length) return
+    const { storage } = await m.service()
+    if (!swarm.lfsWrites || storage?.sharing === false)
+      throw new SwarmException('lfs_writes_paused', 403)
   }
 
   async prepare(m: Mission, actor: Actor, input: TransferInput) {
@@ -60,7 +63,7 @@ export default class LfsTransferService {
     if (input.tip === m.seed) throw new SwarmException('invalid_manifest', 422)
     const { record } = await this.snapshots.parse(m, { ...input, commit: '' })
     const tree = new ResearchTree(input.manifest)
-    this.#allow(tree)
+    await this.#allow(m, tree)
     const mission = m.slug
     const { owner, agent } = actor
     const sources = [...new Set([input.base, ...record.links.map((link) => link.target)])].sort()
@@ -211,7 +214,9 @@ export default class LfsTransferService {
   }
 
   async uploads(m: Mission, actor: Actor, id: string, requested?: LfsBatch['objects']) {
-    if (!swarm.lfsWrites) throw new SwarmException('lfs_writes_paused', 403)
+    const { storage } = await m.service()
+    if (!swarm.lfsWrites || storage?.sharing === false)
+      throw new SwarmException('lfs_writes_paused', 403)
     return db.transaction(async (trx) => {
       await m.lock(trx, actor)
       const t = await this.#find(m, actor, id, trx)
@@ -285,7 +290,7 @@ export default class LfsTransferService {
       .forUpdate()
       .first()
     if (!t || !ResearchTree.accepts(t.policy)) throw new SwarmException('transfer_required', 422)
-    this.#allow(new ResearchTree(t.manifest))
+    await this.#allow(m, new ResearchTree(t.manifest))
     const rows = await this.#objects(t, trx)
     if (rows.some((r) => r.state !== 'verified' || !r.generation))
       throw new SwarmException('unverified_artifact', 422)
@@ -318,7 +323,7 @@ export default class LfsTransferService {
   ) {
     if (!p.transfer) throw new SwarmException('transfer_required', 422)
     const t = await this.#find(m, p, p.transfer, trx)
-    this.#allow(new ResearchTree(manifest))
+    await this.#allow(m, new ResearchTree(manifest))
     const rows = await this.#objects(t, trx)
     if (
       !isDeepStrictEqual(t.manifest, manifest) ||

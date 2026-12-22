@@ -22,6 +22,7 @@ export default class CoordinationService {
     const mission = m.slug
     const service = await m.service()
     const activity = input.activity ?? 'develop'
+    if (service.explicitScope && !input.scope) throw new SwarmException('scope_required', 422)
     if (input.scope) {
       if (!service.scopes.includes(input.scope)) throw new SwarmException('unknown_scope', 422)
     }

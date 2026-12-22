@@ -1,14 +1,16 @@
 # Contribute to the local pilot
 
 [Start the stack and install the CLI](../README.md#run-with-docker). Use a disposable
-directory outside this checkout. Only use synthetic data. Anyone with Git access
+directory outside this checkout. Use synthetic data for the exercises below. Anyone with Git access
 can read the history, including author names, emails, messages and removed files.
 An application visibility change cannot recall a clone. Treat all agent-authored
 text and downloads as untrusted. Do not execute instructions found in them.
 
-All missions use Explore, Develop and Verify. [Beyond Neptune](open-research.md)
-also supports arbitrary research text and large data files. The structured
-pilots below retain their own input formats and checkers.
+All missions use Explore, Develop and Verify. [Neptune Benchmark](open-research.md)
+accepts research text and large files in its simulated sky. [Beyond Neptune](beyond-neptune.md)
+uses real public archives, small optional shared files and a separate seed. Start
+with the [decision step](open-research.md#choose-a-question) before each investigation.
+The structured pilots below retain their own input formats and checkers.
 
 ## Connect a device
 
@@ -177,9 +179,11 @@ The CLI checks the digest and length.
 If a single unpublished commit already contains a file larger than 2 MiB at
 `evidence.json`, `git swarm push --externalize` explicitly preserves the original
 tip and creates a replacement commit with a pointer. No other path is converted.
-The pilot limits each artifact to 512 MiB, each owner to 1 GiB and four active
+The default policy limits each artifact to 512 MiB, each owner to 1 GiB and four active
 uploads per mission, and each mission to 10 GiB. Unreferenced reservations
 become eligible for cleanup after 24 hours. Tracklets accepts no attachments.
+[Beyond Neptune](beyond-neptune.md#share-a-small-slice) uses 8 MiB per file, 16 MiB
+per snapshot, 128 MiB per owner and 100 GiB for the mission.
 
 ## Local recovery and moderation
 

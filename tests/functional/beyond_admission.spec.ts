@@ -1,0 +1,330 @@
+import { test } from '@japa/runner'
+import BeyondPilot, {
+  other,
+  position,
+  repeat,
+  sample,
+  sky,
+  survey,
+  timing,
+  track,
+} from '#tests/helpers/beyond'
+import type { Claim } from '#types/beyond_neptune'
+
+const recovery: Claim = {
+  ...track,
+  conclusion: 'recovery',
+  parameters: { ...track.parameters, match: 'known' },
+}
+
+test.group('Beyond Neptune measurement admission', (group) => {
+  group.each.setup(async ({ context }) => {
+    context.beyond = new BeyondPilot(context.client)
+    return context.beyond.setup()
+  })
+
+  test('an exact repeat cannot use a different receipt with identical inputs as its base', async ({
+    beyond: f,
+  }) => {
+    const { token } = await f.user()
+    const peer = await f.user('peer')
+    const work = { inputs: [sample], observation: sky }
+    const base = await f.submit(token, work)
+    const target = await f.submit(token, work)
+    const data = await f.grantResearch(peer.token, {
+      ...work,
+      base,
+      kind: 'verification',
+      metadata: repeat,
+      links: [{ target, relation: 'verifies', why: 'Repeat the exact measurement.' }],
+    })
+    const response = await f.admit(data)
+    response.assertStatus(422)
+    response.assertBodyContains({ error: 'verify_exact_base' })
+  })
+
+  test('a direct candidate cannot rely on {reason}')
+    .with([
+      { reason: 'a method note', work: { summary: 'Software for comparing two images.' } },
+      { reason: 'an input recipe without a detection', work: { inputs: [sample] } },
+      {
+        reason: 'a measured upper limit',
+        work: {
+          inputs: [sample],
+          observation: {
+            ...sky,
+            measurements: [
+              {
+                ...timing,
+                kind: 'upper-limit' as const,
+                exposure: sample.exposure!,
+                inputs: [sample.id],
+                coverage: 1,
+                depth: 24,
+                unit: 'mag',
+                exclusions: 'None',
+              },
+            ],
+          },
+        },
+      },
+      {
+        reason: 'another subject',
+        work: {
+          observation: { ...sky, target: 'Different track' },
+          inputs: [sample],
+        },
+      },
+      {
+        reason: 'a different body with the same label',
+        work: {
+          observation: sky,
+          inputs: [sample],
+          claim: { ...track, parameters: { ...track.parameters, body: 'two' } },
+        },
+      },
+    ])
+    .run(async ({ beyond: f, assert }, { work }) => {
+      const { token } = await f.user()
+      const source = await f.submit(token, work)
+      const response = await f.admit(await f.grantResearch(token, f.candidate(source)))
+      response.assertStatus(422)
+      response.assertBodyContains({ error: 'missing_detection' })
+      const page = await f.page()
+      assert.equal(page.objectives[2].value, '0')
+    })
+
+  test('a suspended measurement cannot open a direct candidate', async ({ beyond: f }) => {
+    const { token } = await f.user()
+    const source = await f.user('observer')
+    const moderator = await f.user('moderator', true)
+    const target = await f.submit(source.token, { inputs: [sample], observation: sky })
+    const data = await f.grantResearch(token, f.candidate(target))
+    await f.moderate(moderator.token, 'suspend', { handle: 'observer' })
+    const response = await f.admit(data)
+    response.assertStatus(422)
+    response.assertBodyContains({ error: 'missing_detection' })
+  })
+
+  test('the candidate headline depends on a visible linked detection', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const moderator = await f.user('moderator', true)
+    const oid = await f.submit(token, { inputs: [sample], observation: sky })
+    await f.submit(token, f.candidate(oid))
+    const headline = async () => {
+      const page = await f.page()
+      return page.objectives[2].value
+    }
+    assert.equal(await headline(), '1')
+    await f.moderate(moderator.token, 'restrict', { oid })
+    assert.equal(await headline(), '0')
+    await f.moderate(moderator.token, 'restore', { oid })
+    assert.equal(await headline(), '1')
+  })
+
+  test('an unrelated sky location cannot establish a known recovery or retire a new body', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const peer = await f.user('peer')
+    await f.support(token, peer.token, track)
+    const oid = await f.openClaim(token, recovery)
+    const work = f.finding(oid, recovery, 'M7')
+    Object.assign(work.observation!.measurements[0], { ra: 223, dec: -14 })
+    const response = await f.admit(await f.grantResearch(token, work))
+    response.assertStatus(422)
+    response.assertBodyContains({ error: 'missing_independent_visit' })
+    const page = await f.page()
+    assert.equal(page.objectives[0].value, '1')
+  })
+
+  test('a recovery requires a prediction frozen before the visit', async ({ beyond: f }) => {
+    const { token } = await f.user()
+    const id = await f.submit(token, { claim: recovery, inputs: [sample], observation: sky })
+    const data = await f.grantResearch(token, f.finding(id, recovery, 'M7'))
+    const response = await f.admit(data)
+    response.assertStatus(422)
+    response.assertBodyContains({ error: 'missing_independent_visit' })
+  })
+
+  test('the predicted visit must have the same {property}')
+    .with([
+      { property: 'exposure', patch: { exposure: 'visit-3' } },
+      { property: 'observatory', patch: { observatory: 'F51' } },
+      { property: 'band', patch: { band: 'i' } },
+      { property: 'duration', patch: { durationSeconds: 30 } },
+      { property: 'reference frame', patch: { frame: 'J2000' } },
+    ])
+    .run(async ({ beyond: f }, { patch }) => {
+      const { token } = await f.user()
+      const id = await f.openClaim(token, track)
+      const work = f.finding(id, track, 'M7')
+      Object.assign(work.observation!.measurements[0], patch)
+      if (patch.exposure) work.inputs = [{ ...other, exposure: patch.exposure }]
+      const response = await f.admit(await f.grantResearch(token, work))
+      response.assertStatus(422)
+      response.assertBodyContains({ error: 'missing_independent_visit' })
+    })
+
+  test('the held-out visit can document a missed prediction', async ({ beyond: f }) => {
+    const { token } = await f.user()
+    const id = await f.openClaim(token, recovery)
+    const work = f.finding(id, recovery, 'M7', 'challenges')
+    Object.assign(work.observation!.measurements[0], { ra: 43.02, observatory: 'w84' })
+    await f.submit(token, work)
+  })
+
+  test('participant exposure credit for {description}')
+    .with([
+      {
+        description: 'the same site in different case',
+        observatory: 'w84',
+        input: sample,
+        count: 1,
+      },
+      {
+        description: 'the same visit in different case',
+        observatory: 'W84',
+        input: { ...sample, exposure: 'VISIT-1' },
+        count: 1,
+      },
+      { description: 'another visit at the same site', observatory: 'W84', input: other, count: 2 },
+      {
+        description: 'a separate site with a shared exposure label',
+        observatory: 'F51',
+        input: { ...other, exposure: sample.exposure },
+        count: 2,
+      },
+    ])
+    .run(async ({ beyond: f, assert }, { observatory, input, count }) => {
+      const { token } = await f.user()
+      await f.submit(token, { inputs: [sample], observation: sky })
+      await f.submit(token, {
+        inputs: [input],
+        observation: {
+          ...sky,
+          measurements: [
+            { ...position, observatory, exposure: input.exposure!, inputs: [input.id] },
+          ],
+        },
+      })
+      const board = await f.board(token)
+      assert.equal(board.research.progress.objectives.exposures, count)
+    })
+
+  test('a second observatory cannot reuse {description} for the same exposure')
+    .with([
+      { description: 'the same image', alias: sample },
+      { description: 'the same bytes under a new ID', alias: { ...sample, id: 'alias' } },
+    ])
+    .run(async ({ beyond: f }, { alias }) => {
+      const { token } = await f.user()
+      const { prepared } = await f.prepare(
+        token,
+        {
+          inputs: alias.id === sample.id ? [sample] : [sample, alias],
+          observation: {
+            ...sky,
+            measurements: [position, { ...position, observatory: 'F51', inputs: [alias.id] }],
+          },
+        },
+        422
+      )
+      prepared.assertBodyContains({ error: 'duplicate_exposure' })
+    })
+
+  test('one report can use distinct images with the same local number at two sites', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    await f.submit(token, {
+      inputs: [sample, { ...other, exposure: sample.exposure }],
+      observation: {
+        ...sky,
+        measurements: [position, { ...position, observatory: 'F51', inputs: [other.id] }],
+      },
+    })
+    const board = await f.board(token)
+    assert.equal(board.research.progress.objectives.exposures, 2)
+  })
+
+  test('one observation cannot list the same visit twice with different case', async ({
+    beyond: f,
+  }) => {
+    const { token } = await f.user()
+    const { prepared } = await f.prepare(
+      token,
+      {
+        inputs: [sample, { ...other, exposure: 'VISIT-1' }],
+        observation: {
+          ...sky,
+          measurements: [position, { ...position, exposure: 'VISIT-1', inputs: [other.id] }],
+        },
+      },
+      422
+    )
+    prepared.assertBodyContains({ error: 'duplicate_exposure' })
+  })
+
+  test('a search limit cannot declare {reason}')
+    .with([
+      { reason: 'a reversed interval', patch: { end: '2019-12-01' } },
+      { reason: 'more recoveries than usable visits', patch: { usable: 79 } },
+      { reason: 'more usable visits than the full sample', patch: { usable: 101 } },
+      { reason: 'an inconsistent unweighted fraction', patch: { efficiency: 0.9 } },
+      {
+        reason: 'nonzero weighted efficiency without recoveries',
+        patch: { recovered: 0, weighting: 'Area' },
+      },
+    ])
+    .run(async ({ beyond: f }, { patch }) => {
+      const { token } = await f.user()
+      const { prepared } = await f.prepare(
+        token,
+        {
+          inputs: [sample],
+          claim: { ...survey, parameters: { ...survey.parameters, ...patch } },
+        },
+        422
+      )
+      prepared.assertBodyContains({ error: 'invalid_search_limit' })
+    })
+
+  test('even a weighted search needs a positive denominator', async ({ beyond: f }) => {
+    const { token } = await f.user()
+    await f.prepare(
+      token,
+      {
+        inputs: [sample],
+        claim: {
+          ...survey,
+          parameters: {
+            ...survey.parameters,
+            weighting: 'Area',
+            recovered: 0,
+            usable: 0,
+            efficiency: 0,
+            denominator: 0,
+          },
+        },
+      },
+      422
+    )
+  })
+
+  test('documented weighting permits a non-uniform recovery fraction', async ({ beyond: f }) => {
+    const { token } = await f.user()
+    await f.prepare(token, {
+      inputs: [sample],
+      claim: {
+        ...survey,
+        parameters: { ...survey.parameters, efficiency: 0.95, weighting: 'Area' },
+      },
+    })
+  })
+})

@@ -201,8 +201,18 @@ export default class PublicationService {
       if (visible) {
         completion = await this.coordination.advance(trx, p, c)
         await service.onPublished(c, trx)
-        await this.#corrections(c, trx)
-        await m.emit(trx, 'published', p.oid, { kind: record.kind, outcome: verdict.outcome })
+        const corrections = await this.#corrections(c, trx)
+        await m.reconsider(trx, [p.oid, ...corrections.map((e) => e.entity)], service)
+        await m.emitMany(trx, [
+          ...corrections,
+          {
+            type: 'published',
+            entity: p.oid,
+            data: { kind: record.kind, outcome: verdict.outcome },
+          },
+        ])
+      } else {
+        await service.progress?.reconsider?.(mission, [p.oid], trx)
       }
       const receipt = {
         id,
@@ -235,12 +245,9 @@ export default class PublicationService {
     const disputed = c.record.links
       .filter((l) => ['corrects', 'refutes'].includes(l.relation))
       .map((l) => l.target)
-    if (!disputed.length) return
+    if (!disputed.length) return []
     const targets = [...new Set(disputed)]
     await this.moderation.dispute(c, trx, targets)
-    await c.mission.emitMany(
-      trx,
-      targets.map((entity) => ({ type: 'disputed', entity, data: { by: c.oid } }))
-    )
+    return targets.map((entity) => ({ type: 'disputed', entity, data: { by: c.oid } }))
   }
 }

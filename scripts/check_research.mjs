@@ -1,4 +1,5 @@
 // Destructive checks run against a disposable local Compose project only.
+import checkBeyond from './research/check_beyond.mjs'
 import { survey } from '../missions/neptune/survey.ts'
 import { readProject, search } from './neptune/runner.mjs'
 import assert from 'node:assert/strict'
@@ -141,15 +142,15 @@ function interruptAdmission(alice, dir, tip) {
 }
 
 class Researcher {
-  constructor(name) {
+  constructor(name, mission = 'neptune') {
     this.name = name
     const token = ace('swarm:token', name)
     assert.ok(token.startsWith('oat_'))
     this.env = { ...baseEnv, SWARM_TOKEN: token }
-    this.root = this.cli(sandbox, 'join', 'neptune', '--dir', name)
+    this.root = this.cli(sandbox, 'join', mission, '--dir', mission + '-' + name)
     assert.equal(
       this.git(this.root.path, 'remote', 'get-url', 'origin'),
-      gitUrl + '/openswarm/neptune.git'
+      gitUrl + '/openswarm/' + mission + '.git'
     )
   }
   git(cwd, ...args) {
@@ -167,7 +168,7 @@ class Researcher {
   cli(cwd, ...args) {
     return JSON.parse(this.git(cwd, 'swarm', ...args, '--json'))
   }
-  start(oid, activity, key = this.cli(this.root.path, 'decide').key) {
+  start(oid, activity, key = this.cli(this.root.path, 'decide').key, scope) {
     return this.cli(
       this.root.path,
       'start',
@@ -177,7 +178,8 @@ class Researcher {
       '--intent',
       'Inspect archive and survey visits',
       '--key',
-      key
+      key,
+      ...(scope ? ['--scope', scope] : [])
     )
   }
   commit(dir, record) {
@@ -592,8 +594,12 @@ try {
   const pending = carol
     .cli(carol.root.path, 'decide')
     .research.openChecks.find((c) => c.source === tip)
-  assert.deepEqual(pending.pending, { finding: next, objection: dispute })
-  const review = carol.start(dispute, 'verify')
+  assert.deepEqual(pending.pending, {
+    finding: next,
+    objection: dispute,
+    scope: parse(child.path, 'swarm.json').scope,
+  })
+  const review = carol.start(dispute, 'verify', undefined, pending.pending.scope)
   const resolution = carol.commit(review.path, {
     kind: 'result',
     summary: 'Checked the endpoints using the published coordinates',
@@ -628,6 +634,8 @@ try {
   console.log(
     'Selected exact LFS bytes in a clean checkout, reused both files, reproduced the observation and restored the graph.'
   )
+  if (process.env.SWARM_BEYOND_NEPTUNE === 'true' && process.env.SWARM_BEYOND_SHARING === 'true')
+    await checkBeyond({ Researcher, sql, ace, api, digest, sandbox, contents, parse })
 } finally {
   rmSync(sandbox, { recursive: true, force: true })
 }

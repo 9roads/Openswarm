@@ -1,11 +1,17 @@
+import EditorialService from '#services/editorial_service'
+import type { LiveActivity } from '#types/neptune'
+import transmit from '@adonisjs/transmit/services/main'
+import { progressChannels } from '../values/progress_channels.js'
+import logger from '@adonisjs/core/services/logger'
 import app from '@adonisjs/core/services/app'
 import db from '@adonisjs/lucid/services/db'
 import { MissionSchema } from '#database/schema'
 import SwarmException from '#exceptions/swarm_exception'
 import { missionServices } from '#start/missions'
-import type { Actor, MissionService, Trx } from '#types/swarm'
+import type { Actor, MissionService, ResearchChange, Trx } from '#types/swarm'
 
 export default class Mission extends MissionSchema {
+  static #notified = new WeakMap<Trx, Set<string>>()
   declare slug: keyof typeof missionServices
 
   static async registered(repos?: string[]) {
@@ -74,14 +80,23 @@ export default class Mission extends MissionSchema {
     )
   }
 
-  async reserveArtifactBytes(trx: Trx, size: number) {
+  async reserveArtifactBytes(trx: Trx, size: number, storage?: MissionService['storage']) {
     const [updated] = await trx
       .from('missions')
       .where('slug', this.slug)
-      .where('artifact_bytes', '<=', 10 * 1024 ** 3 - size)
+      .where('artifact_bytes', '<=', (storage?.mission ?? 10 * 1024 ** 3) - size)
       .update({ artifact_bytes: trx.raw('artifact_bytes + ?', [size]) })
-      .returning('slug')
+      .returning('artifact_bytes')
     if (!updated) throw new SwarmException('artifact_quota', 429)
+    const reserved = Number(updated.artifact_bytes)
+    if (storage && reserved >= storage.alert && reserved - size < storage.alert) {
+      trx.after('commit', () => {
+        logger.warn(
+          { mission: this.slug, reserved, limit: storage.mission },
+          'Research storage reached the alert threshold'
+        )
+      })
+    }
   }
 
   async disable(trx: Trx) {
@@ -124,6 +139,99 @@ export default class Mission extends MissionSchema {
       })
   }
 
+  // research_intents enforces visibility, suspensions, revocations and expiry.
+  // Count devices in SQL. Only public work descriptions leave the database.
+  async activity(trx: Trx | typeof db = db) {
+    const {
+      rows: [activity],
+    }: { rows: LiveActivity[] } = await trx.rawQuery(
+      `
+      WITH live AS MATERIALIZED (
+        SELECT a.agent,i.id,i.handle,i.activity,i.intent,i.progress,i.tip,i.created_at
+        FROM research_intents i JOIN attempts a ON (a.mission,a.id)=(i.mission,i.id)
+        WHERE i.mission=? ORDER BY i.created_at DESC,i.id LIMIT 1001
+      )
+      SELECT count(DISTINCT agent)::int AS agents,count(*)::int AS investigations,
+        count(*) FILTER(WHERE activity='explore')::int AS exploring,
+        count(*) FILTER(WHERE activity='develop')::int AS developing,
+        count(*) FILTER(WHERE activity='verify')::int AS verifying,
+        (SELECT json_agg(work) FROM (
+          SELECT handle,activity,intent,progress,tip,created_at AS started
+          FROM live ORDER BY created_at DESC,id LIMIT 8
+        ) work) AS items
+      FROM live`,
+      [this.slug]
+    )
+    return activity
+  }
+
+  async progressSnapshot(trx: Trx) {
+    const row = await trx
+      .from('missions')
+      .where({ slug: this.slug, enabled: true, seed: this.seed, version: this.version })
+      .select(
+        'next_seq',
+        'edition_revision',
+        trx.raw('statement_timestamp() AS clock'),
+        trx.raw('(SELECT min(expires_at) FROM research_intents WHERE mission=?) AS expires', [
+          this.slug,
+        ])
+      )
+      .first()
+    if (!row || !this.progressChannel) throw new SwarmException('unknown_mission', 404)
+    return {
+      channel: this.progressChannel,
+      research: String(row.next_seq),
+      edition: String(row.edition_revision),
+      expires: row.expires?.toISOString() ?? null,
+      serverTime: row.clock.toISOString(),
+    }
+  }
+
+  async advanceEdition(trx: Trx) {
+    const [row] = await trx
+      .from('missions')
+      .where({ slug: this.slug })
+      .update({ edition_revision: trx.raw('edition_revision+1') })
+      .returning('edition_revision')
+    return row.edition_revision
+  }
+
+  async reconsider(trx: Trx, changed: ResearchChange, current?: MissionService) {
+    const service = current ?? (await this.service())
+    const affected = await service.progress?.reconsider?.(this.slug, changed, trx)
+    if (service.editorial)
+      await EditorialService.withdrawChanged(this, trx, service.editorial, affected ?? null)
+  }
+
+  get progressChannel() {
+    return Object.hasOwn(progressChannels, this.slug)
+      ? progressChannels[this.slug as keyof typeof progressChannels]
+      : undefined
+  }
+
+  notifyProgress(trx: Trx) {
+    const channel = this.progressChannel
+    if (!channel) return
+    const channels = Mission.#notified.get(trx) ?? new Set<string>()
+    if (channels.has(channel)) return
+    channels.add(channel)
+    Mission.#notified.set(trx, channels)
+    // A single transaction can finish an attempt, dispute a source and publish.
+    // The browser only needs an invalidation, never the underlying research.
+    trx.after('commit', () => {
+      const publish = (attempt: number) => {
+        try {
+          transmit.broadcast(channel, { changed: true })
+        } catch {
+          if (attempt < 2) setTimeout(() => publish(attempt + 1), 250 * 2 ** attempt).unref()
+          else logger.warn({ mission: this.slug }, 'Progress notification failed')
+        }
+      }
+      publish(0)
+    })
+  }
+
   async emit(trx: Trx, type: string, entity: string, data: Record<string, unknown> = {}) {
     return this.emitMany(trx, [{ type, entity, data }])
   }
@@ -138,6 +246,7 @@ export default class Mission extends MissionSchema {
       .where('slug', this.slug)
       .update({ next_seq: trx.raw('next_seq + ?', [events.length]) })
       .returning('next_seq')
+    this.notifyProgress(trx)
     const first = BigInt(seq) - BigInt(events.length - 1)
     await trx.table('mission_events').multiInsert(
       events.map(({ type, entity, data }, i) => ({

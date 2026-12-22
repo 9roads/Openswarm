@@ -49,8 +49,8 @@ export default class TrackletsService implements MissionService {
     await trx.from('tracks').where({ mission }).delete()
   }
 
-  projection(mission: string, trx: Trx) {
-    return trx.from('tracks').where({ mission }).orderBy(['dataset', 'detections'])
+  projections(mission: string, trx: Trx) {
+    return [trx.from('tracks').where({ mission }).orderBy(['dataset', 'detections'])]
   }
 
   async projectBatch(contributions: Published[], trx: Trx) {

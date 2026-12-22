@@ -454,6 +454,25 @@ async fn admit(t: &Ticket, payload: &Value) -> Result<(), ApiError> {
     Ok(())
 }
 
+// Read the reverse audit page from the same synchronized view as the forward
+// scan. A missing ref has an explicit null oid. Never infer absence from a gap
+// in the forward page, which has an independent cursor.
+fn audit_checks(view: &walgit_git::RefView, names: &Value) -> Result<Vec<Value>, ApiError> {
+    let names = names
+        .as_array()
+        .filter(|names| names.len() <= 17)
+        .ok_or(ApiError::Forbidden)?;
+    let mut checked = Vec::with_capacity(names.len());
+    for value in names {
+        let name = value.as_str().ok_or(ApiError::Forbidden)?;
+        if name != "refs/heads/main" && !name.strip_prefix("refs/swarm/c/").is_some_and(oid) {
+            return Err(ApiError::Forbidden);
+        }
+        checked.push(json!({"name":name,"oid":view.get(name)}));
+    }
+    Ok(checked)
+}
+
 async fn internal(st: &AppState, req: Request, repos: &str) -> Result<Response, ApiError> {
     let (parts, body) = req.into_parts();
     let path = parts.uri.path();
@@ -540,6 +559,8 @@ async fn internal(st: &AppState, req: Request, repos: &str) -> Result<Response, 
     }
     if path == "/_swarm/audit" {
         let after = data["after"].as_str().unwrap_or("");
+        let view = h.local().ref_view().map_err(git_err)?;
+        let checked = audit_checks(&view, &data["check"])?;
         let refs = h.local().refs_arc().map_err(git_err)?;
         let offset = refs.refs.partition_point(|r| r.name.as_str() <= after);
         let page: Vec<_> = refs
@@ -559,7 +580,7 @@ async fn internal(st: &AppState, req: Request, repos: &str) -> Result<Response, 
             crate::events::refs_from_entries(h.id(), &entries, &mut events);
         }
         return Ok(Json(
-            json!({"refs":page,"events":events,"through":end,"head":manifest.head_seq}),
+            json!({"repo":repo,"checked":checked,"refs":page,"events":events,"through":end,"head":manifest.head_seq}),
         )
         .into_response());
     }
@@ -816,6 +837,28 @@ fn snapshot(
 mod tests {
     use super::*;
     use walgit_git::{Ref, RefSnapshotData, RefView};
+
+    #[test]
+    fn audit_reads_exact_names_and_distinguishes_absence() {
+        let seed = "a".repeat(40);
+        let missing = format!("refs/swarm/c/{}", "b".repeat(40));
+        let view = RefView::new(Arc::new(RefSnapshotData {
+            refs: vec![Ref {
+                name: "refs/heads/main".into(),
+                oid: seed.clone(),
+                peeled: String::new(),
+            }],
+            head_target: "refs/heads/main".into(),
+        }));
+        let names = json!(["refs/heads/main", missing]);
+        let checked = audit_checks(&view, &names).unwrap();
+        assert_eq!(checked[0], json!({"name":"refs/heads/main","oid":seed}));
+        assert_eq!(checked[1], json!({"name":missing,"oid":null}));
+        assert!(audit_checks(&view, &json!([])).unwrap().is_empty());
+        assert!(audit_checks(&view, &json!(["HEAD"])).is_err());
+        assert!(audit_checks(&view, &json!(["refs/swarm/c/short"])).is_err());
+        assert!(audit_checks(&view, &json!(vec!["refs/heads/main"; 18])).is_err());
+    }
 
     #[test]
     fn replay_budget_is_bounded_and_expires() {

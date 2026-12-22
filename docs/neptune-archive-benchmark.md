@@ -1,4 +1,4 @@
-# Beyond Neptune · archive benchmark design
+# Neptune Benchmark · archive design
 
 The [local benchmark](neptune.md) uses real single-epoch images, simulated
 moving sources and a separate prediction exercise drawn from real astrometry.

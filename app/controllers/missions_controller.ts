@@ -5,7 +5,8 @@ import type { MissionInfo } from '#lib/protocol'
 export default class MissionsController {
   async show({ mission }: HttpContext): Promise<MissionInfo> {
     const { slug, seed, repo } = mission
-    const { files, artifactPath, draft, scopes, research, filePolicy } = await mission.service()
+    const { files, artifactPath, draft, scopes, research, filePolicy, storage } =
+      await mission.service()
     return {
       slug,
       seed,
@@ -17,7 +18,7 @@ export default class MissionsController {
       scopes,
       research,
       filePolicy,
-      lfsWrites: filePolicy ? swarm.lfsWrites : undefined,
+      lfsWrites: filePolicy ? swarm.lfsWrites && (storage?.sharing ?? true) : undefined,
     }
   }
 }

@@ -26,6 +26,7 @@ export type EvidenceFile = {
   command: string
 }
 export type Details = Summary & {
+  discovery?: DiscoveryReview
   files?: EvidenceFile[]
   checkout?: string
   nextFiles?: number | null
@@ -73,6 +74,7 @@ export type Activity = {
   expires: string
 }
 export type ResearchProgress = {
+  objectives?: import('#types/beyond_neptune').BeyondTotals
   partial?: boolean
   confirmed: number | null
   candidates: number | null
@@ -92,7 +94,27 @@ export type ExplorationHistory = {
   alternatives: Record<string, string[]>
   backlog: { age: number; untested: number; firstTests: number }[]
 }
+export type DiscoveryReview = {
+  source: string
+  type: string
+  conclusion: string
+  version: number
+  status: string
+  required: string[]
+  supported: string[]
+  awaitingRepeat: string[]
+  contested: string[]
+  refuted: string[]
+  dissent: boolean
+  independentTest: boolean
+  blocked: boolean
+}
 export type OpenChecks = {
+  type?: string
+  conclusion?: string
+  version?: number
+  status?: string
+  awaitingRepeat?: string[]
   observationCount: number
   source: string
   scope: string

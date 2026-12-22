@@ -132,13 +132,15 @@ export default class NeptuneService implements MissionService {
     await trx.from('neptune_matches').where({ mission }).delete()
   }
 
-  projection(mission: string, trx: Trx) {
+  projections(mission: string, trx: Trx) {
     // Reconciliation hints are disposable. Restore compares stable evidence only.
-    return trx
-      .from('neptune_matches')
-      .where({ mission })
-      .select('oid', 'object_id', 'source')
-      .orderBy('oid')
+    return [
+      trx
+        .from('neptune_matches')
+        .where({ mission })
+        .select('oid', 'object_id', 'source')
+        .orderBy('oid'),
+    ]
   }
 
   async onPublished() {

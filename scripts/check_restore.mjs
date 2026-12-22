@@ -133,6 +133,11 @@ try {
   assert.deepEqual(mosaic.changes, [])
   const research = process.env.SWARM_RESEARCH === 'true' ? restore(copy, 'neptune') : null
   if (research) assert.deepEqual(research.changes, [])
+  const beyond =
+    process.env.SWARM_BEYOND_NEPTUNE === 'true' && process.env.SWARM_BEYOND_SHARING === 'true'
+      ? restore(copy, 'beyond-neptune')
+      : null
+  if (beyond) assert.deepEqual(beyond.changes, [])
   const history = () =>
     query(
       copy,
@@ -181,11 +186,21 @@ try {
     assert.deepEqual(restore(copy, 'neptune'), research)
   }
   assert.deepEqual(restore(copy, 'tracklets'), baseline)
+  if (beyond) {
+    query(copy, "DELETE FROM beyond_reports WHERE mission='beyond-neptune'")
+    const drift = restore(copy, 'beyond-neptune', { drift: true })
+    assert.deepEqual(drift.changes, ['ranking'])
+    const fixed = restore(copy, 'beyond-neptune', { apply: true })
+    assert.equal(fixed.applied, true)
+    assert.deepEqual(fixed.after, beyond.before)
+    assert.deepEqual(restore(copy, 'beyond-neptune'), beyond)
+  }
   assert.deepEqual(restore(copy, 'mosaic'), mosaic)
   assert.equal(history(), before)
   console.log(
     'Restored PostgreSQL copy and verified projections, moderation and retention across ' +
-      (research ? 'three missions' : 'both missions')
+      (2 + Number(Boolean(research)) + Number(Boolean(beyond))) +
+      ' missions'
   )
 } finally {
   pg('dropdb', '-U', 'openswarm', copy)

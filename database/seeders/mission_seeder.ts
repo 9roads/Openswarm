@@ -20,6 +20,16 @@ export default class MissionSeeder extends BaseSeeder {
         'diamond',
         'Solve a five by five picture puzzle.',
       ],
+      ...(swarm.beyond
+        ? [
+            [
+              'beyond-neptune',
+              '4135e3a29779aae32954d7ab63ede1d834786d34',
+              'icy-bodies',
+              'Search public telescope archives for worlds beyond Neptune.',
+            ],
+          ]
+        : []),
       ...(swarm.research
         ? [
             [

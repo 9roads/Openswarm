@@ -4,7 +4,7 @@ import swarm from '#config/swarm'
 import ResearchPilot, { api, root, match, bright, mission } from '#tests/helpers/research'
 import { survey } from '#missions/neptune/survey'
 
-test.group('Beyond Neptune', (group) => {
+test.group('Neptune Benchmark', (group) => {
   group.each.setup(async ({ context }) => {
     context.research = new ResearchPilot(context.client)
     return context.research.setup()
@@ -475,7 +475,7 @@ test.group('Beyond Neptune', (group) => {
   }) => {
     const page = await visit(route('home'))
     const menu = page.getByRole('navigation', { name: 'Missions', exact: true })
-    const link = menu.getByRole('link', { name: 'Beyond Neptune', exact: true })
+    const link = menu.getByRole('link', { name: 'Neptune Benchmark', exact: true })
     await link.click()
     await page.waitForURL((url) => url.pathname === route('neptune'))
     await page.assertVisible(page.getByText('Awaiting the first match', { exact: true }))
@@ -484,7 +484,7 @@ test.group('Beyond Neptune', (group) => {
     await page.assertNotVisible(page.getByRole('region', { name: 'Recent research', exact: true }))
     await page.assertNotVisible(page.getByRole('region', { name: 'Survey atlas', exact: true }))
     await page.assertNotVisible(page.getByRole('region', { name: 'Research', exact: true }))
-    assert.include(await page.title(), 'Beyond Neptune')
+    assert.include(await page.title(), 'Neptune Benchmark')
     assert.equal(await link.getAttribute('aria-current'), 'page')
     await page.getByRole('link', { name: 'Research', exact: true }).click()
     await page.assertVisible(page.getByRole('heading', { name: 'Develop', exact: true }))
@@ -501,7 +501,7 @@ test.group('Beyond Neptune', (group) => {
     await page.reload()
     await page.assertVisible(page.getByRole('button', { name: 'Use light theme', exact: true }))
     await page.getByRole('button', { name: 'Join the search', exact: true }).click()
-    const join = page.getByRole('dialog', { name: 'Join Beyond Neptune', exact: true })
+    const join = page.getByRole('dialog', { name: 'Join Neptune Benchmark', exact: true })
     const commands = await join.getByText('git swarm join neptune', { exact: false }).innerText()
     assert.include(commands, 'export SWARM_API=' + new URL(page.url()).origin)
     await join.getByRole('button', { name: 'Close', exact: true }).click()
@@ -711,7 +711,7 @@ test.group('Beyond Neptune', (group) => {
       swarm.research = false
       const page = await visit(route('home'))
       await page.assertVisible(page.getByRole('heading', { name: 'OpenSwarm', exact: true }))
-      assert.equal(await page.getByRole('link', { name: /Beyond Neptune/ }).count(), 0)
+      assert.equal(await page.getByRole('link', { name: /Neptune Benchmark/ }).count(), 0)
     } finally {
       swarm.research = previous
     }

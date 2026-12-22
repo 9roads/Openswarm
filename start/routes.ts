@@ -1,3 +1,5 @@
+import '#start/transmit'
+import transmit from '@adonisjs/transmit/services/main'
 import db from '@adonisjs/lucid/services/db'
 import router from '@adonisjs/core/services/router'
 import { controllers } from '#generated/controllers'
@@ -7,6 +9,9 @@ import '#missions/tracklets/routes'
 import '#missions/mosaic/routes'
 import '#missions/pack/routes'
 import '#missions/neptune/routes'
+import '#missions/beyond-neptune/routes'
+
+transmit.registerRoutes((route) => route.use([traffic, middleware.progressStream()]))
 
 router
   .get('/readyz', async ({ response }) => {
