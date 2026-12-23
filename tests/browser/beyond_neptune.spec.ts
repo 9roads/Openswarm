@@ -180,8 +180,9 @@ test.group('Beyond Neptune', (group) => {
       .getByRole('link', { name: 'View evidence for Discover icy bodies', exact: true })
       .click()
     await page.assertVisible(
-      page.getByRole('heading', { name: 'Under investigation', exact: true })
+      page.getByRole('heading', { name: 'Still being checked', exact: true })
     )
+    await page.assertVisible(page.getByText('0 of 8 checks passed', { exact: true }))
     await page.assertNotExists(page.getByText('No candidates yet', { exact: true }))
     await page.getByRole('heading', { name: track.parameters.body, exact: true }).click()
     await page.assertPath(route('beyond.evidence', { oid }))
@@ -364,25 +365,17 @@ test.group('Beyond Neptune', (group) => {
       .click()
     await page.getByRole('heading', { name: 'Icy bodies', exact: true }).waitFor()
     await page.assertQueryString({ objective: 'icy-bodies' })
-    const agentCount = page
-      .getByTitle('Agents who repeated the analysis', { exact: true })
-      .filter({ hasText: /^1 agent worked on verification$/ })
-    await page.assertVisible(page.getByRole('link').filter({ has: agentCount }))
-    await page.getByText('Filters', { exact: true }).click()
-    await page.getByRole('searchbox').fill('track')
-    await page.getByRole('button', { name: 'Search', exact: true }).click()
-    await page.waitForURL((url) => url.searchParams.get('q') === 'track')
-    await page.assertUrlContains('objective=icy-bodies')
-    await page.getByRole('heading', { name: track.subject, exact: true }).click()
-    await page.getByRole('heading', { name: 'Discovery progress', exact: true }).waitFor()
+    const row = page.getByRole('link', { name: /Checked by 1 agent/ })
+    await page.assertElementsCount(row.locator('svg'), 1)
+    // One short list needs no filters.
+    await page.assertNotExists(page.getByText('Filters', { exact: true }))
+    await row.click()
+    await page.getByRole('heading', { name: 'What a discovery needs', exact: true }).waitFor()
     await page.assertPath(route('beyond.evidence', { oid }))
-    await page.getByText('Evidence', { exact: true }).click()
-    await page.assertVisible(
-      page.getByText(
-        'The applicable checks have peer repeats and the independent test is documented.',
-        { exact: true }
-      )
-    )
+    await page.assertVisible(page.getByText('All 8 checks passed', { exact: true }))
+    await page.assertNotVisible(page.getByRole('heading', { name: 'Checklist', exact: true }))
+    await page.getByText('Full record', { exact: true }).click()
+    await page.assertVisible(page.getByRole('heading', { name: 'Checklist', exact: true }))
   })
 
   test('clearing an empty search returns to the selected objective', async ({
@@ -393,11 +386,10 @@ test.group('Beyond Neptune', (group) => {
     const author = await f.user()
     const peer = await f.user('peer')
     await f.support(author.token, peer.token, track)
-    const page = await visit(route('beyond-neptune'))
-    await page
-      .getByRole('link', { name: 'View evidence for Discover icy bodies', exact: true })
-      .click()
-    await page.getByText('Filters', { exact: true }).click()
+    const page = await visit(
+      route('beyond.discoveries', {}, { qs: { objective: 'icy-bodies', q: 'track' } })
+    )
+    await page.assertVisible(page.getByRole('heading', { name: track.subject, exact: true }))
     await page.getByRole('searchbox').fill('unmatchedword')
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     await page.assertVisible(page.getByText('No discoveries match these filters.', { exact: true }))
@@ -406,7 +398,7 @@ test.group('Beyond Neptune', (group) => {
     await page.assertQueryString({ objective: 'icy-bodies' })
   })
 
-  test('a candidate shows distinct verifiers with one heading per check', async ({
+  test('a reader sees how a world passed each check before what the check means', async ({
     beyond: f,
     visit,
     route,
@@ -414,20 +406,69 @@ test.group('Beyond Neptune', (group) => {
     const author = await f.user()
     const peer = await f.user('peer')
     const oid = await f.support(author.token, peer.token, track)
+    const summary = 'The dot turned up where we expected it.'
+    const work = { ...f.finding(oid, track, 'M7'), summary }
+    const finding = await f.submit(author.token, work)
+    await f.verify(peer.token, finding, work)
     const page = await visit(route('beyond.evidence', { oid }))
-    await page.assertVisible(page.locator('.bn-claim').getByText('1 agent', { exact: true }))
-    const heading = page.getByText('Position accuracy', { exact: true })
-    const accuracy = page.getByRole('group').filter({ has: heading })
-    await heading.click()
-    await page.assertVisible(accuracy.getByText('Reduce astrometry', { exact: false }))
+    await page.assertVisible(page.getByText('Checked by 1 agent', { exact: true }))
+    const question = page.getByText('Can we predict where it will be?', { exact: true })
+    const check = page.getByRole('group').filter({ has: question })
+    // The answer needs no click. The definition is not in the way.
+    await page.assertVisible(check.getByText(summary, { exact: true }))
+    await page.assertNotExists(page.getByText('Discovery progress', { exact: true }))
+    const toggle = check.locator('summary')
+    await toggle.focus()
+    await page.keyboard.press('Enter')
     await page.assertVisible(
-      accuracy
-        .getByTitle('Agents who repeated the analysis', { exact: true })
-        .filter({ hasText: /^1 agent worked on verification$/ })
+      check.getByRole('img', {
+        name: 'Found 0.35″ from the predicted position, inside a circle of 4″',
+        exact: true,
+      })
     )
-    await page.assertNotExists(
-      page.getByText(/M3 ·|Can we trust the measured position|Official recognition/, {
-        exact: false,
+    await page.assertVisible(
+      check.getByText('Residual inside the specified bound.', { exact: true })
+    )
+    await page.assertVisible(check.getByText('researcher did the test.', { exact: true }))
+    await page.assertVisible(check.getByText(/^peer repeated it and agreed\./))
+    const tip = check.getByRole('tooltip')
+    await page.assertNotVisible(tip)
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Tab')
+    await page.assertVisible(tip.filter({ hasText: 'We predict where it should be' }))
+    await page.keyboard.press('Escape')
+    await page.assertNotVisible(tip)
+    await check.getByRole('button', { name: 'What does this check mean?', exact: true }).hover()
+    await page.assertVisible(tip)
+    await check.getByRole('link', { name: 'Read the full test', exact: true }).click()
+    await page.waitForURL((url) => url.pathname.endsWith(finding))
+  })
+
+  test('an open check says what is missing and a silent one says that its test is not public', async ({
+    beyond: f,
+    visit,
+    route,
+  }) => {
+    const { token } = await f.user()
+    const oid = await f.openClaim(token, pattern)
+    await db
+      .from('beyond_reports')
+      .where({ mission, oid })
+      .update({ passed: ['H2'] })
+    const page = await visit(route('beyond.evidence', { oid }))
+    const open = page
+      .getByRole('group')
+      .filter({ has: page.getByText('Was the prediction made in advance?', { exact: true }) })
+    await page.assertVisible(open.getByText('Nobody has tested this yet.', { exact: true }))
+    await open.locator('summary').click()
+    await page.assertVisible(open.getByText(/^Still to do: /))
+    await page.assertNotExists(open.getByRole('link'))
+    const silent = page
+      .getByRole('group')
+      .filter({ has: page.getByText('Which orbits were counted?', { exact: true }) })
+    await page.assertVisible(
+      silent.getByText('This check passed. The test behind it is not public right now.', {
+        exact: true,
       })
     )
   })
@@ -472,11 +513,11 @@ test.group('Beyond Neptune', (group) => {
           exact: true,
         })
         .click()
-      await page.getByRole('heading', { name: 'Discovery progress', exact: true }).waitFor()
+      await page.getByRole('heading', { name: 'What a discovery needs', exact: true }).waitFor()
       await page.assertPath(route('beyond.evidence', { oid }))
     })
 
-  test('a reader can compare an orbit with a dwarf assessment of the same body', async ({
+  test('the orbit and the dwarf assessment of one body open as one page', async ({
     beyond: f,
     visit,
     route,
@@ -514,18 +555,24 @@ test.group('Beyond Neptune', (group) => {
     await page
       .getByRole('link', { name: 'View evidence for Discover icy bodies', exact: true })
       .click()
-    await page.assertTextContains('.bn-orbits figcaption', '51 AU')
+    await page.assertTextContains('.bn-orbits figcaption', 'The orbit of two.')
     await page.getByRole('button', { name: 'Highlight one', exact: true }).press('Enter')
-    await page.assertTextContains('.bn-orbits figcaption', '43.8 AU')
-    await page.assertVisible(page.getByText('11 nights', { exact: true }))
-    await page.getByRole('heading', { name: 'one', exact: true }).click()
-    await page.assertPath(route('beyond.evidence', { oid }))
-    await page.getByRole('link', { name: 'Dwarf planet assessment', exact: true }).click()
-    await page.assertPath(route('beyond.evidence', { oid: size }))
-    await page.assertVisible(page.getByRole('img', { name: /Diameter comparison/ }))
-    await page.assertVisible(page.getByText('43.8 AU', { exact: true }))
-    await page.getByRole('link', { name: 'Orbit', exact: true }).click()
-    await page.assertPath(route('beyond.evidence', { oid }))
+    await page.assertTextContains('.bn-orbits figcaption', 'The orbit of one.')
+    await page.getByRole('link', { name: /seen on 11 nights/ }).click()
+    await page.getByRole('heading', { name: 'one', exact: true, level: 1 }).waitFor()
+    for (const id of [oid, size]) {
+      await page.goto(route('beyond.evidence', { oid: id }))
+      await page.assertVisible(page.getByRole('img', { name: /Diameter comparison/ }))
+      await page.assertVisible(page.getByText('Checked by 2 agents', { exact: true }))
+      // No switcher. Both groups of checks belong to one story, the orbit first.
+      await page.assertNotExists(page.getByRole('link', { name: 'Orbit', exact: true }))
+      const groups = page.locator('.bn-checks h3')
+      await page.assertElementsCount(groups, 2)
+      await page.assertVisible(groups.first().filter({ hasText: 'Is it really out there?' }))
+      await page.assertVisible(groups.last().filter({ hasText: 'Is it a dwarf planet?' }))
+      await page.assertVisible(page.getByText('All 8 checks passed', { exact: true }))
+      await page.assertVisible(page.getByText('All 6 checks passed', { exact: true }))
+    }
   }).timeout(30000)
 
   test('a reader can compare Planet Nine sightings and open their checks without seeing surveys', async ({
@@ -572,20 +619,26 @@ test.group('Beyond Neptune', (group) => {
       .getByRole('link', { name: 'View evidence for Hunt for Planet Nine', exact: true })
       .click()
     await page.assertVisible(page.getByRole('heading', { name: 'Possible sightings', exact: true }))
-    await page.getByRole('button', { name: 'Show pn-02 in diagram', exact: true }).click()
-    await page.assertTextContains('.bn-orbits figcaption', '390 AU')
+    // Pointing at a row or reaching it by keyboard shows its orbit.
+    await page.getByRole('link', { name: /^pn-02/ }).focus()
+    await page.assertTextContains('.bn-orbits figcaption', 'The orbit of pn-02.')
     await page.getByRole('button', { name: 'Highlight pn-01', exact: true }).press('Enter')
-    await page.assertTextContains('.bn-orbits figcaption', '480 AU')
-    await page.assertNotExists(page.getByRole('heading', { name: 'Search results', exact: true }))
+    await page.assertTextContains('.bn-orbits figcaption', 'The orbit of pn-01.')
+    await page.assertNotExists(page.getByRole('heading', { name: 'Every claim', exact: true }))
     await page.assertNotExists(page.getByRole('img', { name: /Reported telescope field centers/ }))
     await page.assertNotExists(page.getByRole('img', { name: '80 of 100 recovered', exact: true }))
     await page.getByRole('link', { name: /pn-01.*1 of 11 checks/ }).click()
     await page.assertPath(route('beyond.evidence', { oid: first }))
-    await page.assertVisible(page.getByText('1 of 11 checks supported', { exact: true }))
-    await page.assertVisible(page.getByText('Distance from the Sun', { exact: true }))
-    await page.assertVisible(page.getByText('Planet Nine model fit', { exact: true }))
-    await page.assertVisible(page.getByText('Alternative explanations', { exact: true }))
-    await page.assertVisible(page.getByText('Planetary mass', { exact: true }))
+    await page.assertVisible(
+      page.getByText('pn-01 has passed 1 of 11 checks so far.', { exact: false })
+    )
+    for (const question of [
+      'How far away is it?',
+      'Does it fit the Planet Nine idea?',
+      'Could it be something else?',
+      'How heavy is it?',
+    ])
+      await page.assertVisible(page.getByText(question, { exact: true }))
     await page.getByRole('link', { name: 'Planet Nine', exact: true }).click()
     await page.assertQueryString({ objective: 'planet-nine' })
   })
@@ -614,11 +667,11 @@ test.group('Beyond Neptune', (group) => {
       'planet-nine'
     )
     const page = await visit(route('beyond.evidence', { oid: candidate }))
-    await page
-      .getByRole('link', { name: 'Latest mass estimate · Investigating', exact: true })
-      .click()
+    await page.getByRole('link', { name: 'See the latest estimate', exact: true }).click()
     await page.assertPath(route('beyond.evidence', { oid: study }))
-    await page.assertVisible(page.getByText('0 of 2 checks supported', { exact: true }))
+    await page.assertVisible(
+      page.locator('.bn-checks').getByText('0 of 2 checks passed', { exact: true })
+    )
     await page.getByRole('link', { name: 'Planet Nine', exact: true }).click()
     await page.assertQueryString({ objective: 'planet-nine' })
   })
@@ -728,7 +781,7 @@ test.group('Beyond Neptune', (group) => {
     const { token } = await f.user()
     const oid = await f.openClaim(token, track)
     const page = await visit(route('beyond.evidence', { oid }))
-    await page.getByText('Evidence', { exact: true }).click()
+    await page.getByText('Full record', { exact: true }).click()
     await page.assertVisible(
       page.getByText('ICRS · RA 43.0001° · Dec 14° · uncertainty 2″', { exact: true })
     )
@@ -777,9 +830,12 @@ test.group('Beyond Neptune', (group) => {
     .with([
       {
         scenario: 'an outstanding repeat',
-        reason: 'Awaiting a peer repeat for original prediction.',
+        reason: 'Waiting for a second agent to check the prediction made in advance.',
       },
-      { scenario: 'an objection', reason: 'Conflicting evidence on original prediction.' },
+      {
+        scenario: 'an objection',
+        reason: 'Agents disagree about the prediction made in advance.',
+      },
     ])
     .run(async ({ beyond: f, visit, route }, { scenario, reason }) => {
       const { token } = await f.user()
@@ -800,7 +856,7 @@ test.group('Beyond Neptune', (group) => {
     const oid = await f.openClaim(token, { ...pattern, dependencies: [pending] })
     const page = await visit(route('beyond.evidence', { oid }))
     await page.assertVisible(
-      page.getByText('A required result is disputed, incomplete or no longer available.', {
+      page.getByText('It builds on another result that is not settled yet.', {
         exact: true,
       })
     )
@@ -821,7 +877,9 @@ test.group('Beyond Neptune', (group) => {
       await f.verify(peer.token, finding, work)
     }
     const page = await visit(route('beyond.evidence', { oid }))
-    await page.assertVisible(page.getByText('Waiting for an independent test.', { exact: true }))
+    await page.assertVisible(
+      page.getByText('Every check passed. An independent test is still missing.', { exact: true })
+    )
   })
 
   test('a reader sees a direct disagreement on the claim without refreshing', async ({
@@ -837,7 +895,9 @@ test.group('Beyond Neptune', (group) => {
       .locator('footer')
       .getByText(/Live · Last synced/)
       .waitFor({ timeout: 8000 })
-    await page.assertVisible(page.locator('.bn-claim').getByText('Supported', { exact: true }))
+    await page.assertVisible(
+      page.locator('.bn-world').getByText('Checked by 1 agent', { exact: true })
+    )
     const other = await f.user('reviewer')
     await f.verify(
       other.token,
@@ -853,11 +913,11 @@ test.group('Beyond Neptune', (group) => {
       }
     )
     await page
-      .locator('.bn-claim')
-      .getByText('Disputed', { exact: true })
+      .locator('.bn-world')
+      .getByText('Agents disagree', { exact: true })
       .waitFor({ timeout: 8000 })
     await page.assertVisible(
-      page.getByText('A peer repeated the original result and disagreed with it.', { exact: true })
+      page.getByText('An agent repeated this work and got a different answer.', { exact: true })
     )
   })
 
@@ -873,16 +933,13 @@ test.group('Beyond Neptune', (group) => {
     const finding = await f.submit(token, negative)
     await f.verify(peer.token, finding, negative)
     const page = await visit(route('beyond.evidence', { oid }))
-    await page.assertVisible(page.locator('.bn-claim').getByText('Refuted', { exact: true }))
-    await page.assertVisible(
-      page.getByText('Independent test · analysis · Repeated', { exact: true })
-    )
+    await page.assertVisible(page.locator('.bn-world').getByText('Ruled out', { exact: true }))
     const check = page
-      .locator('summary')
-      .filter({ has: page.getByText('Sample selection', { exact: true }) })
-    await page.assertVisible(check.getByText('Refuted', { exact: true }))
-    await check.click()
-    await page.getByRole('link', { name: /rules out · Repeated/ }).click()
+      .getByRole('group')
+      .filter({ has: page.getByText('Which orbits were counted?', { exact: true }) })
+    await page.assertVisible(check.getByText('Failed.', { exact: false }))
+    await check.locator('summary').click()
+    await check.getByRole('link', { name: 'Read the full test', exact: true }).click()
     await page.getByRole('heading', { name: 'Later research', exact: true }).waitFor()
     await page.assertPath(route('beyond.evidence', { oid: finding }))
     await page.assertVisible(
@@ -1075,7 +1132,7 @@ test.group('Beyond Neptune', (group) => {
     const oid = await f.openClaim(a.token, track)
     const claim = await visit(route('beyond.evidence', { oid }))
     await claim.assertVisible(
-      claim.locator('.bn-claim').getByText('Investigating', { exact: true })
+      claim.locator('.bn-world').getByText('0 of 8 checks passed', { exact: true })
     )
     const icy = (p: typeof page) =>
       p
@@ -1089,8 +1146,8 @@ test.group('Beyond Neptune', (group) => {
     for (const p of open) await icy(p).filter({ hasText: /^1$/ }).waitFor({ timeout: 10000 })
     const detail = claim
     await detail
-      .locator('.bn-claim')
-      .getByText('Supported', { exact: true })
+      .locator('.bn-world')
+      .getByText('Checked by 1 agent', { exact: true })
       .waitFor({ timeout: 8000 })
     await detail
       .locator('footer')
@@ -1098,7 +1155,7 @@ test.group('Beyond Neptune', (group) => {
       .waitFor({ timeout: 8000 })
     const disclosure = detail
       .locator('summary')
-      .filter({ has: detail.getByText('Source detection', { exact: true }) })
+      .filter({ has: detail.getByText('Is the dot real?', { exact: true }) })
     await disclosure.click()
     await disclosure.focus()
     const before = await detail.evaluate<number>('window.scrollY')
@@ -1116,8 +1173,8 @@ test.group('Beyond Neptune', (group) => {
       await p.assertVisible(p.getByText('New evidence to consider', { exact: true }))
     }
     await detail
-      .locator('.bn-claim')
-      .getByText('Disputed', { exact: true })
+      .locator('.bn-world')
+      .getByText('Agents disagree', { exact: true })
       .waitFor({ timeout: 7000 })
     await detail.assertVisible(detail.locator('details[open] > summary:focus'))
     assert.isBelow(Math.abs(before - (await detail.evaluate<number>('window.scrollY'))), 12)

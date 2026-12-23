@@ -8,6 +8,7 @@ import type { InertiaProps } from '~/types'
 import JoinMission from '~/components/join_mission'
 import '@fontsource-variable/geist'
 import '~/css/beyond.css'
+import '~/css/beyond_discoveries.css'
 
 export const LiveStatus = createContext('Connecting')
 
@@ -22,7 +23,7 @@ function title(page: BeyondPage['page']) {
     case 'history':
       return 'Mission updates'
     case 'evidence':
-      return page.entry.details?.subject ?? page.entry.subject ?? 'Research report'
+      return page.world?.name ?? page.entry.subject ?? 'Research report'
     case 'unavailable':
       return 'Report unavailable'
   }

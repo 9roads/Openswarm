@@ -15,7 +15,7 @@ export default function Filters({ data }: { data: List }) {
         <>
           {discoveries && (
             <label>
-              Included in progress
+              Counts toward
               <select name="objective" defaultValue={data.objective}>
                 <option value="">All claims</option>
                 {data.objectives.map((o) => (
@@ -28,7 +28,7 @@ export default function Filters({ data }: { data: List }) {
             </label>
           )}
           <label>
-            {discoveries ? 'Original objective' : 'Objective'}
+            {discoveries ? 'Started under' : 'Objective'}
             <select name="scope" defaultValue={data.scope}>
               <option value="">All objectives</option>
               {data.objectives.map((o) => (
@@ -41,7 +41,7 @@ export default function Filters({ data }: { data: List }) {
           </label>
           {discoveries && (
             <label>
-              Discovery type
+              Type
               <select name="type" defaultValue={data.type}>
                 <option value="">All types</option>
                 {data.categories.map((c) => (

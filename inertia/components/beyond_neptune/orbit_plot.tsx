@@ -39,7 +39,7 @@ function NeptuneDetail() {
         <circle cx="60" r="4" fill="currentColor" />
       </g>
       <text x="75" y="20" textAnchor="middle" fontSize="18">
-        Neptune · 30 AU
+        Neptune
       </text>
     </g>
   )
@@ -72,13 +72,13 @@ export default function OrbitPlot({
   selected,
   choose,
 }: {
-  rows: Pick<Candidate, 'oid' | 'graphic' | 'status'>[]
+  rows: (Pick<Candidate, 'oid' | 'graphic'> & { settled: boolean })[]
   selected: string
   choose?: (oid: string) => void
 }) {
-  const paths = rows.flatMap(({ oid, graphic: g, status }) =>
+  const paths = rows.flatMap(({ oid, graphic: g, settled }) =>
     g.kind === 'moving-object' && g.elements
-      ? [{ oid, elements: g.elements, body: g.body, status }]
+      ? [{ oid, elements: g.elements, body: g.body, settled }]
       : []
   )
   if (!paths.length) return null
@@ -113,7 +113,7 @@ export default function OrbitPlot({
                 stroke={p === current ? blue : 'currentColor'}
                 strokeWidth={p === current ? 1.7 : 0.85}
                 opacity={p === current ? 1 : 0.47}
-                strokeDasharray={p.status === 'Supported' ? undefined : '5 5'}
+                strokeDasharray={p.settled ? undefined : '5 5'}
               >
                 {ellipse(p.elements, scale)}
               </g>
@@ -145,7 +145,14 @@ export default function OrbitPlot({
             {!distant && (
               <g transform={`translate(${-30 * scale} 0) rotate(12)`}>
                 <circle r={5} fill="currentColor" />
-                <text y={-11} textAnchor="middle" fontSize="16">
+                <text
+                  y={-11}
+                  textAnchor="middle"
+                  fontSize="16"
+                  paintOrder="stroke"
+                  stroke="white"
+                  strokeWidth="5"
+                >
                   Neptune
                 </text>
               </g>
@@ -156,10 +163,7 @@ export default function OrbitPlot({
         </g>
       </svg>
       <figcaption>
-        <b>{current.body}</b> · {e.axisAU.formatted} · Blue dot marks closest approach
-        {distant && (
-          <span className="bn-orbit-scale">One AU is the distance from Earth to the Sun.</span>
-        )}
+        The orbit of <b>{current.body}</b>. The dot marks its closest point to the Sun.
       </figcaption>
     </figure>
   )

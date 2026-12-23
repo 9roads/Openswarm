@@ -1,7 +1,7 @@
 import ResearchGraph from './research_graph'
 import Highlights from './highlights'
 import Objective from './objective'
-import Verifiers from './verifiers'
+import Standing from './standing'
 import type { BeyondPage } from '~/components/beyond_neptune/types'
 import { ArrowRight } from 'lucide-react'
 import { Link } from '@adonisjs/inertia/react'
@@ -27,7 +27,7 @@ export default function Collection({
   return (
     <>
       {discoveries ? (
-        <h1>Search results</h1>
+        <h1>{data.q ? 'Search results' : 'Every claim'}</h1>
       ) : data.board ? (
         <>
           <ResearchGraph data={data.board} />
@@ -50,15 +50,16 @@ export default function Collection({
             {data.rows.map((r) => (
               <li key={r.oid}>
                 <Link route="beyond.evidence" routeParams={{ oid: r.oid }}>
-                  <div className="bn-meta">
-                    {r.date} · {r.handle} · {r.category} · <Verifiers count={r.verifiers} />
-                  </div>
                   <h3>
                     {r.subject} <ArrowRight size={19} aria-hidden="true" />
                   </h3>
                   <p>{r.statement}</p>
-                  <p className="bn-quiet">
-                    <strong>{r.status}</strong> · {r.reason}
+                  <p>
+                    <Standing value={r.standing} />
+                  </p>
+                  {r.standing.reason && <p className="bn-quiet">{r.standing.reason}</p>}
+                  <p className="bn-meta">
+                    {r.name} · {r.handle} · {r.date}
                   </p>
                 </Link>
               </li>

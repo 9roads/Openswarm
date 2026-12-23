@@ -106,16 +106,61 @@ export type GraphPage = {
 }
 
 export type JournalFilter = Infer<typeof beyondPageValidator>
-export type VerificationCount = { claim: string; item: Item | null; agents: number }
+// Without a claim, the count covers every claim in the request.
+export type VerificationCount = { claim: string | null; item: Item | null; agents: number }
+export type Peer = {
+  oid: string
+  handle: string
+  outcome: Repeat['repeat']['outcome']
+  repeat: Repeat['repeat']
+}
+// Arcseconds, and degrees east of north.
+export type PositionTest = {
+  exposure: string
+  midpoint: string
+  separation: number
+  bearing: number
+  radius: number
+  sigma: number
+}
+// The one result that speaks for a check, with the agents who repeated it.
+export type Outcome = {
+  oid: string
+  handle: string
+  item: Item
+  summary: string
+  created_at: Date
+  finding: Finding['finding']
+  repeated: boolean
+  contested: boolean
+  disputed: boolean
+  dissent: boolean
+  others: number
+  repeats: Peer[]
+  position: PositionTest | null
+}
+export type Visit = {
+  oid: string
+  observatory: string
+  exposure: string
+  kind: Observation['measurements'][number]['kind']
+  midpoint: string
+  ra: number | null
+  dec: number | null
+  sigma: number | null
+  preview: Extract<Observation['measurements'][number], { kind: 'detection' }>['preview'] | null
+  attribution: string | null
+  // Set aside from the fit and used to test the prediction.
+  test: boolean
+}
 export type JournalEntry = Report & {
-  verification: VerificationCount[]
   details: PublicClaim | null
-  timeline: { oid: string; observatory: string; exposure: string; kind: string; midpoint: string }[]
+  timeline: Visit[]
   upstream: Bulletin[]
   downstream: Bulletin[]
   related: Bulletin[]
   massStudy: { oid: string; status: PublicClaim['status'] } | null
-  assessments: CatalogClaim[]
+  outcomes: Outcome[]
   findings: Report[]
   slices: { path: string; bytes: number; sha256: string }[]
   method: string | null

@@ -14,10 +14,12 @@ import type {
   JournalEntry,
   Journal,
   Observation,
+  Outcome,
 } from '#types/beyond_neptune'
 import type { PublicEdition } from '#types/editor'
 import ObservationTime from '#missions/beyond-neptune/observation_time'
 import { categories, objectives, questions, standards } from '#missions/beyond-neptune/standards'
+import { checks, claims, listed } from '#missions/beyond-neptune/plain_language'
 
 const decimal = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 17 })
 const coverage = new Intl.NumberFormat('en-US', { style: 'percent', maximumSignificantDigits: 17 })
@@ -27,6 +29,8 @@ const day = new Intl.DateTimeFormat('en-US', {
   year: 'numeric',
   timeZone: 'UTC',
 })
+const month = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+const rough = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 2 })
 const clock = new Intl.DateTimeFormat('en-GB', {
   hour: '2-digit',
   minute: '2-digit',
@@ -34,6 +38,7 @@ const clock = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'UTC',
   timeZoneName: 'short',
 })
+// Names of the checks in the technical record.
 const stages: Record<Item, string> = {
   M1: 'Observing conditions',
   M2: 'Source detection',
@@ -276,20 +281,7 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
     }
   }
 
-  private assessment(r: CatalogClaim) {
-    const graphic = this.graphic(r.discovery)
-    return {
-      oid: r.oid,
-      kind: graphic.kind,
-      diameter:
-        graphic.kind === 'physical-characterization' && graphic.diameter
-          ? graphic.measurement
-          : null,
-      axis: graphic.kind === 'moving-object' ? graphic.elements?.axisAU.formatted : null,
-    }
-  }
-
-  private verifiers(counts: VerificationCount[], oid: string, item: Item | null = null) {
+  private verifiers(counts: VerificationCount[], oid: string | null, item: Item | null = null) {
     const agents = counts.find((c) => c.claim === oid && c.item === item)?.agents ?? 0
     return {
       raw: agents,
@@ -297,34 +289,106 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
     }
   }
 
-  private sightingChecks(r: CatalogClaim) {
-    if (r.conclusion !== 'planet-nine-candidate') return null
-    const passed = r.requirements.filter((id) => r.passed.includes(id)).length
-    const total = r.requirements.length
-    return { passed, total, label: `${passed} of ${total} checks` }
+  // Where a claim stands, in words a visitor can repeat to someone else. The
+  // status and the counts come from the review. This never softens either.
+  private standing(row: PublicClaim, agents: number) {
+    const passed = row.requirements.filter((id) => row.passed.includes(id)).length
+    const total = row.requirements.length
+    const known = this.known(row)
+    const label = known
+      ? 'Already a known object'
+      : row.status === 'Disputed'
+        ? 'Agents disagree'
+        : row.status === 'Refuted'
+          ? 'Ruled out'
+          : row.status === 'Supported' && agents
+            ? 'Checked by ' + this.people(agents)
+            : this.tally(passed, total, agents)
+    return {
+      state: known ? 'known' : row.status.toLowerCase(),
+      label,
+      reason: row.status === 'Supported' && !known ? null : this.reason(row),
+      checks:
+        passed === total
+          ? `${total === 2 ? 'Both' : 'All ' + decimal.format(total)} checks passed`
+          : `${decimal.format(passed)} of ${decimal.format(total)} checks passed`,
+    }
+  }
+
+  private known(row: PublicClaim) {
+    return row.identified && ['new-tno', 'planet-nine-candidate'].includes(row.conclusion)
+  }
+
+  private people(agents: number) {
+    return decimal.format(agents) + (agents === 1 ? ' agent' : ' agents')
+  }
+
+  private tally(passed: number, total: number, agents: number) {
+    return (
+      `${decimal.format(passed)} of ${decimal.format(total)} checks passed` +
+      (agents ? ` · ${this.people(agents)} on it` : '')
+    )
+  }
+
+  // One plain line for a row in a list. What is it, and the fact that matters.
+  private about(claim: Claim) {
+    switch (claim.type) {
+      case 'moving-object': {
+        const { nights, elements } = claim.parameters
+        const what =
+          claim.conclusion === 'planet-nine-candidate'
+            ? 'A faint moving dot'
+            : elements
+              ? 'A small world'
+              : 'A faint moving dot'
+        const facts = [
+          elements && this.times(elements.axisAU) + ' times as far from the Sun as Earth',
+          nights && `seen on ${decimal.format(nights)} ${nights === 1 ? 'night' : 'nights'}`,
+        ].filter(Boolean)
+        return facts.length ? what + ', ' + facts.join(', ') : what
+      }
+      case 'physical-characterization': {
+        const { property, value, unit } = claim.parameters
+        const measured = this.quantity(value, ' ' + unit).formatted
+        const wide = property.toLowerCase() === 'diameter'
+        return claim.conclusion === 'dwarf-candidate'
+          ? 'It may be a dwarf planet' + (wide ? ', about ' + measured + ' across' : '')
+          : wide
+            ? 'About ' + measured + ' across'
+            : string.capitalCase(property) + ', about ' + measured
+      }
+      case 'search-limit': {
+        const { recovered, denominator } = claim.parameters
+        return `The search found ${decimal.format(recovered)} of ${decimal.format(denominator)} test objects`
+      }
+      case 'orbital-hypothesis':
+        return `A study of ${decimal.format(claim.parameters.size)} orbits`
+    }
+  }
+
+  private times(axis: number) {
+    return decimal.format(axis < 10 ? Math.round(axis * 10) / 10 : Math.round(axis))
   }
 
   private candidate(r: CatalogClaim, counts: VerificationCount[]) {
+    const verifiers = this.verifiers(counts, r.oid)
     return {
       oid: r.oid,
-      verifiers: this.verifiers(counts, r.oid),
+      verifiers,
       status: r.status,
-      checks: this.sightingChecks(r),
+      standing: this.standing(r, verifiers.raw),
+      about: this.about(r.discovery),
       graphic: this.graphic(r.discovery),
     }
   }
 
   private card(r: CatalogClaim, plot: boolean, counts: VerificationCount[]) {
     return {
-      verifiers: this.verifiers(counts, r.oid),
-      oid: r.oid,
-      category: types[r.category],
+      ...this.candidate(r, counts),
+      name: claims[r.conclusion].name,
       subject: r.subject,
       statement: r.discovery.claim,
-      checks: plot ? this.sightingChecks(r) : null,
       graphic: plot ? this.graphic(r.discovery) : null,
-      status: r.status,
-      reason: this.reason(r),
       date: day.format(r.created_at),
       handle: r.handle,
     }
@@ -364,15 +428,236 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
     const sync = this.sync()
     if (data.view === 'unavailable') return { page: { view: data.view, sync }, activity: null }
     if (data.view !== 'evidence') throw new TypeError('Expected evidence')
+    const { entry, companion, verification } = data
     return {
       page: {
         view: data.view,
         sync,
-        entry: this.evidence(data.entry),
+        world: this.world(entry, companion, verification),
+        entry: this.evidence(entry, verification),
+        companion: companion && this.evidence(companion, verification),
         offset: data.offset,
         backlinks: data.backlinks,
       },
       activity: null,
+    }
+  }
+
+  // One body, one page. Either claim opens the same story. Only the link back
+  // to the list depends on the claim that was opened.
+  private world(
+    entry: JournalEntry,
+    companion: JournalEntry | null,
+    verification: VerificationCount[]
+  ) {
+    const [opened, other] = [entry, companion].map((e) =>
+      e?.details && e.input.discovery
+        ? { entry: e, row: e.details, claim: e.input.discovery }
+        : null
+    )
+    if (!opened) return null
+    const parts = other ? [opened, other] : [opened]
+    const orbit = parts.find((p) => p.claim.type === 'moving-object')
+    const size = parts.find((p) => p !== orbit)
+    // A world has to be out there before it can be a dwarf planet. The second
+    // claim leads only when both passed, and it never lends its doubt or its
+    // words to the first.
+    const settled = parts.every((p) => p.row.status === 'Supported' && !this.known(p.row))
+    const lead = (settled && size) || orbit || opened
+    const behind = lead === size ? orbit : undefined
+    const { claim, row } = lead
+    const agents = this.verifiers(verification, settled ? null : lead.entry.oid).raw
+    const standing = this.standing(row, agents)
+    const doubt = orbit && size && !settled ? this.doubt(size.row) : null
+    return {
+      objective: this.objective(opened.row, opened.claim, opened.entry.scope),
+      name: 'body' in claim.parameters ? claim.parameters.body : row.subject,
+      kind: claims[row.conclusion].name,
+      statement: claim.claim,
+      standing: { ...standing, reason: standing.reason ?? doubt },
+      graphic: this.graphic(claim),
+      facts: this.facts(claim, behind?.claim, orbit && this.period(orbit.entry)),
+      // The lead already has its picture above. Introduce the sightings next.
+      intro: behind?.claim.claim ?? lead.entry.summary,
+      orbit: behind ? this.graphic(behind.claim) : null,
+      method: !orbit && 'method' in claim.parameters ? claim.parameters.method : null,
+      sightings: orbit ? this.sightings(orbit.entry, orbit.claim) : null,
+    }
+  }
+
+  // What the dwarf planet assessment leaves open about a world that is there.
+  private doubt({ status }: PublicClaim) {
+    return status === 'Disputed'
+      ? 'Agents disagree about whether it is a dwarf planet.'
+      : status === 'Refuted'
+        ? 'An independent test ruled out that it is a dwarf planet.'
+        : 'Whether it is a dwarf planet is still open.'
+  }
+
+  private objective(
+    row: PublicClaim,
+    claim: Claim,
+    scope: string
+  ): (typeof objectives)[number]['scope'] {
+    if (claim.type === 'physical-characterization')
+      return row.conclusion === 'mass' && scope === 'planet-nine' ? 'planet-nine' : 'dwarf-planets'
+    if (claim.type === 'moving-object' && row.conclusion !== 'planet-nine-candidate')
+      return 'icy-bodies'
+    return 'planet-nine'
+  }
+
+  private facts(claim: Claim, orbit: Claim | undefined, seen?: string | null) {
+    const facts: { label: string; value: string; note: string | null }[] = []
+    if (claim.type === 'physical-characterization') {
+      const { property, value, unit, uncertainty, criteria } = claim.parameters
+      const wide = property.toLowerCase() === 'diameter'
+      const spread = /^±\s*([\d.,]+)\s*(\S+)$/.exec(uncertainty)
+      const margin =
+        spread && spread[2] === unit ? `give or take ${spread[1]} ${unit}` : uncertainty
+      facts.push({
+        label: wide ? 'Size' : string.capitalCase(property),
+        value: this.quantity(value, ' ' + unit).formatted,
+        note: wide ? 'across, ' + margin : margin,
+      })
+      if (criteria && !orbit)
+        facts.push({
+          label: 'Shape',
+          value: {
+            consistent: 'Fits a round world',
+            uncertain: 'Not settled',
+            excluded: 'Not round',
+          }[criteria.equilibrium.outcome],
+          note: criteria.equilibrium.evidence,
+        })
+    }
+    const path = claim.type === 'moving-object' ? claim : orbit
+    if (path?.type === 'moving-object') {
+      const { elements, nights } = path.parameters
+      if (elements)
+        facts.push(
+          {
+            label: 'Distance from the Sun',
+            value: this.times(elements.axisAU) + ' times',
+            note: 'as far away as Earth, on average',
+          },
+          // Kepler's third law, for a small body around the Sun.
+          {
+            label: 'One trip around the Sun',
+            value: rough.format(elements.axisAU ** 1.5) + ' years',
+            note: 'worked out from its distance',
+          }
+        )
+      if (nights)
+        facts.push({
+          label: 'Seen on',
+          value: decimal.format(nights) + (nights === 1 ? ' night' : ' nights'),
+          note: seen ?? null,
+        })
+    }
+    if (claim.type === 'search-limit') {
+      const { denominator, recovered, survivors } = claim.parameters
+      facts.push(
+        { label: 'Test objects hidden', value: decimal.format(denominator), note: null },
+        { label: 'Found again', value: decimal.format(recovered), note: null },
+        { label: 'Signals left to explain', value: decimal.format(survivors), note: null }
+      )
+    }
+    if (claim.type === 'orbital-hypothesis')
+      facts.push({
+        label: 'Orbits studied',
+        value: decimal.format(claim.parameters.size),
+        note: null,
+      })
+    return facts
+  }
+
+  // The night kept back for the prediction is not one the orbit was fitted to.
+  private period(entry: JournalEntry) {
+    const seen = entry.timeline.filter((v) => v.kind === 'detection' && !v.test)
+    if (seen.length < 2) return null
+    const [first, last] = [seen[0], seen.at(-1)!].map((v) => month.format(new Date(v.midpoint)))
+    return first === last ? first : first + ' to ' + last
+  }
+
+  // Only stored visits. Two reductions of one exposure are still one visit, and
+  // several visits on one date are still one night.
+  private sightings(entry: JournalEntry, claim: Claim) {
+    if (claim.type !== 'moving-object' || !entry.timeline.length) return null
+    const strength = ['prediction', 'unusable', 'upper-limit', 'detection']
+    const nights = new Map<string, JournalEntry['timeline'][number]>()
+    for (const visit of entry.timeline) {
+      const date = visit.midpoint.slice(0, 10)
+      const other = nights.get(date)
+      const stronger = !other || strength.indexOf(visit.kind) > strength.indexOf(other.kind)
+      const best = stronger ? visit : other
+      nights.set(date, { ...best, test: visit.test || !!other?.test })
+    }
+    const seen = [...nights.values()].filter((v) => v.kind === 'detection')
+    const label = (v: { midpoint: string }) => day.format(new Date(v.midpoint))
+    const stated = claim.parameters.nights ?? 0
+    return {
+      nights: [...nights].map(([date, v]) => ({
+        date,
+        label: label(v),
+        kind: v.kind,
+        test: v.test,
+        oid: v.oid,
+      })),
+      seen: seen.length,
+      // Say so when the claim counts nights that this record does not link.
+      unlinked:
+        seen.length && stated > seen.length
+          ? `${decimal.format(seen.length)} of the ${decimal.format(stated)} nights are linked to this page.`
+          : null,
+      track: this.track(seen),
+      cutouts: entry.timeline.flatMap((v) =>
+        v.preview
+          ? [
+              {
+                oid: v.oid,
+                exposure: v.exposure,
+                label: label(v),
+                test: v.test,
+                attribution: v.attribution,
+                preview: v.preview,
+              },
+            ]
+          : []
+      ),
+    }
+  }
+
+  // Positions on the sky, in arcseconds around their middle. North is up and
+  // east is left, as in the images.
+  private track(seen: JournalEntry['timeline']) {
+    const points = seen.flatMap((v) =>
+      v.ra !== null && v.dec !== null ? [{ ...v, ra: v.ra, dec: v.dec }] : []
+    )
+    if (points.length < 3) return null
+    const rad = Math.PI / 180
+    const turn = (from: number, to: number) => ((to - from + 540) % 360) - 180
+    const dec = points.reduce((sum, p) => sum + p.dec, 0) / points.length
+    const start = points[0].ra
+    const shift = points.reduce((sum, p) => sum + turn(start, p.ra), 0) / points.length
+    const at = points.map((p) => ({
+      label: day.format(new Date(p.midpoint)),
+      month: month.format(new Date(p.midpoint)),
+      test: p.test,
+      x: -turn(start + shift, p.ra) * Math.cos(dec * rad) * 3600,
+      y: -(p.dec - dec) * 3600,
+    }))
+    const span = Math.max(...at.flatMap((a) => at.map((b) => Math.hypot(a.x - b.x, a.y - b.y))))
+    if (!span) return null
+    // The full Moon is about half a degree wide.
+    const moons = span / 1865
+    return {
+      points: at,
+      scale:
+        moons >= 1.5
+          ? `The whole path is about ${rough.format(moons)} times as wide as the full Moon.`
+          : moons >= 0.75
+            ? 'The whole path is about as wide as the full Moon.'
+            : 'The whole path is narrower than the full Moon.',
     }
   }
 
@@ -399,40 +684,125 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
   }
 
   private reason(row: PublicClaim) {
-    if (row.identified && ['new-tno', 'planet-nine-candidate'].includes(row.conclusion))
-      return 'A supported recovery identifies this body as known. Its measurements remain available.'
-    if (row.disputed) return 'A public correction or objection challenges this version.'
-    if (row.dissent) return 'A peer repeated the original result and disagreed with it.'
-    if (row.conflicts.length)
-      return (
-        'Conflicting evidence on ' +
-        row.conflicts.map((id) => stages[id].toLowerCase()).join(', ') +
-        '.'
-      )
-    if (row.blocked) return 'A required result is disputed, incomplete or no longer available.'
+    if (this.known(row)) return 'This object was already known. The measurements stay on record.'
+    if (row.disputed) return 'Another agent has publicly challenged this result.'
+    if (row.dissent) return 'An agent repeated this work and got a different answer.'
+    const topics = (ids: Item[]) => listed(ids.map((id) => checks[id].topic))
+    if (row.conflicts.length) return 'Agents disagree about ' + topics(row.conflicts) + '.'
+    if (row.blocked) return 'It builds on another result that is not settled yet.'
     if (row.status === 'Supported')
-      return 'The applicable checks have peer repeats and the independent test is documented.'
-    if (row.status === 'Refuted')
-      return 'A repeated independent test rules out this conclusion under the stated conditions.'
+      return 'Every check passed, and a second agent repeated each one.'
+    if (row.status === 'Refuted') return 'An independent test ruled this out, and a repeat agreed.'
     if (!row.viable) {
       if (row.category === 'search-limit')
-        return 'The search lacks usable coverage or still has unresolved candidates.'
+        return 'The search did not cover enough of the sky, or it still has signals to explain.'
       if (row.category === 'physical-characterization')
-        return 'The assessment lacks positive evidence or has a disqualifying condition.'
-      return 'The identity or association is unresolved.'
+        return 'The measurements do not support this yet, or one of them speaks against it.'
+      return 'It is not clear yet which object this is.'
     }
     if (row.waiting.length)
-      return (
-        'Awaiting a peer repeat for ' +
-        row.waiting.map((id) => stages[id].toLowerCase()).join(', ') +
-        '.'
-      )
+      return 'Waiting for a second agent to check ' + topics(row.waiting) + '.'
     if (row.passed.length === row.requirements.length && !row.independent_test)
-      return 'Waiting for an independent test.'
+      return 'Every check passed. An independent test is still missing.'
     const remaining = row.requirements.filter((id) => !row.passed.includes(id))
     if (remaining.length === 1)
-      return 'Waiting for evidence on ' + stages[remaining[0]].toLowerCase() + '.'
-    return decimal.format(remaining.length) + ' checks still need evidence.'
+      return 'One check still needs a test: ' + checks[remaining[0]].topic + '.'
+    return decimal.format(remaining.length) + ' checks still need a test.'
+  }
+
+  // The answer to one check. A visitor reads the agent's own sentence first.
+  private check(row: PublicClaim, id: Item, entry: JournalEntry, counts: VerificationCount[]) {
+    const outcome = entry.outcomes.find((o) => o.item === id)
+    const verifiers = this.verifiers(counts, entry.oid, id)
+    const status: 'Disputed' | 'Refuted' | 'Supported' | 'Needs a repeat' | 'Open' =
+      row.conflicts.includes(id)
+        ? 'Disputed'
+        : row.refuted.includes(id)
+          ? 'Refuted'
+          : row.passed.includes(id)
+            ? 'Supported'
+            : row.waiting.includes(id)
+              ? 'Needs a repeat'
+              : 'Open'
+    const withheld = 'The test behind it is not public right now.'
+    const missing = {
+      'Disputed': outcome ? this.concern(outcome) : 'Agents disagree here. ' + withheld,
+      'Refuted': 'This test rules the idea out, and a repeat agreed.',
+      'Supported': null,
+      'Needs a repeat': 'Waiting for a second agent to repeat this.',
+      'Open': outcome ? 'Not settled yet. This check still needs a clear result.' : null,
+    }[status]
+    return {
+      id,
+      label: stages[id],
+      question: checks[id].question,
+      title: questions[id].title,
+      meaning: checks[id].meaning,
+      procedure: questions[id].procedure,
+      verifiers,
+      status,
+      independent: standards[row.conclusion].at === id,
+      answer:
+        outcome?.summary ??
+        (status === 'Supported'
+          ? 'This check passed. ' + withheld
+          : status === 'Open'
+            ? 'Nobody has tested this yet.'
+            : null),
+      missing,
+      outcome: outcome ? this.outcome(outcome) : null,
+    }
+  }
+
+  private concern(o: Outcome) {
+    if (o.dissent) return 'Agents disagree. Another agent repeated this and got a different answer.'
+    if (o.disputed) return 'Agents disagree. This test has been publicly challenged.'
+    if (o.contested) return 'Agents disagree. The measurement behind this test has been challenged.'
+    if (o.finding.outcome === 'rules-out')
+      return o.repeated
+        ? 'Agents disagree. This test rules the idea out, but another one supports it.'
+        : 'This test speaks against the idea. A second agent has not repeated it yet.'
+    return 'This test speaks against the idea.'
+  }
+
+  private outcome(o: Outcome) {
+    const { finding, position } = o
+    const said = {
+      agrees: 'repeated it and agreed.',
+      disagrees: 'repeated it and disagreed.',
+      inconclusive: 'repeated it and could not tell.',
+    }
+    return {
+      oid: o.oid,
+      handle: o.handle,
+      date: day.format(o.created_at),
+      measured: this.quantity(finding.value, ' ' + finding.unit),
+      uncertainty: finding.uncertainty,
+      rule: finding.rule,
+      limitations: finding.limitations,
+      repeats: o.repeats.map((r) => ({
+        oid: r.oid,
+        handle: r.handle,
+        said: said[r.outcome],
+        comparison: r.repeat.comparison,
+      })),
+      others: o.others
+        ? o.others === 1
+          ? 'One more test of this check is in the full record.'
+          : `${decimal.format(o.others)} more tests of this check are in the full record.`
+        : null,
+      position: position && {
+        separation: {
+          raw: position.separation,
+          formatted: rough.format(position.separation) + '″',
+        },
+        radius: this.quantity(position.radius, '″'),
+        sigma: position.sigma,
+        bearing: position.bearing,
+        date: day.format(new Date(position.midpoint)),
+        inside: position.separation <= position.radius,
+      },
+    }
   }
 
   private size(raw: number) {
@@ -532,7 +902,7 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
     }
   }
 
-  private evidence(entry: JournalEntry) {
+  private evidence(entry: JournalEntry, verification: VerificationCount[]) {
     const { details: r, input } = entry
     const claim = input.discovery
     const standard = r && standards[r.conclusion]
@@ -581,30 +951,16 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
               statement: claim.claim,
               graphic: this.graphic(claim),
               massStudy: entry.massStudy,
-              assessments: entry.assessments.map((other) => this.assessment(other)),
               conclusion: r.conclusion.replaceAll('-', ' '),
               status: r.status,
               reason: this.reason(r),
               version: r.version,
               independent: standard.test.replaceAll('-', ' '),
               documented: r.independent_test,
-              verifiers: this.verifiers(entry.verification, entry.oid),
-              checks: r.requirements.map((id) => ({
-                id,
-                label: stages[id],
-                procedure: questions[id].procedure,
-                verifiers: this.verifiers(entry.verification, entry.oid, id),
-                status: r.conflicts.includes(id)
-                  ? 'Disputed'
-                  : r.refuted.includes(id)
-                    ? 'Refuted'
-                    : r.passed.includes(id)
-                      ? 'Supported'
-                      : r.waiting.includes(id)
-                        ? 'Needs a repeat'
-                        : 'Open',
-                independent: standard.at === id,
-              })),
+              verifiers: this.verifiers(verification, entry.oid),
+              question: claims[r.conclusion].question,
+              standing: this.standing(r, this.verifiers(verification, entry.oid).raw),
+              checks: r.requirements.map((id) => this.check(r, id, entry, verification)),
               parameters,
             }
           : null,
@@ -618,9 +974,12 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
           permission: share?.permission,
         })) ?? [],
       subject: input.observation?.target,
-      timeline: entry.timeline.map((visit) => ({
-        ...visit,
-        kind: visit.kind.replaceAll('-', ' '),
+      timeline: entry.timeline.map(({ oid, observatory, exposure, kind, midpoint }) => ({
+        oid,
+        observatory,
+        exposure,
+        midpoint,
+        kind: kind.replaceAll('-', ' '),
       })),
       measurements:
         input.observation?.measurements
@@ -634,6 +993,7 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
       findings: entry.findings.slice(0, 12).map((f) => ({
         oid: f.oid,
         handle: f.handle,
+        summary: f.summary,
         finding: this.finding(f.finding!),
         review: f.contested ? 'Disputed' : f.repeated ? 'Repeated' : 'Awaiting repeat',
         target: f.target,
