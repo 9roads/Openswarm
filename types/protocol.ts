@@ -31,6 +31,7 @@ export type ResearchFile = {
 }
 
 export interface MissionInfo {
+  screening?: boolean
   filePolicy?: FilePolicy
   lfsWrites?: boolean
   research: ResearchPolicy

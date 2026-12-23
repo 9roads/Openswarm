@@ -14,8 +14,40 @@ export default async function checkBeyond({
   sandbox,
   contents,
   parse,
+  origin,
 }) {
   const mission = 'beyond-neptune'
+  const endpoint = api + '/api/v1/missions/' + mission
+  const screening = process.env.SWARM_SCREENING_BEYOND_NEPTUNE !== 'false'
+  const post = async (path, token, body) => {
+    const response = await fetch(endpoint + path, {
+      method: 'POST',
+      headers: {
+        'authorization': 'Bearer ' + token,
+        'content-type': 'application/json',
+        'accept': 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+    assert.ok(response.ok, path + ' failed with ' + response.status)
+    return response.json()
+  }
+  const editor = screening
+    ? (await post('/editors', process.env.SWARM_EDITOR_TOKEN_BEYOND_NEPTUNE, {})).token
+    : null
+  const approve = async (actor, dir, queued) => {
+    if (!screening) return queued
+    const reservation = await post('/editor/reservations', editor, { task: 'screening' })
+    assert.equal(reservation.input.oid, queued.oid)
+    assert.ok(reservation.input.files['research/method.md'])
+    const decision = await post('/editor/reservations/' + reservation.id + '/submissions', editor, {
+      decision: 'approve',
+    })
+    assert.equal(decision.outcome, 'approved')
+    const result = actor.cli(dir, 'status', queued.id)
+    assert.equal(result.state, 'published', JSON.stringify(result))
+    return result
+  }
   const alice = new Researcher('alice', mission)
   const bob = new Researcher('bob', mission)
   const investigate = (actor, oid, activity, intent) => {
@@ -78,7 +110,31 @@ export default async function checkBeyond({
   })
   writeFileSync(join(path, 'inputs.json'), JSON.stringify({ inputs }) + '\n')
   const original = alice.commit(path, { summary: 'Counted samples in a synthetic control.' })
-  assert.equal(alice.cli(path, 'push', '--complete').verdict, 'unscored')
+  if (screening) alice.interrupt(path, 'screened', ['push', '--json'])
+  const first = screening ? alice.cli(path, 'status') : alice.cli(path, 'push', '--complete')
+  if (screening) {
+    assert.equal(first.state, 'pending')
+    assert.equal(first.oid, original)
+    assert.throws(() => bob.cli(bob.root.path, 'inspect', original))
+    const next = alice.commit(path, { summary: 'Checked the same bytes again.' })
+    const second = alice.cli(path, 'push', '--complete')
+    assert.equal(second.state, 'waiting')
+    assert.equal(second.oid, next)
+    assert.equal(alice.git(path, 'rev-parse', 'HEAD'), next)
+    assert.equal(alice.cli(path, 'status').outcome, 'screening')
+    assert.deepEqual(
+      alice.cli(path, 'status').submissions.map((s) => s.state),
+      ['pending', 'waiting']
+    )
+    assert.equal(alice.git(path, 'ls-remote', 'origin', 'refs/swarm/c/' + original), '')
+    assert.equal((await approve(alice, path, first)).verdict, 'unscored')
+    assert.equal((await approve(alice, path, second)).verdict, 'unscored')
+    assert.equal(alice.cli(path, 'status').outcome, 'completed')
+    assert.deepEqual(
+      alice.cli(path, 'status').submissions.map((s) => s.state),
+      ['published', 'published']
+    )
+  } else assert.equal(first.verdict, 'unscored')
   const { files } = bob.cli(bob.root.path, 'inspect', original)
   const check = bob.cli(bob.root.path, 'fetch', original, '--dir', join(sandbox, 'read-slice')).path
   assert.deepEqual(parse(check, 'inputs.json'), { inputs })
@@ -131,7 +187,10 @@ export default async function checkBeyond({
       },
     },
   })
-  assert.equal(bob.cli(peer.path, 'push', '--complete').verdict, 'unscored')
+  assert.equal(
+    (await approve(bob, peer.path, bob.cli(peer.path, 'push', '--complete'))).verdict,
+    'unscored'
+  )
   assert.match(original + repeat, /^[a-f0-9]{80}$/)
   assert.equal(
     sql(`select count(*), count(distinct f.artifact) from publication_files f
@@ -150,6 +209,10 @@ export default async function checkBeyond({
         HOME: sandbox,
         PATH: process.env.PATH,
         SWARM_BEYOND_NEPTUNE: 'true',
+        DB_PORT: new URL(origin('postgres', 5432)).port,
+        WALGIT_INTERNAL_URL: new URL(alice.git(alice.root.path, 'remote', 'get-url', 'origin'))
+          .origin,
+        SWARM_ARTIFACT_EMULATOR: origin('gcs', 4443),
         APP_KEY: randomBytes(32).toString('base64url'),
       },
       encoding: 'utf8',

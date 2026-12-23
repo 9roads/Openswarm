@@ -12,7 +12,17 @@ const safeText = vine.createRule((value, _, field) => {
   field.report('Remove credentials and control characters', 'unsafeText', field)
 })
 export const publicText = vine.string().trim().use(safeText())
+export const queueValidator = vine.create({ attempt: vine.string().uuid() })
 export const pushValidator = vine.create({
+  snapshot: vine
+    .object({
+      commit: vine.string().minLength(1).maxLength(limits.record),
+      files: vine
+        .record(vine.string().maxLength(128 * 1024))
+        .minLength(2)
+        .maxLength(24),
+    })
+    .optional(),
   key: requestKey.clone(),
   base: objectId.clone(),
   tip: objectId.clone(),

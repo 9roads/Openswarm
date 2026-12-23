@@ -245,6 +245,27 @@ export default class CoordinationService {
     )
   }
 
+  // A submitted final step frees its active slot immediately. Allow fixes
+  // on a still-live lease only if the owner has not filled the slot again.
+  async reopen(trx: Trx, mission: string, id: string, owner: number) {
+    await trx.from('owners').where({ id: owner }).forUpdate().first()
+    const active = await trx
+      .from('attempts')
+      .where({ owner, outcome: 'active' })
+      .whereRaw('expires_at>clock_timestamp()')
+      .count('* as n')
+      .first()
+    await trx
+      .from('attempts')
+      .where({ mission, id, owner, outcome: 'screening' })
+      .update({
+        outcome: trx.raw(
+          "CASE WHEN expires_at<=clock_timestamp() THEN 'expired' WHEN ?::int>=5 THEN 'released' ELSE 'active' END",
+          [Number(active?.n)]
+        ),
+      })
+  }
+
   async advance(trx: Trx, p: Publication, c: Published) {
     const mission = c.mission.slug
     const attempt: Attempt = await trx
@@ -252,7 +273,13 @@ export default class CoordinationService {
       .where({ mission, id: p.attempt, owner: p.owner, agent: p.agent, generation: p.generation })
       .forUpdate()
       .first()
-    if (!attempt || !(await this.current(trx, mission, attempt))) return 'lease_lost'
+    if (!attempt || attempt.tip !== p.base) return 'lease_lost'
+    if (attempt.outcome === 'screening') {
+      if (attempt.expires_at <= new Date()) {
+        await trx.from('attempts').where({ mission, id: p.attempt }).update({ outcome: 'expired' })
+        return 'lease_lost'
+      }
+    } else if (!(await this.current(trx, mission, attempt))) return 'lease_lost'
     await trx.from('attempts').where({ mission, id: attempt.id }).update({ tip: p.oid })
     if (p.action !== 'complete') return 'open'
     await trx.from('attempts').where({ mission, id: p.attempt }).update({ outcome: 'completed' })

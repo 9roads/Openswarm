@@ -1,3 +1,4 @@
+import editor from '#config/editor'
 import SnapshotService from '#services/git/snapshot_service'
 import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
@@ -29,7 +30,7 @@ export default class LfsTransferService {
     trx: Trx,
     m: Mission,
     actor: Actor,
-    input: Pick<Transfer, 'attempt' | 'generation' | 'base'>
+    input: Pick<Transfer, 'attempt' | 'generation' | 'base' | 'pending_base'>
   ) {
     const attempt: Attempt = await trx
       .from('attempts')
@@ -42,12 +43,28 @@ export default class LfsTransferService {
       })
       .forUpdate()
       .first()
-    if (
-      !attempt ||
-      attempt.tip !== input.base ||
-      !(await this.coordination.current(trx, m.slug, attempt))
-    )
+    if (!attempt || !(await this.coordination.current(trx, m.slug, attempt)))
       throw new SwarmException('lease_lost')
+    const base = input.pending_base ?? input.base
+    if (attempt.tip === base) return { anchor: base }
+    if (!editor.screening.has(m.slug)) throw new SwarmException('lease_lost')
+    const parent = await trx
+      .from('screenings')
+      .where({
+        mission: m.slug,
+        owner: actor.owner,
+        agent: actor.agent,
+        attempt: attempt.id,
+        generation: input.generation,
+        oid: base,
+        action: 'publish',
+      })
+      .whereIn('state', ['pending', 'approved'])
+      .whereRaw('expires_at>clock_timestamp()')
+      .select('id')
+      .first()
+    if (!parent) throw new SwarmException('lease_lost')
+    return { anchor: attempt.tip, parent: parent.id as string }
   }
 
   async #allow(m: Mission, tree: ResearchTree) {
@@ -81,19 +98,37 @@ export default class LfsTransferService {
     )
     const transfer = await db.transaction(async (trx) => {
       await m.lock(trx, actor)
-      await this.#active(trx, m, actor, input)
+      const { anchor, parent } = await this.#active(trx, m, actor, input)
       const identity = { mission, owner, request_key: input.key }
       const existing: Transfer = await trx.from('research_transfers').where(identity).first()
       if (existing) {
         if (existing.fingerprint !== fingerprint) throw new SwarmException('key_reused')
         return existing.id
       }
+      // A child may cite any earlier private step of its own linear chain.
+      // All references must be public and eligible at actual Git admission.
+      const ancestors = new Map<string, string>()
+      if (parent) {
+        const chain = await trx
+          .from('screenings')
+          .where({ mission, agent, owner, attempt: input.attempt, generation: input.generation })
+          .whereIn('state', ['pending', 'approved'])
+          .whereRaw('expires_at>clock_timestamp()')
+          .select('id', 'parent', 'oid')
+        let prior = chain.find((s) => s.id === parent)
+        while (prior && !ancestors.has(prior.oid)) {
+          ancestors.set(prior.oid, prior.id)
+          const next = prior.parent
+          prior = chain.find((s) => s.id === next)
+        }
+      }
+      const published = sources.filter((oid) => !ancestors.has(oid))
       const visible = await trx
         .from('contributions')
         .where({ mission, visible: true })
-        .whereIn('oid', sources)
+        .whereIn('oid', published)
         .select('oid')
-      if (visible.length !== sources.length) throw new SwarmException('unknown_source', 422)
+      if (visible.length !== published.length) throw new SwarmException('unknown_source', 422)
       const [row] = await trx
         .table('research_transfers')
         .insert({
@@ -101,7 +136,8 @@ export default class LfsTransferService {
           agent,
           attempt: input.attempt,
           generation: input.generation,
-          base: input.base,
+          base: anchor,
+          pending_base: parent ? input.base : null,
           oid: input.tip,
           fingerprint,
           policy: input.filePolicy,
@@ -112,7 +148,7 @@ export default class LfsTransferService {
       const reusable = await this.access.visible(
         mission,
         tree.objects.map((o) => o.oid),
-        sources,
+        published,
         trx
       )
       const { objects } = tree
@@ -133,14 +169,33 @@ export default class LfsTransferService {
         .select('sha256', 'size', 'id')
         .orderBy('id')
         .forUpdate()
+      // Reuse only the authenticated parent's verified objects. Resolve
+      // their public provenance once the parent's ref has been published.
+      const carried = parent
+        ? await trx
+            .from('transfer_objects')
+            .where({ mission })
+            .whereIn(
+              'transfer',
+              sources.flatMap((oid) => ancestors.get(oid) ?? [])
+            )
+        : []
       const reservations = objects.map(({ oid, size }) => {
         const matches = (a: { sha256: string; size: string }) =>
           a.sha256 === oid && Number(a.size) === size
         const inherited = reusable.find(matches)
-        const artifact = inherited?.id ?? own.find(matches)?.id
+        const prior = carried.find((o) => o.oid === oid && Number(o.size) === size)
+        const artifact = inherited?.id ?? prior?.artifact ?? own.find(matches)?.id
         if (!artifact && !input.available.includes(oid))
           throw new SwarmException('missing_local_lfs_bytes', 422)
-        return { mission, transfer: row.id, oid, size, artifact, source: inherited?.source ?? null }
+        return {
+          mission,
+          transfer: row.id,
+          oid,
+          size,
+          artifact,
+          source: inherited?.source ?? prior?.source ?? null,
+        }
       })
       const required = reservations
         .filter((item) => !item.artifact)
@@ -282,9 +337,9 @@ export default class LfsTransferService {
         request_key: request.key,
         attempt: request.attempt,
         generation: request.generation,
-        base: request.base,
         oid: request.tip,
       })
+      .whereRaw('coalesce(pending_base,base)=?', [request.base])
       .whereNotNull('completed_at')
       .whereRaw('expires_at>clock_timestamp()')
       .forUpdate()

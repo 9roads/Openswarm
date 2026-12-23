@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto'
+import SwarmException from '#exceptions/swarm_exception'
 import swarm from '#config/swarm'
 import type { FilePolicy } from '#types/protocol'
 import { limits, reference } from '#lib/protocol'
@@ -50,6 +51,27 @@ export default class WalgitService {
     })
     if (!response.ok) throw new Error(`WalGit ${path} returned ${response.status}`)
     return response.json() as Promise<T>
+  }
+
+  async promote(repo: string, p: Publication, pack: Buffer, ticket: string) {
+    const command = '0'.repeat(40) + ' ' + p.oid + ' ' + p.ref + '\0report-status\n'
+    const packet = (command.length + 4).toString(16).padStart(4, '0') + command + '0000'
+    const response = await fetch(swarm.internal + '/' + repo + '.git/git-receive-pack', {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(30000),
+      headers: {
+        'content-type': 'application/x-git-receive-pack-request',
+        'authorization': 'Bearer ' + ticket,
+      },
+      body: Buffer.concat([Buffer.from(packet), pack]),
+    })
+    if (!response.ok) throw new Error('Git promotion unavailable')
+    // Git reports a refused pack in its packet stream even with HTTP 200.
+    // Leave ambiguous reports to exact-ref readback and reconciliation.
+    const report = await response.text()
+    if (report.includes('invalid pack, parent or snapshot'))
+      throw new SwarmException('git_pack_rejected', 422)
   }
 
   async ref(repo: string, ref: string): Promise<string | null> {

@@ -130,6 +130,7 @@ router
         router.post('/attempts/:id/resume', [controllers.Resumptions, 'store']).as('resume')
         router.post('/attempts/:id/renew', [controllers.Renewals, 'store']).as('renew')
         router.post('/attempts/:id/release', [controllers.Releases, 'store']).as('release')
+        router.get('/pushes', [controllers.Pushes, 'index']).as('submissions')
         router.get('/pushes/:id', [controllers.Pushes, 'show']).as('status')
         router.post('/pushes/:id/confirm', [controllers.Confirmations, 'store']).as('confirm')
       })

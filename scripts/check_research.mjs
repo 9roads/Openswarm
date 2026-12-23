@@ -255,6 +255,7 @@ try {
       if(url.endsWith('/pushes')) retrying=true
       if ((point==='admitted'||point==='durable') && retrying && url.endsWith('/confirm')) kill()
       const response=await fetch(url,...args)
+      if(point==='screened' && url.endsWith('/pushes') && response.status===202) kill()
       if (point==='started' && url.endsWith('/attempts') && response.status===200) {
         const {id}=await response.json()
         writeFileSync(join(process.env.HOME,'started-id'),id)
@@ -635,7 +636,7 @@ try {
     'Selected exact LFS bytes in a clean checkout, reused both files, reproduced the observation and restored the graph.'
   )
   if (process.env.SWARM_BEYOND_NEPTUNE === 'true' && process.env.SWARM_BEYOND_SHARING === 'true')
-    await checkBeyond({ Researcher, sql, ace, api, digest, sandbox, contents, parse })
+    await checkBeyond({ Researcher, sql, ace, api, digest, sandbox, contents, parse, origin })
 } finally {
   rmSync(sandbox, { recursive: true, force: true })
 }

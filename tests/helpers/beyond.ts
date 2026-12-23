@@ -1,3 +1,4 @@
+import editorConfig from '#config/editor'
 import { randomUUID } from 'node:crypto'
 import { getActiveTestOrFail } from '@japa/runner'
 import db from '@adonisjs/lucid/services/db'
@@ -232,7 +233,14 @@ export default class BeyondPilot extends Pilot {
   }
 
   override async setup() {
-    const cleanup = await super.setup()
+    const restore = await super.setup()
+    // Direct-admission fixtures exercise the unscreened mission setting.
+    const original = editorConfig.screening
+    editorConfig.screening = new Set()
+    const cleanup = () => {
+      editorConfig.screening = original
+      return restore()
+    }
     try {
       const repo = 'test/' + mission
       await db.table('missions').insert({ slug: mission, repo, seed })

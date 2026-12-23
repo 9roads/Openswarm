@@ -3,6 +3,9 @@ import { digest } from '#lib/protocol'
 import { safeEqual } from '@adonisjs/core/helpers'
 
 export default {
+  screening: new Set<string>(
+    env.get('SWARM_SCREENING_BEYOND_NEPTUNE', true) ? ['beyond-neptune'] : []
+  ),
   invites: new Map([['beyond-neptune', env.get('SWARM_EDITOR_TOKEN_BEYOND_NEPTUNE')]]),
   sampleSize: 20,
   maxBytes: 32 * 1024,

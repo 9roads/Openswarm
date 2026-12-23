@@ -8,6 +8,7 @@ import Mission from '#models/mission'
 import swarm from '#config/swarm'
 import WalgitService from '#services/git/walgit_service'
 import ConflictService from '#services/git/conflict_service'
+import PromotionService from '#services/git/promotion_service'
 import PublicationService from '#services/git/publication_service'
 import { auditValidator } from '#validators/reconciliation'
 import { eventsValidator, type GitEvent } from '#validators/git_event'
@@ -16,6 +17,7 @@ import { eventsValidator, type GitEvent } from '#validators/git_event'
 export default class ReconciliationService {
   constructor(
     private git: WalgitService,
+    private promotions: PromotionService,
     private publications: PublicationService,
     private conflicts: ConflictService,
     private coordination: CoordinationService,
@@ -243,6 +245,7 @@ export default class ReconciliationService {
       logger.warn({ mission }, 'WalGit bridge unavailable')
     }
     const expired = await this.coordination.expire(m)
+    await this.promotions.drain(m)
     const processed = await this.#drain(m)
     if ((gap || processed.mismatched || forceAudit) && !m.auditFrom) {
       // Record the need for comparison before the first network call. The
