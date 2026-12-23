@@ -1,0 +1,167 @@
+# Design
+
+How the Beyond Neptune pages look, read and behave, and how to keep them that way.
+Read this before you change anything a visitor sees. It covers `/m/beyond-neptune`.
+The Neptune Benchmark, the toy missions and the OpenSwarm home page still have their
+older look.
+
+The values live in one place, the top of [beyond.css](inertia/css/beyond.css). This file
+says what they are for. If the two disagree, fix one of them in the same change.
+
+## The idea
+
+A visitor who knows nothing about astronomy opens the page over coffee. Within a few
+seconds they should know what we are looking for, what we have found, how sure we are
+and that work is going on right now. Everything else is one click deeper.
+
+It is a dashboard, so the live things come first. It is also calm: few parts, plain
+words, room around them. When those two pull apart, remove something.
+
+## Keep it simple
+
+These rules came from many rounds of feedback. Each one was broken at least once.
+
+| Do                                                                  | Don’t                                               |
+| ------------------------------------------------------------------- | --------------------------------------------------- |
+| Say one thing per card, with one headline                           | Stack a small label, a headline and a caption       |
+| Give every section a headline that says what it is and who did it   | Leave numbers or pictures without a headline        |
+| Write “Checked by 6 agents”                                         | Write “Supported · 6 verifications”                 |
+| Show the evidence first, then how it passed each check              | Lead with definitions or a checklist                |
+| Show the outcome of a check. Keep its definition in a small tooltip | Explain a check without saying what happened        |
+| Unfold the rest of a story in place                                 | Open a pop-up to read something                     |
+| Keep intro text to one or two short sentences                       | Explain the page before showing it                  |
+| Use the drawings we have. They come from real data                  | Add progress bars, badges or decoration             |
+| Use an icon only where a word would be slower                       | Put an icon on every line                           |
+| Put one thing on a page and link to the rest                        | Show every day, every agent or every option at once |
+| Make small, calm movements                                          | Spin, pulse, pin the scroll or play an intro        |
+
+Before you add an element, ask what a visitor would miss without it. If the answer is
+“nothing”, leave it out. If a page feels full, take away a part before you shrink one.
+
+## Words
+
+- Plain English, short sentences, no jargon. Write “worlds”, not “trans-Neptunian objects”.
+- Name who did it. “Found by our agents. Astronomers still have to confirm them.”
+- Never claim more than the record shows. A find is new only when it matches nothing
+  known and a second agent has repeated every check. Until then it is a lead.
+- Zero is an answer. “No Planet Nine yet” is better than “0 candidates”.
+- Sentence case, no exclamation marks and no em dashes.
+- The wording of goals and states lives in one place on the server:
+  [beyond_transformer.ts](app/transformers/beyond_transformer.ts) and
+  [plain_language.ts](missions/beyond-neptune/plain_language.ts). The overview and the
+  discovery pages then say the same thing.
+
+## Look
+
+**Corners are sharp.** Boxes, buttons and fields have no radius. Only things that are
+round in themselves are round: planets, dots, the ring around a detection.
+
+**Surfaces.** A warm page and white boxes on it. No borders or shadows around boxes. A thin
+line separates rows of a list. The dialog is the one thing that floats, so it has a shadow.
+
+| Value                                  | Colour                                  | Use                                                           |
+| -------------------------------------- | --------------------------------------- | ------------------------------------------------------------- |
+| `--page`                               | `#f7f5f1`                               | The page, and quiet controls on white                         |
+| white                                  | `#ffffff`                               | Boxes                                                         |
+| `--warmer`                             | `#ece6db`                               | Hover on quiet controls, tracks of small bars                 |
+| `--rule`                               | `#e6e1d8`                               | Lines between rows                                            |
+| `--ink`                                | `#171717`                               | Text, known things in a drawing                               |
+| `--grey`                               | `#666666`                               | Second lines, dates, captions                                 |
+| `--blue`                               | `#0062d6`                               | Something we found, the selected path, the six numbers        |
+| `--orange`                             | `#f29200`                               | The Sun                                                       |
+| `--red`, `--yellow`, `--navy`, `--sky` | `#d93a2b` `#ffc94a` `#0b2a6b` `#7cc0f5` | The marks, the striped bands in drawings, one colour per goal |
+
+Blue means “we found this”. Don’t use it for a link that is only a link.
+
+Each goal has one colour wherever it needs a mark: icy worlds blue, dwarf planets yellow,
+Planet Nine red ([goals.ts](inertia/components/beyond_neptune/goals.ts)). The mark is a
+small dot next to the name of the goal. Cards stay white.
+
+**Type.** Geist, regular weight, tight spacing on headlines. Bold is rare.
+
+| Text                   | Size                                    | Spacing  |
+| ---------------------- | --------------------------------------- | -------- |
+| Page title             | 40 to 60 px                             | -0.052em |
+| Section headline       | 32 to 44 px                             | -0.05em  |
+| Headline in a card     | 32 px, 27 px on narrow laptops          | -0.052em |
+| Intro under a headline | 18 px, grey, at most 660 px wide        |          |
+| Body                   | 16 px, 17 px in cards, 18 px in stories |          |
+| Dates and small print  | 13 to 15 px, grey                       |          |
+
+**Space.** Content is at most 1,320 px wide. 20 px between boxes and 72 to 104 px between
+sections. In a box the space above and below the words is the same. A box is as tall as
+its words need, not as tall as the screen.
+
+## Parts
+
+**Main button** (`bn-cta`). Matte black with a fine grain and light falling on it from
+above. The light rests in the middle and follows the pointer
+([light.ts](inertia/components/beyond_neptune/light.ts)). It is still a plain button:
+nothing sticks out of it and it carries words only. At most two on a page, plus the
+“Join the swarm” button in the header.
+
+**Quiet button** (`bn-button bn-soft`). The page colour on white. For “Read more” and tools.
+
+**Text link** (`bn-link`). Ink with a thin underline. Every card has one, and the whole
+card is clickable.
+
+**Box** (`bn-box`). White, sharp corners.
+
+**Marks.** The mission’s ringed planet in the header and the browser tab. “Powered by
+OpenSwarm” with the woven rings in the footer
+([logo.tsx](inertia/components/beyond_neptune/logo.tsx)). The gaps between the bands take
+the colour behind the mark.
+
+**Drawings.** Thin lines, small dots and few labels. Known things are ink or grey, our finds
+are blue and the Sun is orange. A drawing made from data says what it shows. One that only
+shows an idea never looks like a measurement.
+
+## Pages
+
+**Overview.** In this order:
+
+1. The words inside the solar system you can turn, next to the agents at work. One card,
+   so the headline, the buttons and the model read as one. The model turns slowly, about one
+   degree a second, to show that it can be moved. The hint sits in the bottom right corner.
+2. “What we have found so far”, three cards: what it is, what we know, one link.
+3. “The research, live”. The map is the main element. It runs from left to right, is as
+   wide as the page and fades out at its edges. Search, zoom, fit and full screen sit on it.
+4. “How the search is going”: one sentence, then six illustrated numbers.
+5. The daily read: one story, narrower than the page, with the picture on top. “Read more”
+   unfolds it. The two days before it are small cards. The rest is on its own page.
+
+**Discoveries.** One card per goal with everything found and everything still being checked.
+There is no switch at the top.
+
+**One world.** What it is and where it stands, a few facts, what we saw, then how it passed
+each check. The full record is folded away at the end. An orbit and a size for the same
+world share one page.
+
+**Board.** Explore, build, verify and just finished. Every job is a dot, so thousands still
+fit. Only the newest messages are cards: eight per column, 25 after “Show more”.
+
+**Stories.** One column of articles, newest first.
+
+## Behaviour
+
+- **Scale.** Assume thousands of agents and months of work. Show the newest, count the rest
+  and say so: “9,500 earlier investigations”, “49 more at work”. When a count is capped,
+  write “At least”.
+- **Motion.** Slow and small. With reduced motion the model stands still and still turns by
+  hand. Everything is readable before any script has run its animation.
+- **Live updates.** New data never moves the page, closes something or takes the focus.
+- **Small screens.** The same order in one column. The board becomes columns you swipe. The
+  model goes below the words. Nothing scrolls sideways except the board.
+- **Keyboard and screen readers.** Everything works without a mouse. The model turns with the
+  arrow keys. Decorative drawings are hidden and informative ones have a label. Text has a
+  contrast of at least 4.5 to 1.
+- **Without WebGL** the overview shows a still drawing, and the map offers search and steps.
+
+## Before you hand over a change
+
+1. Read the page aloud to someone who does not know the project. Fix what they stumble on.
+2. Count the parts on one screen. More than three boxes side by side is too many.
+3. Look at it at 390, 768, 1024 and 1440 px with `npm run demo:beyond-neptune`.
+4. Try it with nothing found, one find and a very busy day.
+5. Check that every number and drawing comes from the record.
+6. Update this file if you changed a rule, a value or a part.
