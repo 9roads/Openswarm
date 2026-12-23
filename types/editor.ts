@@ -1,3 +1,5 @@
+import type { tasks } from '../app/values/editorial.js'
+import type { Edition } from '#validators/edition'
 import type { Trx } from '#types/swarm'
 
 export type Fact = {
@@ -13,6 +15,7 @@ export type Fact = {
 }
 export type EditorialBrief = {
   instructions: string
+  diagramExamples: string
   eligibility: string
   check: (text: string, sources: Fact[]) => void
   facts: (mission: string, oids: string[], trx: Trx) => Promise<Fact[]>
@@ -28,11 +31,15 @@ export type StoredEdition = Omit<PublicEdition, 'published'> & {
   published_at: Date
   sources: { oid: string; fingerprint: string }[]
 }
+export type EditorialTask = (typeof tasks)[number]
 export type EditorialPass = {
+  task: EditorialTask
+  expiresAt: Date
   id: string
   first: string
   through: string
 }
+export type Highlight = Omit<Edition['highlights'][number], 'sources'> & { sources: Fact[] }
 export type EditorialSnapshot = {
   prompt: string
   facts: Fact[]

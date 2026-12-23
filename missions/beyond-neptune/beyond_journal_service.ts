@@ -296,6 +296,14 @@ export default class BeyondJournalService {
         return {
           verification,
           view: 'discoveries' as const,
+          hasResearch: Boolean(
+            focus &&
+            (await trx
+              .from('beyond_public')
+              .where({ mission: m.slug, scope: objective })
+              .select('oid')
+              .first())
+          ),
           totals,
           pending,
           sync,
@@ -312,24 +320,64 @@ export default class BeyondJournalService {
     )
   }
 
-  async research(m: Mission, { scope, q, offset = 0 }: JournalFilter) {
+  async #highlights(m: Mission, trx: Trx) {
+    const cards = await this.editor.highlights(m, trx, this.mission.editorial)
+    if (!cards.length) return []
+    const ids = [...new Set(cards.flatMap((c) => c.sources.map((s) => s.oid)))]
+    const authors: { oid: string; agent: string }[] = await trx
+      .from('contributions as c')
+      .join('publications as p', (j) =>
+        j
+          .on('p.mission', 'c.mission')
+          .on('p.id', 'c.push')
+          .on('p.oid', 'c.oid')
+          .on('p.owner', 'c.owner')
+      )
+      .where('c.mission', m.slug)
+      .where('p.state', 'published')
+      .whereIn('c.oid', ids)
+      .select('c.oid', 'p.agent')
+    const agents = new Map(authors.map((a) => [a.oid, a.agent]))
+    return cards.map(({ sources, ...card }) => ({
+      ...card,
+      agents: new Set(sources.map((s) => agents.get(s.oid)).filter(Boolean)).size,
+      sources: sources.map(({ oid, summary }) => ({ oid, summary })),
+    }))
+  }
+
+  async research(m: Mission, { scope, kind, q, offset = 0 }: JournalFilter) {
     return db.transaction(
       async (trx) => {
         const sync = await m.progressSnapshot(trx)
+        // The first page of the archive is already in the board's preview.
+        const board =
+          !scope && !kind && !q && !offset
+            ? {
+                ...(await this.#graphWindow(m, trx, 18)),
+                graphRevision: await this.#graphRevision(m, trx),
+                totals: await this.mission.progress.totals(m.slug, trx),
+                highlights: await this.#highlights(m, trx),
+              }
+            : null
         const search = this.#reports(m.slug, trx)
         if (scope) search.where('r.scope', scope)
+        if (kind) search.where('r.kind', kind)
         if (q) search.whereRaw("c.search @@ websearch_to_tsquery('english',?)", [q])
-        const rows: Bulletin[] = await search
-          .orderBy('r.created_at', 'desc')
-          .orderBy('r.oid')
-          .offset(offset)
-          .limit(pageSize + 1)
+        const rows: Bulletin[] =
+          board?.recent ??
+          (await search
+            .orderBy('r.created_at', 'desc')
+            .orderBy('r.oid')
+            .offset(offset)
+            .limit(pageSize + 1))
         const activity = await m.activity(trx)
         return {
           view: 'research' as const,
           sync,
           activity,
+          board,
           scope,
+          kind,
           q,
           offset,
           more: rows.length > pageSize,

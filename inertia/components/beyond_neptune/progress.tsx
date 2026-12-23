@@ -5,6 +5,7 @@ import ResearchNumbers from './numbers'
 import Overview from './overview'
 import ResearchGraph from './research_graph'
 import SolarSystem from './solar_system'
+import JoinSwarm from './join_swarm'
 import Diagram from './diagram'
 import type { BeyondPage, View } from './types'
 
@@ -18,10 +19,12 @@ export default function Progress({
   data,
   live,
   activity,
+  swarmOrigin,
 }: {
   data: View<'progress'>
   live: string
   activity: BeyondPage['activity']
+  swarmOrigin: string
 }) {
   return (
     <>
@@ -36,6 +39,7 @@ export default function Progress({
             We’re searching telescope images for worlds beyond Neptune that astronomers may have
             missed.
           </p>
+          <JoinSwarm origin={swarmOrigin} />
         </div>
         <SolarSystem />
       </section>

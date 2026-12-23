@@ -9,6 +9,8 @@ export default class DiscoveriesController {
   async index({ mission, inertia, response, request }: HttpContext, journal: BeyondJournalService) {
     const input = await request.validateUsing(beyondPageValidator)
     response.header('Cache-Control', 'no-store')
+    // A submitted search can include blank filters to request all claims.
+    if (!Object.keys(request.qs()).length) return response.redirect().toRoute('beyond-neptune')
     return inertia.render('missions/beyond-neptune/discoveries', {
       data: async () =>
         BeyondTransformer.transform(await journal.discoveries(mission, input)).useVariant(

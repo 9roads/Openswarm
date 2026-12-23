@@ -354,12 +354,14 @@ export class EdgeSchema extends BaseModel {
 }
 
 export class EditorBlockSchema extends BaseModel {
-  static $columns = ['body', 'category', 'edition', 'headline', 'kind', 'limitation', 'mission', 'position', 'previous', 'reason', 'scope', 'story', 'withdrawnAt'] as const
+  static $columns = ['body', 'category', 'drawing', 'edition', 'headline', 'kind', 'limitation', 'mission', 'position', 'previous', 'reason', 'scope', 'story', 'withdrawnAt'] as const
   $columns = EditorBlockSchema.$columns
   @column()
   declare body: string
   @column()
   declare category: string | null
+  @column()
+  declare drawing: Record<string, unknown> | null
   @column()
   declare edition: string
   @column()
@@ -385,7 +387,7 @@ export class EditorBlockSchema extends BaseModel {
 }
 
 export class EditorEditionSchema extends BaseModel {
-  static $columns = ['id', 'mission', 'publishedAt', 'revision', 'seed', 'through', 'version'] as const
+  static $columns = ['id', 'mission', 'publishedAt', 'revision', 'seed', 'task', 'through', 'version'] as const
   $columns = EditorEditionSchema.$columns
   @column()
   declare id: string
@@ -398,14 +400,33 @@ export class EditorEditionSchema extends BaseModel {
   @column()
   declare seed: string
   @column()
+  declare task: string
+  @column()
   declare through: bigint | number
   @column()
   declare version: number
 }
 
+export class EditorInputSchema extends BaseModel {
+  static $columns = ['fingerprint', 'mission', 'oid', 'ordinal', 'reservation'] as const
+  $columns = EditorInputSchema.$columns
+  @column()
+  declare fingerprint: string
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare oid: string
+  @column()
+  declare ordinal: number
+  @column()
+  declare reservation: string
+}
+
 export class EditorRunSchema extends BaseModel {
-  static $columns = ['finishedAt', 'firstSeq', 'id', 'lastSeq', 'mission', 'model', 'outcome', 'promptVersion', 'seed', 'snapshot', 'startedAt', 'tokens', 'version'] as const
+  static $columns = ['agent', 'finishedAt', 'firstSeq', 'id', 'lastSeq', 'mission', 'model', 'outcome', 'promptVersion', 'seed', 'snapshot', 'startedAt', 'task', 'tokens', 'version'] as const
   $columns = EditorRunSchema.$columns
+  @column()
+  declare agent: string | null
   @column.dateTime()
   declare finishedAt: DateTime | null
   @column()
@@ -417,7 +438,7 @@ export class EditorRunSchema extends BaseModel {
   @column({ isPrimary: true })
   declare mission: string
   @column()
-  declare model: string
+  declare model: string | null
   @column()
   declare outcome: string
   @column()
@@ -428,6 +449,8 @@ export class EditorRunSchema extends BaseModel {
   declare snapshot: string | null
   @column.dateTime()
   declare startedAt: DateTime
+  @column()
+  declare task: string
   @column()
   declare tokens: number | null
   @column()
@@ -454,7 +477,7 @@ export class EditorSourceSchema extends BaseModel {
 }
 
 export class EditorStateSchema extends BaseModel {
-  static $columns = ['dueAt', 'expiresAt', 'failures', 'lease', 'mission', 'processed', 'seed', 'version'] as const
+  static $columns = ['dueAt', 'expiresAt', 'failures', 'lease', 'mission', 'processed', 'seed', 'task', 'version'] as const
   $columns = EditorStateSchema.$columns
   @column.dateTime()
   declare dueAt: DateTime
@@ -470,6 +493,8 @@ export class EditorStateSchema extends BaseModel {
   declare processed: bigint | number
   @column()
   declare seed: string
+  @column()
+  declare task: string
   @column()
   declare version: number
 }
@@ -710,7 +735,7 @@ export class OwnerSchema extends BaseModel {
   @column()
   declare suspended: boolean
   @column.dateTime()
-  declare verifiedAt: DateTime
+  declare verifiedAt: DateTime | null
 }
 
 export class PackReceiptSchema extends BaseModel {

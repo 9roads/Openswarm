@@ -2,9 +2,10 @@
 import 'reflect-metadata'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
+import { parseArgs, parseEnv } from 'node:util'
 import { Ignitor } from '@adonisjs/core/ignitor'
 import { build } from 'vite'
 
@@ -14,8 +15,11 @@ const port = Number(values.port)
 if (!Number.isInteger(port) || port < 0 || port > 65535)
   throw new Error('Use --port 0 through 65535')
 const host = '127.0.0.1'
-const origin = 'http://' + host + (port ? ':' + port : '')
 const home = '/m/beyond-neptune'
+
+// The read-only demo cannot handle device logins. Target the pilot in the agent prompt.
+const pilot =
+  process.env.APP_URL ?? parseEnv(readFileSync(new URL('.env.example', root), 'utf8')).APP_URL
 
 // Ignore local application settings. Lucid still validates its configuration on boot.
 Object.assign(process.env, {
@@ -23,7 +27,7 @@ Object.assign(process.env, {
   ENV_PATH: fileURLToPath(new URL('tmp/demo-env/', root)),
   HOST: host,
   PORT: String(port),
-  APP_URL: origin,
+  APP_URL: pilot,
   APP_KEY: randomBytes(32).toString('hex'),
   LOG_LEVEL: 'warn',
   SESSION_DRIVER: 'memory',

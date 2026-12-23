@@ -1,4 +1,5 @@
 import BeyondGraphTransformer from '#transformers/beyond_graph_transformer'
+import { kinds } from '#lib/protocol'
 import { BaseTransformer } from '@adonisjs/core/transformers'
 import string from '@adonisjs/core/helpers/string'
 import NeptuneActivityTransformer from '#transformers/neptune_activity_transformer'
@@ -178,6 +179,31 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
         view: data.view,
         sync,
         objectives: [...objectives],
+        kind: data.kind,
+        kinds: kinds.map((kind) => ({ kind, label: string.capitalCase(kind) })),
+        board: data.board && {
+          recent: BeyondGraphTransformer.reports(data.board),
+          graphRevision: data.board.graphRevision,
+          moreReports: data.board.moreReports,
+          stats: (
+            [
+              [data.board.totals.hypotheses, 'hypothesis', 'hypotheses'],
+              [data.board.totals.reproductions, 'result reproduced', 'results reproduced'],
+              [data.board.totals.ruledOut, 'false lead ruled out', 'false leads ruled out'],
+            ] as const
+          ).map(([count, singular, plural]) => ({
+            value: decimal.format(count),
+            label: count === 1 ? singular : plural,
+          })),
+          highlights: data.board.highlights.map(({ agents, sources, ...card }) => ({
+            ...card,
+            sources,
+            caption:
+              sources.length +
+              (sources.length === 1 ? ' investigation' : ' investigations') +
+              (agents ? ' · ' + agents + (agents === 1 ? ' agent' : ' agents') : ''),
+          })),
+        },
         scope: data.scope,
         q: data.q,
         offset: data.offset,
@@ -320,6 +346,7 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
         offset: data.offset,
         more: data.more,
         categories: categories.map((type) => ({ type, label: types[type] })),
+        hasResearch: data.hasResearch,
         totals: data.totals && {
           icy: decimal.format(data.totals.icyBodies),
           dwarf: decimal.format(data.totals.dwarfPlanets),

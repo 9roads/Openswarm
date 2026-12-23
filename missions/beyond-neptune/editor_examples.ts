@@ -1,0 +1,10 @@
+// Compact examples of the dashboard's alignment, motion, noise, orbit,
+// archive and repeat illustrations in the editor's restricted SVG format.
+export const editorExamples = [
+  `<rect x="18" y="16" width="70" height="70" opacity=".3"/><rect x="38" y="30" width="70" height="70" opacity=".5"/><path d="M53 51 L73 65 L146 55" stroke-dasharray="2 3"/><circle cx="73" cy="65" r="3" fill="#171717"/><circle cx="146" cy="55" r="12" stroke="#0062D6"/><circle cx="146" cy="55" r="3" stroke="none" fill="#0062D6"/>`,
+  `<rect x="4" y="25" width="48" height="66" opacity=".3"/><rect x="66" y="25" width="48" height="66" opacity=".3"/><rect x="128" y="25" width="48" height="66" opacity=".3"/><path d="M17 76 L90 58 L163 40" stroke="#0062D6" stroke-dasharray="2 3"/><circle cx="17" cy="76" r="3" fill="#0062D6" stroke="none"/><circle cx="90" cy="58" r="3" fill="#0062D6" stroke="none"/><circle cx="163" cy="40" r="3" fill="#0062D6" stroke="none"/>`,
+  `<path d="M4 81 L22 72 L29 40 L35 90 L55 74 L69 81 L89 21 L98 47 L108 44 L120 86 L136 72 L151 92 L176 78" opacity=".45"/><path d="M4 80 C76 80 66 80 89 32 C102 8 103 80 130 80 L176 80" stroke="#0062D6" stroke-width="1.5"/><circle cx="92" cy="29" r="4" fill="#0062D6" stroke="none"/>`,
+  `<circle cx="44" cy="74" r="4" fill="#171717"/><path d="M14 85 C6 44 156 5 166 32 C178 65 21 112 14 85 Z" opacity=".4"/><path d="M124 22 Q159 15 166 32" stroke="#0062D6"/><circle cx="151" cy="20" r="4" stroke="none" fill="#0062D6"/>`,
+  `<path d="M18 28 Q75 110 166 62" opacity=".5"/><rect x="6" y="16" width="24" height="24"/><rect x="57" y="61" width="24" height="24"/><circle cx="18" cy="28" r="2" fill="#171717"/><circle cx="69" cy="73" r="2" fill="#171717"/><circle cx="166" cy="62" r="4" fill="#0062D6" stroke="none"/>`,
+  `<path d="M18 24 Q80 24 149 60 Q80 96 18 96" opacity=".5"/><circle cx="18" cy="24" r="5"/><circle cx="18" cy="96" r="5"/><circle cx="149" cy="60" r="14" stroke="#0062D6"/><path d="M142 60 L147 65 L156 54" stroke="#0062D6" stroke-width="1.5"/>`,
+].map((body) => `<svg viewBox="0 0 180 120">${body}</svg>`)

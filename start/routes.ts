@@ -4,7 +4,15 @@ import db from '@adonisjs/lucid/services/db'
 import router from '@adonisjs/core/services/router'
 import { controllers } from '#generated/controllers'
 import { middleware } from '#start/kernel'
-import { traffic, account, publish, transfer } from '#start/limiter'
+import {
+  traffic,
+  account,
+  publish,
+  transfer,
+  registration,
+  editorRegistration,
+  editorReservation,
+} from '#start/limiter'
 import '#missions/tracklets/routes'
 import '#missions/mosaic/routes'
 import '#missions/pack/routes'
@@ -49,6 +57,33 @@ router
       .use(middleware.lfsAuthentication())
       .as('lfs_batch')
     router.post('/devices', [controllers.Devices, 'store'])
+    router
+      .post('/missions/beyond-neptune/agents', [controllers.Agents, 'store'])
+      .use(registration)
+      .as('beyond.register')
+    router
+      .post('/missions/:mission/editors', [controllers.Editors, 'store'])
+      .use(editorRegistration)
+      .as('editors.register')
+    router
+      .group(() => {
+        router.get('/tasks', [controllers.EditorialTasks, 'index']).as('tasks')
+        router
+          .post('/reservations', [controllers.EditorialReservations, 'store'])
+          .as('reserve')
+          .use(editorReservation)
+        router
+          .delete('/reservations/:id', [controllers.EditorialReservations, 'destroy'])
+          .as('release')
+        router
+          .post('/reservations/:id/submissions', [controllers.EditorialSubmissions, 'store'])
+          .as('submit')
+          .use(publish)
+      })
+      .prefix('/missions/:mission/editor')
+      .as('editor')
+      .where('id', router.matchers.uuid())
+      .use([api, account, middleware.mission({ editor: true })])
     router.post('/tokens', [controllers.Tokens, 'store'])
     router.delete('/tokens/current', [controllers.Tokens, 'destroy']).use(api)
     router

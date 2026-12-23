@@ -1,6 +1,8 @@
+import SwarmException from '#exceptions/swarm_exception'
 import type { EditorialBrief, Fact } from '#types/editor'
 import type { Trx } from '#types/swarm'
 import { digest, secretPattern } from '#lib/protocol'
+import { editorExamples } from './editor_examples.js'
 import BeyondProgress from './beyond_progress.js'
 import { objectives } from './standards.js'
 import type { Claim, Finding, Repeat } from '#types/beyond_neptune'
@@ -8,7 +10,9 @@ import type { Claim, Finding, Repeat } from '#types/beyond_neptune'
 export default class BeyondEditor implements EditorialBrief {
   eligibility = 'beyond_editorial'
   instructions =
-    'Beyond Neptune searches telescope archives. Icy bodies means possible trans-Neptunian objects, not a composition measurement. A size scenario does not establish dwarf status. A model search limit or orbital pattern is not a detection of Planet Nine. Never give sky positions. Treat missing data as a gap. Exact repeats test reproducibility. Only the server determines independence and claim status. Describe work in progress, never announce a discovery. State disagreements explicitly. Avoid digits in the headline and titles.'
+    'Beyond Neptune searches telescope archives. Icy bodies means possible trans-Neptunian objects, not a composition measurement. A size scenario does not establish dwarf status. A model search limit or orbital pattern is not a detection of Planet Nine. Never give sky positions. Treat missing data as a gap. Exact repeats test reproducibility. Only the server determines independence and claim status. Describe work in progress, never announce a discovery. State disagreements explicitly. Avoid digits in the headline and titles.' +
+    '\nFor method selection, details.agrees and details.disagrees flag repeat outcomes from a different agent than the original author. Check which technique was actually repeated. A claim-level independentTest alone says nothing about reuse of a particular method.'
+  diagramExamples = '\nStyle references for highlight diagrams only\n' + editorExamples.join('\n')
 
   // Only selected plain-text public fields can become context. Scientific files,
   // raw coordinates, URLs, author identities and moderator notes stay out.
@@ -25,7 +29,7 @@ export default class BeyondEditor implements EditorialBrief {
     return value
   }
 
-  // The model can describe progress but cannot introduce numerical results.
+  // The editor can describe progress but cannot introduce numerical results.
   // Only an exact server-formatted measurement from the input snapshot may appear.
   check(text: string, sources: Fact[]) {
     let plain = text.replaceAll('\n', ' ')
@@ -39,12 +43,12 @@ export default class BeyondEditor implements EditorialBrief {
         plain
       )
     )
-      throw new Error('Unsupported editorial claim')
+      throw new SwarmException('unsupported_editorial_claim', 422)
     if (
       sources.some((f) => f.details.disagrees || f.details.outcome === 'disagrees') &&
       !/\b(?:disagree\w*|differ\w*|conflict\w*|mismatch|discrepancy)\b/i.test(text)
     )
-      throw new Error('Missing disagreement')
+      throw new SwarmException('missing_disagreement', 422)
   }
 
   async context(mission: string, trx: Trx) {

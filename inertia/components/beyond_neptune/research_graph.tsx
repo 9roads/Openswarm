@@ -1,6 +1,7 @@
 import { Link, useHttp } from '@adonisjs/inertia/react'
 import {
   ArrowRight,
+  ArrowDown,
   ChevronLeft,
   ChevronRight,
   Minus,
@@ -15,6 +16,7 @@ import type { Data } from '@generated/data'
 import type { View } from './types'
 import type { MapControls } from './research_map'
 
+type BoardData = View<'progress'> | NonNullable<View<'research'>['board']>
 export type Research = View<'progress'>['recent']
 
 function GraphPage({
@@ -246,7 +248,7 @@ function Board({
   picked,
   select,
 }: {
-  data: View<'progress'>
+  data: BoardData
   visible: boolean
   picked?: string
   select: (id: string) => void
@@ -342,7 +344,7 @@ function Board({
   )
 }
 
-export default function ResearchGraph({ data }: { data: View<'progress'> }) {
+export default function ResearchGraph({ data }: { data: BoardData }) {
   const board = useRef<HTMLElement>(null)
   const [picked, select] = useState<string>()
   const [visible, show] = useState(false)
@@ -361,11 +363,35 @@ export default function ResearchGraph({ data }: { data: View<'progress'> }) {
   return (
     <section ref={board} className="bn-research" aria-label="Research board">
       <div className="bn-research-title">
-        <h2>Research board</h2>
-        <Link route="beyond.research" className="bn-next">
-          All research <ArrowRight size={16} />
-        </Link>
+        {'stats' in data ? (
+          <>
+            <h1>Research board</h1>
+            <button
+              type="button"
+              className="bn-next"
+              onClick={() => document.getElementById('investigations')?.focus()}
+            >
+              All investigations <ArrowDown size={16} />
+            </button>
+          </>
+        ) : (
+          <>
+            <h2>Research board</h2>
+            <Link route="beyond.research" className="bn-next">
+              All research <ArrowRight size={16} />
+            </Link>
+          </>
+        )}
       </div>
+      {'stats' in data && (
+        <ul className="bn-board-stats">
+          {data.stats.map(({ label, value }) => (
+            <li key={label}>
+              <strong>{value}</strong> {label}
+            </li>
+          ))}
+        </ul>
+      )}
       <Board
         key={data.graphRevision}
         data={data}

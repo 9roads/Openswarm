@@ -1,20 +1,18 @@
 import env from '#start/env'
-
-const model = env.get('SWARM_EDITOR_MODEL', '')
-const daily = env.get('SWARM_EDITOR_DAILY_CALLS', 4)
-const apiKey = env.get('SWARM_EDITOR_API_KEY')
+import { digest } from '#lib/protocol'
+import { safeEqual } from '@adonisjs/core/helpers'
 
 export default {
-  enabled:
-    env.get('NODE_ENV') !== 'test' &&
-    env.get('SWARM_EDITOR', false) &&
-    Boolean(apiKey?.release()) &&
-    /^gemini-[a-zA-Z0-9.-]{1,60}$/.test(model),
-  apiKey,
-  model,
-  dailyCalls: Number.isSafeInteger(daily) ? Math.min(12, Math.max(0, daily)) : 0,
-  maxBytes: 32 * 1024,
-  timeout: 12000,
-  maxOutputTokens: 1800,
+  invites: new Map([['beyond-neptune', env.get('SWARM_EDITOR_TOKEN_BEYOND_NEPTUNE')]]),
   sampleSize: 20,
+  maxBytes: 32 * 1024,
+
+  // Bind issued credentials to this invitation generation. Rotation invalidates
+  // existing editor sessions without retaining the shared secret in the database.
+  ability(slug: string, authorization?: string) {
+    const secret = this.invites.get(slug)?.release()
+    if (!secret || secret.length < 32 || secret.trim() !== secret) return null
+    if (authorization !== undefined && !safeEqual(authorization, 'Bearer ' + secret)) return null
+    return 'edit:' + slug + ':' + digest(secret)
+  },
 }

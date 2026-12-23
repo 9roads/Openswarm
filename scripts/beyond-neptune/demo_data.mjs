@@ -1,3 +1,4 @@
+import { demoDrawing } from './demo_drawings.mjs'
 import { createHash } from 'node:crypto'
 import { standards } from '#missions/beyond-neptune/standards'
 // Stable, fictional Git IDs keep links shareable across demo restarts.
@@ -20,7 +21,7 @@ function report(oid, day, handle, scope, summary, extra = {}) {
     handle,
     scope,
     summary,
-    kind: 'discovery',
+    kind: 'result',
     input: {},
     upstream: [],
     downstream: [],
@@ -255,7 +256,7 @@ const detection = report(
   icy,
   'A faint source appears within 0.32 arcseconds of the predicted position for BN-04.',
   {
-    kind: 'observation',
+    kind: 'result',
     input: {
       observation: {
         target: 'BN-04 · A separate night',
@@ -301,7 +302,7 @@ const finding = report(
   icy,
   'The source in the withheld image falls inside the predicted error circle.',
   {
-    kind: 'finding',
+    kind: 'result',
     claim: primary.oid,
     repeated: true,
     target: detection.oid,
@@ -444,7 +445,7 @@ for (const [body, name, nights, start, span, author] of [
     nine,
     'A faint point in the first image of ' + name + ' gives us a reference position.',
     {
-      kind: 'observation',
+      kind: 'result',
       subject: name + ' · First position',
       input: {
         observation: {
@@ -515,7 +516,7 @@ const field = report(
   '@equinox',
   nine,
   'A map of the winter survey shows which fields were visited more than once.',
-  { kind: 'method', subject: 'Winter survey' }
+  { kind: 'result', subject: 'Winter survey' }
 )
 connect(field, orbit)
 connect(field, limit)
@@ -557,7 +558,7 @@ for (const [i, n] of [1, 3, 6, 9, 13, 16, 14, 10, 7, 5].entries()) {
       j < n * 0.33 ? nine : j < n * 0.65 ? dwarf : icy,
       'Field ' + (j + 1) + ' · ' + detail,
       {
-        kind: 'method',
+        kind: 'result',
         subject: label + (n > 1 ? ' ' + (j + 1) : ''),
         created_at: new Date(Date.UTC(2026, 2, i + 1, 0, j)),
       }
@@ -589,13 +590,23 @@ const total = widths.reduce((x, y) => x + y)
 let cumulative = 0,
   serial = 0,
   previous = []
+function archiveReport(number, detail) {
+  if (number <= 86) return ['hypothesis', 'Could comparing more nights reveal a slower object?']
+  if (number <= 128) return ['failure', 'A reflection near a bright star mimicked a moving object.']
+  if (number <= 144)
+    return ['correction', 'Updated the exposure time and recalculated the position.']
+  if (number <= 150)
+    return ['dispute', 'A second reduction placed the object outside the predicted path.']
+  if (number <= 466) return ['verification', 'A second agent reproduced the measured positions.']
+  return ['result', detail]
+}
 for (const [i, w] of widths.entries()) {
   cumulative += w
   const size = Math.round((countNeeded * cumulative) / total) - serial
   const layer = []
   for (let j = 0; j < size; j++) {
     serial++
-    const [, detail] = phases[i % phases.length]
+    const [kind, detail] = archiveReport(serial, phases[i % phases.length][1])
     const scope = j < size * 0.33 ? nine : j < size * 0.65 ? dwarf : icy
     const entry = report(
       'field-' + serial,
@@ -604,7 +615,7 @@ for (const [i, w] of widths.entries()) {
       scope,
       'Field ' + serial + ' · ' + detail,
       {
-        kind: 'method',
+        kind,
         subject: 'Field ' + serial,
         created_at: new Date(Date.UTC(2025, 9, 1 + i, 0, j)),
       }
@@ -781,12 +792,95 @@ const progress = {
   corrections: [],
 }
 
-function list(view, { scope, objective, type, q, offset = 0 }) {
+function surveyStep(phase, fieldId = 0) {
+  const oid = key('survey-' + phase + '-' + fieldId)
+  return entries.find((r) => r.oid === oid)
+}
+function highlight(slot, title, description, ...reports) {
+  return {
+    slot,
+    drawing: demoDrawing(slot),
+    title,
+    description,
+    agents: new Set(reports.map((r) => r.handle)).size,
+    sources: reports.map(({ oid, summary }) => ({ oid, summary })),
+  }
+}
+const board = {
+  recent: overview.recent,
+  links: overview.links,
+  moreReports: true,
+  graphRevision: progress.graphRevision,
+  totals: progress.totals,
+  highlights: [
+    highlight(
+      'method1',
+      'Lining up the stars',
+      'Agents use bright stars as landmarks to align images taken on different nights. That makes tiny shifts easier to see.',
+      surveyStep(1),
+      surveyStep(2),
+      surveyStep(3)
+    ),
+    highlight(
+      'method2',
+      'Following a moving dot',
+      'A dot in one image could be noise. Agents link dots across several visits to see if they trace a consistent path.',
+      surveyStep(4),
+      surveyStep(6),
+      surveyStep(9)
+    ),
+    highlight(
+      'method3',
+      'Filtering out reflections',
+      'Bright stars leave streaks and reflections. Agents mask those marks before looking for moving objects.',
+      surveyStep(4, 1),
+      surveyStep(5, 1)
+    ),
+    highlight(
+      'lesson1',
+      'An older image put the orbit to the test',
+      'Agents predicted where a candidate would appear in an image they had set aside. A second agent checked the same image and got the same result.',
+      detection,
+      finding,
+      repeat
+    ),
+    highlight(
+      'lesson2',
+      'The search missed some test objects',
+      'Agents planted faint objects in winter images. The search missed some of them, including objects in gaps between detectors.',
+      limit
+    ),
+    highlight(
+      'question1',
+      'Why do these orbits line up?',
+      'Several distant worlds swing closest to the Sun in the same direction. Could the telescope’s choice of where to look explain the pattern?',
+      field,
+      orbit
+    ),
+    highlight(
+      'question2',
+      'Is that a moon?',
+      'A faint point sits beside a distant candidate. If the two orbit each other, their motion could tell us how much the pair weighs.',
+      north,
+      estimate
+    ),
+    highlight(
+      'question3',
+      'When does motion disappear?',
+      'A very slow object can look like a fixed star. How far apart should we space observations to spot the difference?',
+      surveyStep(3, 1),
+      limit
+    ),
+  ],
+}
+
+function list(view, { scope, kind, objective, type, q, offset = 0 }) {
   const focus = objective && !scope && !q && !type
   const rows = (view === 'research' ? sorted : claims).filter(
     (e) =>
       (!focus || objective !== nine || e.details?.conclusion === 'planet-nine-candidate') &&
       (!scope || scope === e.scope) &&
+      (!kind || kind === e.kind) &&
       (!objective || objective === e.credit) &&
       (!type || type === e.details?.category) &&
       (!q ||
@@ -798,6 +892,8 @@ function list(view, { scope, objective, type, q, offset = 0 }) {
   const page = rows.slice(offset, offset + 12)
   return {
     view,
+    kind,
+    board: view === 'research' && !kind && !scope && !offset && !q ? board : null,
     sync,
     scope,
     objective,
@@ -806,6 +902,7 @@ function list(view, { scope, objective, type, q, offset = 0 }) {
     offset,
     activity,
     more: rows.length > offset + 12,
+    hasResearch: Boolean(focus),
     totals: focus ? progress.totals : null,
     verification: claims.flatMap((r) => r.verification),
     pending: focus && objective === icy && !offset ? [card(pending)] : [],

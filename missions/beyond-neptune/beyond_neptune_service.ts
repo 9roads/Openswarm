@@ -78,6 +78,19 @@ export default class BeyondNeptuneService implements MissionService {
     trx: Trx,
     sources: Parameters<NonNullable<MissionService['authorize']>>[3]
   ) {
+    // Admission already checks that a repeat comes from a different owner
+    // and uses the original inputs. Only the actions below need a verified account.
+    if (
+      record.metadata?.finding ||
+      record.links.some(({ relation }) => relation === 'corrects' || relation === 'refutes')
+    ) {
+      const reviewer = await trx
+        .from('owners')
+        .where('id', p.owner)
+        .whereNotNull('verified_at')
+        .first()
+      if (!reviewer) throw new SwarmException('verified_reviewer_required', 403)
+    }
     const byId = new Map(sources.map((s) => [s.oid, s]))
     const evidence = input as Evidence
     const claim = evidence.discovery

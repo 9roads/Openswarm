@@ -343,13 +343,15 @@ before registering a private deployment. Local use requires no cloud account.
   disable proxy buffering and compression on `text/event-stream` and test
   cross-instance delivery, forced reconnects and spare capacity for Git.
   Verify both public cursors after missed events and at the request timeout.
-- Keep `SWARM_EDITOR=false` until the service owner approves the public fields
-  sent to the configured external model. Use a dedicated managed secret,
-  an explicit model ID and a cost cap. Test the actual provider with permitted
-  fixtures. Monitor failures, call counts, timeouts, expired leases, backlog
-  and withdrawals. Disable generation without blocking reconciliation.
+- Drain previous application instances before migrating editor reservations.
+  The upgrade keeps the daily archive, expires pending server runs and changes
+  the lease key. Rollback refuses to discard agent history once a task has run.
+- Enable [editor agents](mission-editor-plan.md) with a dedicated managed secret
+  for `SWARM_EDITOR_TOKEN_BEYOND_NEPTUNE`. Share it only with trusted editors.
+  Test rotation, expired leases, validation, corrections and withdrawal.
+  Monitor pending tasks and rejected submissions. Git reconciliation runs independently.
 - Back up the entire database, including moderation history, research receipts
-  and the `editor_*` tables. Restore in isolation with generation disabled.
+  and the `editor_*` tables. Restore in isolation with editor access disabled.
   Use `node ace swarm:restore beyond-neptune` to compare the projected reviews,
   relationships, distinct visits and objective totals with authenticated
   receipts. The command checks each table even on an empty board. A missing

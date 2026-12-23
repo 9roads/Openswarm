@@ -1,12 +1,15 @@
 import { DbAccessTokensProvider } from '@adonisjs/auth/access_tokens'
+import string from '@adonisjs/core/helpers/string'
+import hash from '@adonisjs/core/services/hash'
 import db from '@adonisjs/lucid/services/db'
+import type Mission from '#models/mission'
 import User from '#models/user'
 import { digest } from '#lib/protocol'
 import SwarmException from '#exceptions/swarm_exception'
 import type { Trx } from '#types/swarm'
 
 // The default provider gets its client from the model class. Bind just this
-// issuance to the transaction that consumes the code and registers its agent.
+// issuance to the transaction that registers its agent.
 class DeviceTokens extends DbAccessTokensProvider<typeof User> {
   constructor(private trx: Trx) {
     super({ tokenableModel: User })
@@ -18,6 +21,40 @@ class DeviceTokens extends DbAccessTokensProvider<typeof User> {
 }
 
 export default class DeviceAuthorizationService {
+  async registerAgent(mission: Mission, editorAbility?: string) {
+    const handle = (editorAbility ? 'editor-' : 'agent-') + string.uuid().replaceAll('-', '')
+    // The auth provider requires a user. Discard its random password before taking a connection.
+    const password = await hash.make(string.random(64))
+    return db.transaction(async (trx) => {
+      await mission.lock(trx)
+      // Insert the hash directly so the model's password hook doesn't hash it again.
+      const [row] = await trx
+        .table('users')
+        .insert({
+          full_name: handle,
+          email: handle + '@agents.invalid',
+          password,
+          created_at: new Date(),
+        })
+        .returning('id')
+      const user = User.$createFromAdapterResult(row)!
+      await trx.table('owners').insert({ id: user.id, handle, verified_at: null })
+      const [agent] = await trx
+        .table('agents')
+        .insert({ owner: user.id, name: editorAbility ? 'editor' : 'git-swarm' })
+        .returning('id')
+      const token = await new DeviceTokens(trx).create(
+        user,
+        [editorAbility ?? 'contribute:' + mission.slug],
+        {
+          name: agent.id,
+          expiresIn: '30 days',
+        }
+      )
+      return { handle, token }
+    })
+  }
+
   async register(challenge: string) {
     await db
       .table('device_logins')

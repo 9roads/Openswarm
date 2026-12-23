@@ -16,6 +16,7 @@ export default function Pages({ data }: { data: List | View<'history'> }) {
       : {
           scope: data.scope,
           q: data.q,
+          kind: data.view === 'research' ? data.kind : undefined,
           type: data.view === 'discoveries' ? data.type : undefined,
           objective: data.view === 'discoveries' ? data.objective : undefined,
         }

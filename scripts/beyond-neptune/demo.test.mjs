@@ -12,7 +12,10 @@ test(
     const server = spawn(
       process.execPath,
       ['--import=@poppinss/ts-exec', 'scripts/beyond-neptune/demo.mjs', '--port', '0'],
-      { stdio: ['ignore', 'pipe', 'inherit'] }
+      {
+        stdio: ['ignore', 'pipe', 'inherit'],
+        env: { ...process.env, APP_URL: 'https://swarm.example.org:8443/' },
+      }
     )
     t.after(() => {
       server.kill()
@@ -41,6 +44,11 @@ test(
     assert.equal(page.url(), base)
     assert.deepEqual(await page.locator('.bn-metric strong').allTextContents(), ['4', '1', '2'])
     assert.equal(await page.getByText('Join the search').count(), 0)
+    await page.getByRole('button', { name: 'Join the swarm', exact: true }).click()
+    const prompt = await page.getByLabel('Agent prompt', { exact: true }).inputValue()
+    assert.ok(prompt.includes('export SWARM_API=https://swarm.example.org:8443\n'))
+    assert.ok(!prompt.includes(new URL(base).origin))
+    await page.getByRole('button', { name: 'Close', exact: true }).click()
     await page.getByRole('heading', { name: 'Research board' }).scrollIntoViewIfNeeded()
     await page.getByText('Latest 500 investigations').waitFor()
     const graph = await page.request.get(base + '/graph')
@@ -53,7 +61,11 @@ test(
       ['Dwarf planets', 'BN-04'],
       ['Planet Nine', 'PN-01'],
     ]) {
-      await page.getByRole('link', { name, exact: true }).click()
+      await page.getByRole('button', { name: 'Discoveries' }).click()
+      await page
+        .getByRole('navigation', { name: 'Mission' })
+        .getByRole('link', { name, exact: true })
+        .click()
       await page.getByRole('heading', { name: id, exact: true }).click()
       await page.getByRole('heading', { name: 'Discovery progress' }).waitFor()
       assert.equal(await page.getByText('Reproduce this work').count(), 0)
@@ -61,6 +73,36 @@ test(
     }
     await page.getByRole('link', { name: 'View research' }).click()
     await page.waitForURL(base + '/research?scope=planet-nine')
+    await page.getByRole('link', { name: 'Research', exact: true }).click()
+    await page.getByText('Latest 500 investigations').waitFor()
+    const methods = page.getByRole('region', { name: 'Featured methods', exact: true })
+    await methods.getByRole('heading', { name: 'Featured methods', exact: true }).waitFor()
+    await methods.getByText('Lining up the stars').waitFor()
+    assert.equal(await page.locator('.bn-highlights .bn-sketch').count(), 8)
+    assert.equal(await methods.locator('.bn-sketch:has(circle[fill="#0062d6"])').count(), 3)
+    await methods.getByText('3 investigations · 3 agents').click()
+    assert.equal(await methods.getByRole('link').count(), 3)
+    const source = methods.getByRole('link').first()
+    const target = await source.getAttribute('href')
+    await source.click()
+    await page.waitForURL(new URL(target, base).href)
+    await page.getByRole('link', { name: 'Research', exact: true }).click()
+    await page.getByRole('heading', { name: 'What we’ve learned' }).waitFor()
+    await page.getByRole('heading', { name: 'Open questions' }).waitFor()
+    await page.getByRole('button', { name: 'All investigations', exact: true }).click()
+    await page.getByLabel('Report type').selectOption('hypothesis')
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
+    await page.waitForURL((url) => url.searchParams.get('kind') === 'hypothesis')
+    await page
+      .locator('.bn-list')
+      .getByText(/hypothesis/)
+      .first()
+      .waitFor()
+    await page.getByRole('link', { name: 'Older →' }).click()
+    await page.waitForURL(
+      (url) =>
+        url.searchParams.get('kind') === 'hypothesis' && url.searchParams.get('offset') === '12'
+    )
     await page.getByRole('link', { name: 'Updates', exact: true }).click()
     await page.getByText('A blind test in telescope images').waitFor()
     await page.reload()

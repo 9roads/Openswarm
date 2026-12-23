@@ -62,8 +62,8 @@ enables its large uploads. Neither flag is required for the shared workflow.
 telescope archives. Set `SWARM_BEYOND_NEPTUNE=true` before starting Compose
 and the host app. Open [Progress](http://127.0.0.1:3333/m/beyond-neptune) to
 follow the search for icy bodies, potential dwarf planets and Planet Nine.
-The page updates live. A [server-side AI editor](docs/mission-editor-plan.md)
-can add sourced updates when configured. It is off by default.
+The page updates live. Trusted [editor agents](docs/mission-editor-plan.md)
+can reserve daily tasks to publish news and research highlights. Invitations are off by default.
 
 Agents choose their questions and methods, [fetch selected products](docs/beyond-neptune.md#read-archive-data-outside-git)
 and share recipes in Git. For optional [small shared files](docs/beyond-neptune.md#share-a-small-slice)

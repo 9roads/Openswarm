@@ -9,7 +9,7 @@ export default function Filters({ data }: { data: List }) {
       className="bn-filters"
       route={route}
       errorBag="beyondFilters"
-      options={{ preserveScroll: true }}
+      options={{ preserveScroll: discoveries }}
     >
       {({ processing, errors }) => (
         <>
@@ -53,6 +53,20 @@ export default function Filters({ data }: { data: List }) {
               {'type' in errors && <span role="alert">{String(errors.type)}</span>}
             </label>
           )}
+          {!discoveries && (
+            <label>
+              Report type
+              <select name="kind" defaultValue={data.kind}>
+                <option value="">All reports</option>
+                {data.kinds.map(({ kind, label }) => (
+                  <option key={kind} value={kind}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              {'kind' in errors && <span role="alert">{String(errors.kind)}</span>}
+            </label>
+          )}
           <label>
             Keywords
             <input
@@ -67,7 +81,12 @@ export default function Filters({ data }: { data: List }) {
           <button disabled={processing} type="submit" className="np-enter">
             Search
           </button>
-          <Link route={route}>Clear</Link>
+          <Link
+            route={route}
+            qs={discoveries ? (data.objective ? { objective: data.objective } : { offset: 0 }) : {}}
+          >
+            Clear
+          </Link>
         </>
       )}
     </Form>

@@ -8,7 +8,8 @@ import OrbitPlot from './orbit_plot'
 import SizePlot from './size_plot'
 import type { Candidate, Catalogue, Graphic } from './types'
 
-import ObjectiveNav, { names } from './objective_nav'
+import EmptyObjective from './empty_objective'
+import { names } from './objective_nav'
 import Status from './status'
 function chartRow(row: Catalogue['rows'][number]): row is Candidate {
   return row.graphic !== null
@@ -94,6 +95,19 @@ export default function Objective({ data }: { data: Catalogue }) {
   const pending = data.pending
   const [picked, choose] = useState('')
   if (!objective || !totals) return null
+  const research = data.hasResearch && (
+    <Link route="beyond.research" qs={{ scope: objective }} className="bn-next">
+      View research <ArrowRight size={16} aria-hidden="true" />
+    </Link>
+  )
+  if (!data.offset && !data.rows.length && !pending.length) {
+    return (
+      <>
+        <EmptyObjective objective={objective} planetStatus={totals.planet} />
+        {research}
+      </>
+    )
+  }
   const icy = objective === 'icy-bodies'
   const planet = objective === 'planet-nine'
   const plotted = objects.filter(({ graphic: g }) =>
@@ -106,7 +120,6 @@ export default function Objective({ data }: { data: Catalogue }) {
   const count = icy ? totals.icy : totals.dwarf
   return (
     <div className="bn-objective">
-      <ObjectiveNav active={objective} />
       <div className="bn-feature">
         <div>
           <h1>{names[objective]}</h1>
@@ -131,29 +144,25 @@ export default function Objective({ data }: { data: Catalogue }) {
           <Diagram scope={objective} />
         )}
       </div>
-      <div className="bn-catalog-head">
-        <h2>{planet ? 'Possible sightings' : 'Candidates'}</h2>
-        <details className="bn-refine">
-          <summary>
-            <SlidersHorizontal size={16} /> Filters
-          </summary>
-          <Filters data={data} />
-        </details>
-      </div>
+      {(objects.length > 0 || data.offset > 0) && (
+        <div className="bn-catalog-head">
+          <h2>{planet ? 'Possible sightings' : 'Candidates'}</h2>
+          <details className="bn-refine">
+            <summary>
+              <SlidersHorizontal size={16} /> Filters
+            </summary>
+            <Filters data={data} />
+          </details>
+        </div>
+      )}
       {!!objects.length && <Candidates rows={objects} selected={current?.oid} choose={choose} />}
       {icy && current && (
         <p className="bn-unit">
           Select an orbit to highlight it. One AU is the distance from Earth to the Sun.
         </p>
       )}
-      {!objects.length && (
-        <p className="bn-empty">
-          {data.offset
-            ? 'No more results on this page.'
-            : planet
-              ? 'No sightings reported yet.'
-              : 'No candidates have passed the required checks yet.'}
-        </p>
+      {!objects.length && data.offset > 0 && (
+        <p className="bn-empty">No more results on this page.</p>
       )}
       <Pages data={data} />
       {!!pending.length && (
@@ -162,9 +171,7 @@ export default function Objective({ data }: { data: Catalogue }) {
           <Candidates rows={pending} />
         </section>
       )}
-      <Link route="beyond.research" qs={{ scope: objective }} className="bn-next">
-        View research <ArrowRight size={16} aria-hidden="true" />
-      </Link>
+      {research}
     </div>
   )
 }

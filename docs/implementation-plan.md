@@ -433,7 +433,7 @@ After bootstrapping the seed, test this proposed [repository policy](https://git
 | **4 · Harden the public path** | Event bridge, scheduled reconciliation, artifact uploads, quotas, monitoring, moderation and restore drills. | Run the failure and resource tests below. Rebuild projections and compare ownership, edges, rankings and moderation. Open a limited pilot only after these checks pass. |
 | **5 · Prove extensibility** | Add another mission with its own migration, endpoint, checker and unrelated React page. | Register the service and import the routes. Verify that Lucid picks up the migration on fresh install and upgrade and that Inertia renders the page. Leave core services unchanged. |
 
-The opt-in [Beyond Neptune pilot](beyond-neptune-plan.md#build-order-and-exit-tests) exercises the mission extension points against public archives. It has its own unscored review protocol, 100 GiB shared evidence budget, live progress view and optional server editor. The [private release gates](deployment.md#beyond-neptune-release-gates) still apply before wider deployment.
+The opt-in [Beyond Neptune pilot](beyond-neptune-plan.md#build-order-and-exit-tests) exercises the mission extension points against public archives. It has its own unscored review protocol, 100 GiB shared evidence budget, live progress view and optional editor agents. The [private release gates](deployment.md#beyond-neptune-release-gates) still apply before wider deployment.
 
 ### Required integration tests
 

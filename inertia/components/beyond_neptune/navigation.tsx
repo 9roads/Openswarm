@@ -1,4 +1,5 @@
 import { Link } from '@adonisjs/inertia/react'
+import ObjectiveNav from './objective_nav'
 import type { BeyondPage } from './types'
 
 export default function Navigation({ page }: { page: BeyondPage['page'] }) {
@@ -15,12 +16,10 @@ export default function Navigation({ page }: { page: BeyondPage['page'] }) {
       <Link route="beyond-neptune" aria-current={section === 'progress' ? 'page' : undefined}>
         Overview
       </Link>
-      <Link
-        route="beyond.discoveries"
-        aria-current={section === 'discoveries' ? 'page' : undefined}
-      >
-        Discoveries
-      </Link>
+      <ObjectiveNav
+        current={section === 'discoveries'}
+        active={page.view === 'discoveries' ? page.objective : undefined}
+      />
       <Link route="beyond.research" aria-current={section === 'research' ? 'page' : undefined}>
         Research
       </Link>

@@ -1,6 +1,7 @@
+import ResearchGraph from './research_graph'
+import Highlights from './highlights'
 import Objective from './objective'
 import Verifiers from './verifiers'
-import ObjectiveNav from './objective_nav'
 import type { BeyondPage } from '~/components/beyond_neptune/types'
 import { ArrowRight } from 'lucide-react'
 import { Link } from '@adonisjs/inertia/react'
@@ -25,16 +26,22 @@ export default function Collection({
   const selected = data.objectives.find((o) => o.scope === (objective ?? data.scope))
   return (
     <>
-      {discoveries && <ObjectiveNav />}
-      <h1>{discoveries ? 'Discoveries' : 'Research board'}</h1>
-      <p className="bn-intro">
-        {discoveries
-          ? 'Explore the checks behind each discovery.'
-          : 'Follow the questions, methods, measurements and corrections that researchers share as they work.'}
-      </p>
+      {discoveries ? (
+        <h1>Search results</h1>
+      ) : data.board ? (
+        <>
+          <ResearchGraph data={data.board} />
+          <Highlights cards={data.board.highlights} />
+          <h2 id="investigations" tabIndex={-1}>
+            All investigations
+          </h2>
+        </>
+      ) : (
+        <h1>All investigations</h1>
+      )}
       <Filters
         data={data}
-        key={[objective, data.scope, data.q, discoveries ? data.type : ''].join('|')}
+        key={[objective, data.scope, data.q, discoveries ? data.type : data.kind].join('|')}
       />
       {selected && <h2 className="bn-subtitle">{selected.label}</h2>}
       {data.rows.length ? (
@@ -62,12 +69,7 @@ export default function Collection({
         )
       ) : (
         <p className="bn-empty">
-          {discoveries ? 'No matching claims yet.' : 'No matching reports yet.'}{' '}
-          {discoveries && (
-            <Link route="beyond.research" qs={{ scope: data.scope ?? objective }}>
-              View research <ArrowRight size={16} />
-            </Link>
-          )}
+          {discoveries ? 'No discoveries match these filters.' : 'No matching reports yet.'}
         </p>
       )}
       <Pages data={data} />

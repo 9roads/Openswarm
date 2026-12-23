@@ -1,23 +1,25 @@
-import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
-import logger from '@adonisjs/core/services/logger'
-import { randomUUID } from 'node:crypto'
+import string from '@adonisjs/core/helpers/string'
+import SwarmException from '#exceptions/swarm_exception'
+import { tasks, editorialInstructions } from '../values/editorial.js'
 import config from '#config/editor'
 import type Mission from '#models/mission'
 import { digest } from '#lib/protocol'
-import type { ReviewSelection, Trx } from '#types/swarm'
-import type { EditorialBrief, EditorialPass, EditorialSnapshot, StoredEdition } from '#types/editor'
-import { editionValidator, type Edition } from '#validators/edition'
-import EditorialProviderService from '#services/editorial_provider_service'
+import type { Actor, ReviewSelection, Trx } from '#types/swarm'
+import type {
+  EditorialBrief,
+  EditorialTask,
+  EditorialPass,
+  EditorialSnapshot,
+  StoredEdition,
+  Highlight,
+} from '#types/editor'
+import { taskSlots, editionValidator, type Edition } from '#validators/edition'
 
-// Older formats count towards spend but cannot appear in the daily archive.
-const promptVersion = 4
+const promptVersion = 6
 const updates = ['published', 'disputed', 'policy_changed', 'restored', 'conflict']
 
-@inject()
 export default class EditorialService {
-  constructor(private provider: EditorialProviderService) {}
-
   // Check cited sources and adjacent records whose links may now be private.
   // Restoring access never silently republishes previously withdrawn prose.
   static async withdrawChanged(
@@ -48,6 +50,8 @@ export default class EditorialService {
       )
       UPDATE editor_blocks b SET withdrawn_at=clock_timestamp()
       FROM stale s WHERE (s.mission,s.edition)=(b.mission,b.edition)
+        -- Position zero holds the evidence for the headline and all daily items.
+        AND (s.position=b.position OR (s.position=0 AND b.kind='item'))
         AND b.withdrawn_at IS NULL`,
       [
         affected?.query ?? trx.knexRawQuery('SELECT NULL::text AS oid WHERE false'),
@@ -61,8 +65,8 @@ export default class EditorialService {
     if (rowCount) await m.advanceEdition(trx)
   }
 
-  // The server privately binds the entire edition to the supplied reports.
-  // Never send the model’s input references to the public page.
+  // The server privately binds the daily news to the supplied reports.
+  // Never send the editor’s input references to the public page.
   async editions(
     m: Mission,
     trx: Trx,
@@ -86,7 +90,7 @@ export default class EditorialService {
         JOIN editor_runs r USING (mission,id)
         JOIN editor_blocks h ON (h.mission,h.edition)=(e.mission,e.id)
           AND h.kind='headline' AND h.withdrawn_at IS NULL
-        WHERE e.mission=? AND e.seed=? AND e.version=? AND r.prompt_version=?
+        WHERE e.mission=? AND e.seed=? AND e.version=? AND r.prompt_version BETWEEN 4 AND ?
           AND (?='' OR e.id=nullif(?,'')::uuid)
         ORDER BY e.revision DESC LIMIT ? OFFSET ?
       )
@@ -96,7 +100,7 @@ export default class EditorialService {
           FROM editor_blocks b WHERE (b.mission,b.edition)=(p.mission,p.id) AND b.kind='item'
         ) END AS items,
         json_agg(json_build_object('oid',s.oid,'fingerprint',s.fingerprint)) AS sources
-      FROM page p JOIN editor_sources s ON (s.mission,s.edition)=(p.mission,p.id)
+      FROM page p JOIN editor_sources s ON (s.mission,s.edition)=(p.mission,p.id) AND s.position=0
       GROUP BY p.mission,p.id,p.published_at,p.revision,p.headline
       ORDER BY p.revision DESC
     `,
@@ -125,174 +129,246 @@ export default class EditorialService {
       }))
   }
 
-  async scheduled(m: Mission, deadline: number) {
-    if (!config.enabled || !config.dailyCalls || deadline - Date.now() < config.timeout + 2000)
-      return
-    let pass: EditorialPass | undefined
-    const mission = m.slug
-    try {
-      const { editorial: brief } = await m.service()
-      if (!brief) return
-      pass = await this.#reserve(m)
-      if (!pass) return
-      const snapshot = await this.#snapshot(m, pass, brief)
-      if (!snapshot.facts.length) {
-        await this.#finish(m, pass, snapshot, { headline: null, items: [] }, null)
-        return
-      }
-      if (
-        Buffer.byteLength(snapshot.prompt) > config.maxBytes ||
-        Date.now() + config.timeout + 1000 > deadline
+  // Every slot is bound to its own evidence. Replacing or retiring a card
+  // withdraws its predecessor permanently, even if the new sources disappear.
+  async highlights(m: Mission, trx: Trx, brief: EditorialBrief): Promise<Highlight[]> {
+    const { rows }: { rows: (Omit<Highlight, 'sources'> & Pick<StoredEdition, 'sources'>)[] } =
+      await trx.rawQuery(
+        `
+        SELECT b.story AS slot,b.drawing,b.headline AS title,b.body AS description,
+          json_agg(json_build_object('oid',s.oid,'fingerprint',s.fingerprint) ORDER BY s.ordinal) AS sources
+        FROM editor_blocks b JOIN editor_editions e ON (e.mission,e.id)=(b.mission,b.edition)
+        JOIN editor_runs r ON (r.mission,r.id)=(e.mission,e.id)
+        JOIN editor_sources s ON (s.mission,s.edition,s.position)=(b.mission,b.edition,b.position)
+        WHERE b.mission=? AND e.seed=? AND e.version=? AND r.prompt_version=?
+          AND b.kind='highlight' AND b.withdrawn_at IS NULL
+        GROUP BY b.mission,b.edition,b.position ORDER BY b.story
+      `,
+        [m.slug, m.seed, m.version, promptVersion]
       )
-        throw new Error('Editorial input deferred')
-      await this.#authorizeDispatch(m, pass, snapshot.prompt)
-      // Inference never runs under a database lock.
-      const { output, tokens } = await this.provider.generate(brief.instructions, snapshot.prompt)
-      const edition = await editionValidator.validate(output)
-      await this.#finish(m, pass, snapshot, edition, tokens)
-    } catch {
-      logger.warn({ mission }, 'Editorial update deferred')
-      if (!pass) return
-      try {
-        await db.transaction(async (trx) => {
-          const state = await trx
-            .from('editor_state')
-            .where({ mission, lease: pass!.id })
-            .whereRaw('expires_at>clock_timestamp()')
-            .forUpdate()
-            .first()
-          if (!state) return
-          await trx
-            .from('editor_state')
-            .where({ mission, lease: pass!.id })
-            .update({
-              failures: state.failures + 1,
-              lease: null,
-              expires_at: null,
-              due_at: trx.raw("now()+ ? * interval '5 minutes'", [
-                Math.min(72, 2 ** state.failures),
-              ]),
-            })
-          await trx
-            .from('editor_runs')
-            .where({ mission, id: pass!.id })
-            .update({ outcome: 'deferred', finished_at: trx.raw('now()') })
-        })
-      } catch {
-        // An unavailable database leaves a short lease for the next reconciliation.
-        logger.warn({ mission }, 'Editorial lease left to expire')
-      }
-    }
-  }
-
-  // Cancel dispatch if visibility changed while assembling the snapshot.
-  async #authorizeDispatch(m: Mission, pass: EditorialPass, prompt: string) {
-    await db.transaction(async (trx) => {
-      await this.#ensureCurrent(m, pass, trx)
-      const rows = await trx
-        .from('editor_runs')
-        .where({ mission: m.slug, id: pass.id, outcome: 'reserved' })
-        .update({ snapshot: digest(prompt), outcome: 'generating' })
-        .returning('id')
-      if (!rows.length) throw new Error('Editorial pass unavailable')
+    if (!rows.length) return []
+    const ids = [...new Set(rows.flatMap((r) => r.sources.map((s) => s.oid)))]
+    const facts = await brief.facts(m.slug, ids, trx)
+    const eligible = new Map(facts.map((f) => [f.oid, f]))
+    return rows.flatMap(({ sources, ...card }) => {
+      const verified = sources.flatMap(({ oid, fingerprint }) => {
+        const fact = eligible.get(oid)
+        return fact?.fingerprint === fingerprint ? [fact] : []
+      })
+      return verified.length === sources.length ? [{ ...card, sources: verified }] : []
     })
   }
 
-  async #ensureCurrent(m: Mission, pass: EditorialPass, trx: Trx) {
-    const mission = m.slug
-    await m.lock(trx)
-    const state = await trx
-      .from('editor_state')
-      .where({ mission, lease: pass.id })
-      .whereRaw('expires_at>clock_timestamp()')
-      .forUpdate()
-      .first()
-    if (!state) throw new Error('Expired editor lease')
-    if (
-      await trx
-        .from('mission_events')
-        .where({ mission })
-        .where('seq', '>', pass.through)
-        .whereIn('type', updates)
-        .first()
+  // Only reservations advance the schedule. Polling is read-only.
+  async tasks(m: Mission, actor: Actor) {
+    const { rows } = await db.rawQuery(
+      `
+      SELECT t.task, s.due_at, s.expires_at,
+        CASE WHEN r.agent=? THEN r.id END AS reservation,
+        CASE WHEN s.expires_at>clock_timestamp() THEN 'reserved'
+          WHEN s.due_at>clock_timestamp() THEN 'scheduled'
+          WHEN EXISTS (SELECT 1 FROM mission_events e WHERE e.mission=?
+            AND e.seq>coalesce(s.processed,0) AND e.type=ANY(?::text[])) THEN 'available'
+          ELSE 'idle' END AS status
+      FROM unnest(?::text[]) t(task)
+      LEFT JOIN editor_state s ON s.task=t.task AND s.mission=? AND s.seed=? AND s.version=?
+      LEFT JOIN editor_runs r ON r.mission=s.mission AND r.id=s.lease
+    `,
+      [actor.agent, m.slug, updates, tasks, m.slug, m.seed, m.version]
     )
-      throw new Error('Research changed')
+    return rows.map(
+      (row: {
+        task: EditorialTask
+        status: string
+        due_at: Date
+        expires_at: Date
+        reservation: string | null
+      }) => ({
+        task: row.task,
+        status: row.status,
+        ...(row.status === 'scheduled' && { dueAt: row.due_at }),
+        ...(row.status === 'reserved' && {
+          expiresAt: row.expires_at,
+          ...(row.reservation && { reservation: row.reservation }),
+        }),
+      })
+    )
   }
 
-  async #reserve(m: Mission): Promise<EditorialPass | undefined> {
+  async #claim(m: Mission, actor: Actor, task: EditorialTask): Promise<EditorialPass> {
     const mission = m.slug
     return db.transaction(async (trx) => {
-      const active = await m.lock(trx)
-      const identity = { mission, seed: m.seed, version: m.version }
-      // Scope the cursor to the actual science protocol and seed. Older
-      // editions stay archived, and their provider calls still count.
-      await trx
-        .from('editor_state')
-        .where({ mission })
-        .where((q) => q.whereNot('seed', m.seed).orWhereNot('version', m.version))
-        .delete()
-      await trx.table('editor_state').insert(identity).onConflict('mission').ignore()
+      const active = await m.lock(trx, actor)
+      const identity = { mission, task, seed: m.seed, version: m.version }
       const state = await trx
         .from('editor_state')
-        .where(identity)
-        .whereRaw('due_at<=now() AND (lease IS NULL OR expires_at<=now())')
+        .where({ mission, task })
+        .select(
+          '*',
+          trx.raw(
+            'due_at<=clock_timestamp() AND (lease IS NULL OR expires_at<=clock_timestamp()) AS available'
+          )
+        )
         .forUpdate()
         .first()
-      if (!state) return
-      if (state.lease) {
-        await trx
-          .from('editor_runs')
-          .where({ mission, id: state.lease })
-          .update({ outcome: 'expired', finished_at: trx.raw('now()') })
-        await trx
-          .from('editor_state')
-          .where({ mission, lease: state.lease })
-          .update({ lease: null, expires_at: null })
-      }
+      const current = state?.seed === m.seed && state?.version === m.version
+      if (current && !state.available) throw new SwarmException('task_unavailable')
+      const processed = current ? state.processed : 0
       const first = await trx
         .from('mission_events')
         .where({ mission })
-        .where('seq', '>', state.processed)
+        .where('seq', '>', processed)
         .whereIn('type', updates)
         .orderBy('seq')
         .first()
-      const seen = String(active.next_seq)
-      if (!first) {
-        await trx
-          .from('editor_state')
-          .where(identity)
-          .update({
-            processed: seen,
-            lease: null,
-            expires_at: null,
-            due_at: trx.raw("now()+interval '24 hours'"),
-          })
-        return
-      }
-      const usage = await trx
-        .from('editor_runs')
-        .where({ mission })
-        .whereNotNull('snapshot')
-        .whereRaw("started_at>now()-interval '24 hours'")
-        .count('* as n')
-        .first()
-      if (Number(usage?.n) >= config.dailyCalls) return
-      const pass = { id: randomUUID(), first: String(first.seq), through: seen }
+      if (!first) throw new SwarmException('task_unavailable')
+      if (state?.lease) await this.#close(trx, mission, state.lease, 'expired')
+      const id = string.uuid()
+      const through = String(active.next_seq)
       await trx.table('editor_runs').insert({
         ...identity,
-        id: pass.id,
+        id,
+        agent: actor.agent,
         prompt_version: promptVersion,
-        model: config.model,
-        first_seq: pass.first,
-        last_seq: pass.through,
+        first_seq: first.seq,
+        last_seq: through,
         outcome: 'reserved',
       })
-      await trx
-        .from('editor_state')
-        .where(identity)
-        .update({ lease: pass.id, expires_at: trx.raw("now()+interval '45 seconds'") })
-      return pass
+      const [lease] = await trx
+        .table('editor_state')
+        .insert({
+          ...identity,
+          processed,
+          lease: id,
+          expires_at: trx.raw("clock_timestamp()+interval '15 minutes'"),
+        })
+        .onConflict(['mission', 'task'])
+        .merge()
+        .returning('expires_at')
+      return { id, task, first: String(first.seq), through, expiresAt: lease.expires_at }
     })
+  }
+
+  async #owned(m: Mission, actor: Actor, id: string, trx: Trx) {
+    await m.lock(trx, actor)
+    const run = await trx
+      .from('editor_runs as r')
+      .join('editor_state as s', function () {
+        this.on('s.mission', 'r.mission').andOn('s.lease', 'r.id').andOn('s.task', 'r.task')
+      })
+      .where({
+        'r.mission': m.slug,
+        'r.id': id,
+        'r.agent': actor.agent,
+        'r.seed': m.seed,
+        'r.version': m.version,
+        'r.outcome': 'reserved',
+      })
+      .whereRaw('s.expires_at>clock_timestamp()')
+      .select('r.task', 'r.last_seq', 'r.snapshot')
+      .forUpdate()
+      .first()
+    if (!run) throw new SwarmException('reservation_unavailable')
+    return {
+      task: run.task as EditorialTask,
+      through: String(run.last_seq),
+      ready: Boolean(run.snapshot),
+    }
+  }
+
+  async #close(
+    trx: Trx,
+    mission: string,
+    id: string,
+    outcome: 'expired' | 'released' | 'stale' | 'published' | 'skipped',
+    through?: string
+  ) {
+    await trx.from('editor_inputs').where({ mission, reservation: id }).delete()
+    await trx
+      .from('editor_runs')
+      .where({ mission, id })
+      .update({ outcome, finished_at: trx.raw('clock_timestamp()') })
+    const lease = trx.from('editor_state').where({ mission, lease: id })
+    if (outcome !== 'expired') lease.whereRaw('expires_at>clock_timestamp()')
+    const advanced = await lease
+      .update({
+        lease: null,
+        expires_at: null,
+        ...(through && {
+          processed: through,
+          due_at: trx.raw("clock_timestamp()+interval '24 hours'"),
+        }),
+      })
+      .returning('mission')
+    if (!advanced.length) throw new SwarmException('reservation_unavailable')
+  }
+
+  async release(m: Mission, actor: Actor, id: string) {
+    await db.transaction(async (trx) => {
+      await this.#owned(m, actor, id, trx)
+      await this.#close(trx, m.slug, id, 'released')
+    })
+  }
+
+  async reserve(m: Mission, actor: Actor, task: EditorialTask) {
+    const { editorial: brief } = await m.service()
+    if (!brief) throw new SwarmException('editor_unavailable', 403)
+    const pass = await this.#claim(m, actor, task)
+    const mission = m.slug
+    try {
+      // Read the graph without holding a mission lock. Check visibility again
+      // before handing any report to the agent.
+      const snapshot = await this.#snapshot(m, pass, brief)
+      if (Buffer.byteLength(snapshot.prompt) > config.maxBytes)
+        throw new SwarmException('editor_input_too_large', 503)
+      await db.transaction(async (trx) => {
+        await this.#owned(m, actor, pass.id, trx)
+        if (
+          await trx
+            .from('mission_events')
+            .where({ mission })
+            .where('seq', '>', pass.through)
+            .whereIn('type', updates)
+            .first()
+        )
+          throw new SwarmException('research_changed')
+        if (!snapshot.facts.length)
+          return this.#close(trx, mission, pass.id, 'skipped', pass.through)
+        await trx.table('editor_inputs').multiInsert(
+          snapshot.facts.map(({ oid, fingerprint }, ordinal) => ({
+            mission,
+            reservation: pass.id,
+            ordinal,
+            oid,
+            fingerprint,
+          }))
+        )
+        await trx
+          .from('editor_runs')
+          .where({ mission, id: pass.id })
+          .update({ snapshot: digest(snapshot.prompt) })
+      })
+      if (!snapshot.facts.length) return
+      const allowed = taskSlots[task]
+      return {
+        id: pass.id,
+        task,
+        expiresAt: pass.expiresAt,
+        instructions: [
+          editorialInstructions.common,
+          brief.instructions,
+          editorialInstructions[task],
+          task === 'update' ? '' : editorialInstructions.cards + '\n' + brief.diagramExamples,
+        ].join('\n'),
+        slots: allowed,
+        schema: editionValidator.responseSchema(allowed),
+        input: JSON.parse(snapshot.prompt),
+      }
+    } catch (error) {
+      // If the database is unavailable the bounded lease still expires.
+      await this.release(m, actor, pass.id).catch(() => {})
+      throw error
+    }
   }
 
   async #snapshot(
@@ -349,6 +425,15 @@ export default class EditorialService {
             trx
           ))
         )
+        const dailyCount = facts.length
+        const existing = pass.task === 'update' ? [] : await this.highlights(m, trx, brief)
+        const included = new Set(facts.map((f) => f.oid))
+        for (const card of existing) {
+          for (const fact of card.sources) {
+            if (!included.has(fact.oid)) facts.push(fact)
+            included.add(fact.oid)
+          }
+        }
         const ids = new Map(facts.map((fact, i) => [fact.oid, 'S' + (i + 1)]))
         const relations = await trx
           .from('edges')
@@ -359,6 +444,13 @@ export default class EditorialService {
           .orderBy(['dependent', 'source', 'relation'])
           .select('source', 'dependent', 'relation')
         const context = await brief.context(mission, trx)
+        if (existing.length)
+          context.highlights = existing.map(({ slot, title, description, sources }) => ({
+            slot,
+            title,
+            description,
+            sources: sources.map((f) => ids.get(f.oid)),
+          }))
         const reports = facts.map(
           ({ oid, scope, kind, summary, status, measurement, details }, i) => ({
             id: 'S' + (i + 1),
@@ -381,6 +473,16 @@ export default class EditorialService {
             details: { outcome: details.outcome, disagrees: details.disagrees },
           }))
           prompt = JSON.stringify({ context, facts: compact })
+          // Long-lived cards must not crowd the new reports out of the daily review.
+          if (existing.length && Buffer.byteLength(prompt) > config.maxBytes) {
+            context.highlights = existing.map(({ slot, title }) => ({ slot, title }))
+            facts.length = dailyCount
+            const sample = compact.slice(0, dailyCount)
+            const visible = new Set(sample.map((r) => r.id))
+            for (const report of sample)
+              report.links = report.links.filter((link) => link.target && visible.has(link.target))
+            prompt = JSON.stringify({ context, facts: sample })
+          }
         }
         return { facts, prompt }
       },
@@ -388,101 +490,165 @@ export default class EditorialService {
     )
   }
 
-  async #finish(
-    m: Mission,
-    pass: EditorialPass,
-    snapshot: EditorialSnapshot,
-    edition: Edition,
-    tokens: number | null
-  ) {
+  async submit(m: Mission, actor: Actor, id: string, edition: Edition) {
     const mission = m.slug
     const { editorial } = await m.service()
-    if (!editorial) throw new Error('Editor unavailable')
-    const { facts } = snapshot
-    if (edition.headline) {
-      editorial.check(edition.headline, [])
-      editorial.check(
-        edition.items.map((item) => item.title + ' ' + item.description).join(' '),
-        facts
+    if (!editorial) throw new SwarmException('editor_unavailable', 403)
+    const result = await db.transaction(async (trx) => {
+      const pass = await this.#owned(m, actor, id, trx)
+      if (!pass.ready) throw new SwarmException('reservation_unavailable')
+      const changes = [...edition.retire, ...edition.highlights.map((h) => h.slot)]
+      if (
+        (pass.task !== 'update' && edition.headline) ||
+        changes.some((slot) => !taskSlots[pass.task].includes(slot))
       )
-    }
-    await db.transaction(async (trx) => {
-      await this.#ensureCurrent(m, pass, trx)
-      if (edition.headline) {
-        const references = facts.map((f) => f.oid)
-        const current = await editorial.facts(mission, references, trx)
-        if (
-          current.length !== references.length ||
-          current.some(
-            (f) =>
-              !facts.some((before) => before.oid === f.oid && before.fingerprint === f.fingerprint)
+        throw new SwarmException('wrong_editor_task', 422)
+
+      // Restore S1..Sn from the reservation, never from client-provided IDs.
+      // Unrelated new reports wait for the next review. Corrections and hidden
+      // inputs invalidate this draft and make the range available again.
+      const inputs = await trx
+        .from('editor_inputs')
+        .where({ mission, reservation: id })
+        .orderBy('ordinal')
+      const current = await editorial.facts(
+        mission,
+        inputs.map((r) => r.oid),
+        trx
+      )
+      const byId = new Map(current.map((f) => [f.oid, f]))
+      const facts = inputs.flatMap((r) => {
+        const fact = byId.get(r.oid)
+        return fact && fact.fingerprint === r.fingerprint ? [fact] : []
+      })
+      if (
+        !inputs.length ||
+        facts.length !== inputs.length ||
+        (await trx
+          .from('mission_events')
+          .where({ mission })
+          .where('seq', '>', pass.through)
+          .whereIn(
+            'type',
+            updates.filter((type) => type !== 'published')
           )
+          .first())
+      ) {
+        await this.#close(trx, mission, id, 'stale')
+        return null
+      }
+      const existing = changes.length ? await this.highlights(m, trx, editorial) : []
+      const titles = new Set(
+        existing.filter((h) => !changes.includes(h.slot)).map((h) => h.title.toLowerCase())
+      )
+      if (edition.retire.some((slot) => !existing.some((h) => h.slot === slot)))
+        throw new SwarmException('unknown_highlight', 422)
+      const highlights = edition.highlights.map(({ sources, ...card }, i) => {
+        if (titles.has(card.title.toLowerCase()))
+          throw new SwarmException('duplicate_highlight', 422)
+        titles.add(card.title.toLowerCase())
+        const evidence = sources.map((alias) => {
+          const fact = facts[Number(alias.slice(1)) - 1]
+          if (!fact) throw new SwarmException('unknown_research_source', 422)
+          return fact
+        })
+        if (card.slot.startsWith('method') && evidence.every((f) => f.kind === 'hypothesis'))
+          throw new SwarmException('untested_method', 422)
+        editorial.check(card.title + ' ' + card.description, evidence)
+        return { ...card, position: edition.items.length + 1 + i, evidence }
+      })
+      const publish = Boolean(edition.headline || changes.length)
+      if (edition.headline) {
+        editorial.check(edition.headline, [])
+        editorial.check(
+          edition.items.map((item) => item.title + ' ' + item.description).join(' '),
+          facts
         )
-          throw new Error('Stale evidence')
+      }
+      if (publish) {
         const revision = await m.advanceEdition(trx)
         await trx.table('editor_editions').insert({
           mission,
-          id: pass.id,
+          id,
+          task: pass.task,
           seed: m.seed,
           version: m.version,
           revision,
           through: pass.through,
         })
-        await trx.table('editor_blocks').multiInsert([
-          {
-            mission,
-            edition: pass.id,
-            position: 0,
-            kind: 'headline',
-            headline: null,
-            body: edition.headline,
-          },
-          ...edition.items.map(({ title, description }, i) => ({
-            mission,
-            edition: pass.id,
-            position: i + 1,
-            kind: 'item',
-            headline: title,
-            body: description,
-          })),
-        ])
-        await trx.table('editor_sources').multiInsert(
-          facts.map(({ oid, fingerprint, state }, ordinal) => ({
-            state,
-            ordinal,
-            mission,
-            edition: pass.id,
-            position: 0,
-            oid,
-            fingerprint,
-          }))
-        )
+        if (changes.length) {
+          await trx
+            .from('editor_blocks')
+            .where({ mission, kind: 'highlight' })
+            .whereIn('story', changes)
+            .whereNull('withdrawn_at')
+            .update({ withdrawn_at: trx.raw('clock_timestamp()') })
+        }
+        if (edition.headline) {
+          await trx.table('editor_blocks').multiInsert([
+            {
+              mission,
+              edition: id,
+              position: 0,
+              kind: 'headline',
+              headline: null,
+              body: edition.headline,
+            },
+            ...edition.items.map(({ title, description }, i) => ({
+              mission,
+              edition: id,
+              position: i + 1,
+              kind: 'item',
+              headline: title,
+              body: description,
+            })),
+          ])
+          await trx.table('editor_sources').multiInsert(
+            facts.map(({ oid, fingerprint, state }, ordinal) => ({
+              state,
+              ordinal,
+              mission,
+              edition: id,
+              position: 0,
+              oid,
+              fingerprint,
+            }))
+          )
+        }
+        if (highlights.length) {
+          await trx.table('editor_blocks').multiInsert(
+            highlights.map((h) => ({
+              mission,
+              edition: id,
+              position: h.position,
+              kind: 'highlight',
+              story: h.slot,
+              drawing: h.drawing,
+              headline: h.title,
+              body: h.description,
+            }))
+          )
+          await trx.table('editor_sources').multiInsert(
+            highlights.flatMap((h) =>
+              h.evidence.map(({ oid, fingerprint, state }, ordinal) => ({
+                mission,
+                edition: id,
+                position: h.position,
+                ordinal,
+                oid,
+                fingerprint,
+                state,
+              }))
+            )
+          )
+        }
         m.notifyProgress(trx)
       }
-      await trx
-        .from('editor_runs')
-        .where({ mission, id: pass.id })
-        .update({
-          outcome: edition.headline ? 'published' : 'skipped',
-          tokens,
-          finished_at: trx.raw('now()'),
-        })
-      // A late worker can still own the row lock after its lease expires.
-      // Let the database clock decide at the last write, rolling the entire
-      // edition back if the lease expired while an insert was blocked.
-      const advanced = await trx
-        .from('editor_state')
-        .where({ mission, lease: pass.id })
-        .whereRaw('expires_at>clock_timestamp()')
-        .update({
-          processed: pass.through,
-          due_at: trx.raw("now()+interval '24 hours'"),
-          lease: null,
-          expires_at: null,
-          failures: 0,
-        })
-        .returning('mission')
-      if (!advanced.length) throw new Error('Expired editor lease')
+      const outcome = publish ? 'published' : 'skipped'
+      await this.#close(trx, mission, id, outcome, pass.through)
+      return { id, task: pass.task, outcome }
     })
+    if (!result) throw new SwarmException('research_changed')
+    return result
   }
 }

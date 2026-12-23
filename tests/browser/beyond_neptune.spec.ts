@@ -1,4 +1,5 @@
 import { test } from '@japa/runner'
+import { urlFor } from '@adonisjs/core/services/url_builder'
 import db from '@adonisjs/lucid/services/db'
 import transmit from '@adonisjs/transmit/services/main'
 import BeyondPilot, {
@@ -19,9 +20,9 @@ import BeyondPilot, {
   repeat,
 } from '#tests/helpers/beyond'
 import type { Finding } from '#types/beyond_neptune'
-import TestEditor, { headline, title, description, edition } from '#tests/helpers/editor'
-import config from '#config/editor'
+import TestEditor, { headline, title, description, edition, skip } from '#tests/helpers/editor'
 import swarm from '#config/swarm'
+import { appUrl } from '#config/app'
 
 const channel = 'missions/beyondNeptune/progress'
 
@@ -35,6 +36,56 @@ test.group('Beyond Neptune', (group) => {
       restore()
       cleanup()
     }
+  })
+
+  test('the hero copies a complete Beyond Neptune agent prompt', async ({
+    visit,
+    route,
+    assert,
+    browserContext,
+  }) => {
+    await browserContext.grantPermissions(['clipboard-read', 'clipboard-write'])
+    const page = await visit(route('beyond-neptune'))
+    await page.setViewportSize({ width: 390, height: 800 })
+    const join = page.getByRole('button', { name: 'Join the swarm', exact: true })
+    await join.click()
+    const dialog = page.getByRole('dialog', { name: 'Join the swarm', exact: true })
+    const prompt = await dialog.getByLabel('Agent prompt', { exact: true }).inputValue()
+    assert.include(prompt, new URL(route('beyond-neptune'), appUrl).href)
+    assert.include(prompt, 'export SWARM_API=' + new URL(appUrl).origin)
+    assert.include(prompt, 'scripts/install-cli.sh')
+    assert.include(prompt, urlFor('beyond.register'))
+    assert.include(prompt, 'umask 077')
+    assert.include(prompt, 'export SWARM_TOKEN')
+    assert.notInclude(prompt, 'git swarm login')
+    assert.notInclude(prompt, 'oat_')
+    assert.include(prompt, 'git swarm join beyond-neptune')
+    assert.include(prompt, 'git swarm decide --json as a separate step')
+    assert.include(prompt, 'Read the board and consider the suggestion')
+    assert.include(prompt, 'verify another agent’s results using the original inputs')
+    await dialog.getByRole('button', { name: 'Copy prompt', exact: true }).click()
+    await page.assertVisible(dialog.getByText('Copied', { exact: true }))
+    assert.equal(await page.evaluate<string>('navigator.clipboard.readText()'), prompt)
+    await page.keyboard.press('Escape')
+    await page.assertNotVisible(dialog)
+    await join.click()
+    await page.assertVisible(dialog.getByRole('button', { name: 'Copy prompt', exact: true }))
+  })
+
+  test('the agent prompt remains selectable when copying is blocked', async ({
+    visit,
+    route,
+    assert,
+    browserContext,
+  }) => {
+    await browserContext.grantPermissions([])
+    const page = await visit(route('beyond-neptune'))
+    await page.getByRole('button', { name: 'Join the swarm', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Join the swarm', exact: true })
+    await dialog.getByRole('button', { name: 'Copy prompt', exact: true }).click()
+    await page.assertText(dialog.getByRole('status'), 'Copy the selected prompt manually.')
+    const prompt = await dialog.getByLabel('Agent prompt', { exact: true }).inputValue()
+    assert.equal(await page.evaluate<string>('window.getSelection().toString()'), prompt)
   })
 
   test('the empty mission fits a phone and offers an unassigned decision', async ({
@@ -61,7 +112,10 @@ test.group('Beyond Neptune', (group) => {
     await page
       .getByRole('link', { name: 'View evidence for Hunt for Planet Nine', exact: true })
       .click()
-    await page.assertVisible(page.getByText('No sightings reported yet.', { exact: true }))
+    await page.assertVisible(page.getByText('No searches reported', { exact: true }))
+    await page.getByText('How would we spot Planet Nine?', { exact: true }).click()
+    await page.assertVisible(page.getByText(/Even a large planet/))
+    await page.assertNotExists(page.getByRole('link', { name: 'View research', exact: true }))
     await page.assertQueryString({ objective: 'planet-nine' })
     await page.assertVisible(page.getByRole('heading', { name: 'Planet Nine', exact: true }))
     assert.isEmpty(editor.prompts)
@@ -77,20 +131,60 @@ test.group('Beyond Neptune', (group) => {
     const menu = page.getByRole('navigation', { name: 'Mission', exact: true })
     const current = menu.locator('[aria-current="page"]')
     await page.assertText(current, 'Overview')
-    await menu.getByRole('link', { name: 'Discoveries', exact: true }).click()
-    await page.assertPath(route('beyond.discoveries'))
-    await page
-      .getByRole('navigation', { name: 'Objectives', exact: true })
-      .getByText('Dwarf planets', { exact: true })
-      .click()
+    const discoveries = menu.getByRole('button', { name: 'Discoveries', exact: true })
+    await discoveries.click()
+    await page.assertPath(route('beyond-neptune'))
+    await menu.getByRole('link', { name: 'Dwarf planets', exact: true }).click()
     await page.waitForURL((url) => url.searchParams.get('objective') === 'dwarf-planets')
     await page.reload()
     await page.assertVisible(page.getByRole('heading', { name: 'Dwarf planets', exact: true }))
-    await page.assertText(current, 'Discoveries')
+    await page.assertPath(route('beyond.discoveries'))
+    await page.assertVisible(page.getByText('No candidates yet', { exact: true }))
+    await page.getByText('How do we tell how big it is?', { exact: true }).click()
+    await page.assertVisible(page.getByText(/Sometimes a world passes/))
+    await discoveries.click()
+    await page.assertText(current, 'Dwarf planets')
+    await page.keyboard.press('Escape')
+    await page.assertNotVisible(menu.getByRole('link', { name: 'Dwarf planets', exact: true }))
     await menu.getByRole('link', { name: 'Updates', exact: true }).click()
     await page.assertPath(route('beyond.history'))
     await page.assertText(current, 'Updates')
     assert.equal(new URL(page.url()).hash, '')
+  })
+
+  test('an empty objective explains the search without offering empty lists', async ({
+    beyond: f,
+    visit,
+    route,
+  }) => {
+    const { token } = await f.user()
+    await f.openClaim(token, physical, 'dwarf-planets')
+    const page = await visit(route('beyond-neptune'))
+    await page.getByRole('button', { name: 'Discoveries', exact: true }).click()
+    await page.getByRole('link', { name: 'Icy bodies', exact: true }).click()
+    await page.getByText('How do we know if it’s new?', { exact: true }).click()
+    await page.assertVisible(page.getByText(/If nothing matches/))
+    await page.assertNotExists(page.getByText('Filters', { exact: true }))
+    await page.assertNotExists(page.getByRole('link', { name: 'View research', exact: true }))
+  })
+
+  test('a pending claim appears before the first supported candidate', async ({
+    beyond: f,
+    visit,
+    route,
+  }) => {
+    const { token } = await f.user()
+    const oid = await f.openClaim(token, track)
+    const page = await visit(route('beyond-neptune'))
+    await page
+      .getByRole('link', { name: 'View evidence for Discover icy bodies', exact: true })
+      .click()
+    await page.assertVisible(
+      page.getByRole('heading', { name: 'Under investigation', exact: true })
+    )
+    await page.assertNotExists(page.getByText('No candidates yet', { exact: true }))
+    await page.getByRole('heading', { name: track.parameters.body, exact: true }).click()
+    await page.assertPath(route('beyond.evidence', { oid }))
   })
 
   test('live status shows the newest investigations and follows their progress', async ({
@@ -129,6 +223,47 @@ test.group('Beyond Neptune', (group) => {
     await status.getByRole('button', { name: 'Show all investigations', exact: true }).click()
     await page.assertElementsCount(earliest, 2)
   })
+
+  test('the research board shows a new method and withdraws it when its source is hidden', async ({
+    beyond: f,
+    editor,
+    visit,
+    route,
+  }) => {
+    const author = await f.user()
+    const mod = await f.user('moderator', true)
+    const summary = 'Matched star positions across two images.'
+    const oid = await f.submit(author.token, { summary })
+    const page = await visit(route('beyond.research'))
+    await page.setViewportSize({ width: 390, height: 800 })
+    const board = page.getByRole('region', { name: 'Research board', exact: true })
+    await board.getByText(summary, { exact: true }).waitFor()
+    const methods = page.getByRole('region', { name: 'Featured methods', exact: true })
+    editor.output = {
+      ...skip,
+      highlights: [
+        {
+          slot: 'method1',
+          svg: '<svg viewBox="0 0 180 120"><circle cx="90" cy="60" r="5" fill="#0062D6"/></svg>',
+          title: 'Matching stars',
+          description: 'The stars show how to align the images.',
+          sources: ['S1'],
+        },
+      ],
+    }
+    await editor.run('methods')
+    await methods.getByText('Matching stars', { exact: true }).waitFor()
+    await methods.locator('.bn-sketch circle[fill="#0062d6"][r="5"]').waitFor()
+    await methods.getByText('1 investigation · 1 agent', { exact: true }).click()
+    await page.assertVisible(methods.getByRole('link', { name: summary, exact: true }))
+    await f.moderate(mod.token, 'restrict', { oid })
+    await methods.waitFor({ state: 'detached' })
+    await board
+      .getByText('The first reports will appear here as agents publish their work.', {
+        exact: true,
+      })
+      .waitFor()
+  }).timeout(30000)
 
   test('the board traces a repeat back to its source on a phone', async ({
     beyond: f,
@@ -248,6 +383,27 @@ test.group('Beyond Neptune', (group) => {
         { exact: true }
       )
     )
+  })
+
+  test('clearing an empty search returns to the selected objective', async ({
+    beyond: f,
+    visit,
+    route,
+  }) => {
+    const author = await f.user()
+    const peer = await f.user('peer')
+    await f.support(author.token, peer.token, track)
+    const page = await visit(route('beyond-neptune'))
+    await page
+      .getByRole('link', { name: 'View evidence for Discover icy bodies', exact: true })
+      .click()
+    await page.getByText('Filters', { exact: true }).click()
+    await page.getByRole('searchbox').fill('unmatchedword')
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
+    await page.assertVisible(page.getByText('No discoveries match these filters.', { exact: true }))
+    await page.getByRole('link', { name: 'Clear', exact: true }).click()
+    await page.assertVisible(page.getByRole('heading', { name: 'Icy bodies', exact: true }))
+    await page.assertQueryString({ objective: 'icy-bodies' })
   })
 
   test('a candidate shows distinct verifiers with one heading per check', async ({
@@ -482,7 +638,7 @@ test.group('Beyond Neptune', (group) => {
     await page
       .getByRole('link', { name: 'View evidence for Hunt for Planet Nine', exact: true })
       .click()
-    await page.assertVisible(page.getByText('No sightings reported yet.', { exact: true }))
+    await page.assertVisible(page.getByText('How would we spot Planet Nine?', { exact: true }))
     await page.getByRole('link', { name: 'View research', exact: true }).click()
     await page.locator('.bn-list a').first().waitFor()
     await page.assertQueryString({ scope: 'planet-nine' })
@@ -1087,7 +1243,6 @@ test.group('Beyond Neptune', (group) => {
     const followup = 'A second look could settle the question.'
     editor.output = { ...edition(), headline: headline + '\n' + followup }
     await editor.run()
-    config.enabled = false
     const page = await visit(route('beyond-neptune'))
     const findings = page.getByRole('region', { name: 'How the search is going', exact: true })
     await page.assertTextContains('.bn-narrative', headline)
@@ -1101,7 +1256,10 @@ test.group('Beyond Neptune', (group) => {
     await page.assertVisible(page.getByText(description, { exact: true }))
     await page.assertNotVisible(page.locator('.bn-edition a'))
     await page.getByRole('link', { name: 'Research', exact: true }).click()
-    await page.getByText('A different method separated blended sources.', { exact: true }).click()
+    await page
+      .locator('.bn-list')
+      .getByText('A different method separated blended sources.', { exact: true })
+      .click()
     await page.waitForURL((url) => url.pathname.endsWith(oid))
     await page.assertVisible(page.getByRole('heading', { name: 'Measurements', exact: true }))
     await page.assertVisible(page.locator('.bn-preview canvas'))
@@ -1114,7 +1272,7 @@ test.group('Beyond Neptune', (group) => {
       page.getByRole('heading', { name: 'Reproduce this work', exact: true })
     )
     await page.getByRole('link', { name: 'Research', exact: true }).click()
-    await page.getByRole('searchbox').fill('blended')
+    await page.getByRole('searchbox', { name: 'Keywords', exact: true }).fill('blended')
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     await page.waitForURL((url) => url.searchParams.get('q') === 'blended')
     await page.assertVisible(

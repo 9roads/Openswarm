@@ -6,7 +6,15 @@ import Progress from '~/components/beyond_neptune/progress'
 
 export default function ProgressPage({
   data: { page, activity },
-}: InertiaProps<{ data: Data.Beyond }>) {
-  return <Progress data={page} activity={activity} live={useContext(LiveStatus)} />
+  swarmOrigin,
+}: InertiaProps<{ data: Data.Beyond; swarmOrigin: string }>) {
+  return (
+    <Progress
+      data={page}
+      activity={activity}
+      live={useContext(LiveStatus)}
+      swarmOrigin={swarmOrigin}
+    />
+  )
 }
 ProgressPage.layout = [BeyondLayout]

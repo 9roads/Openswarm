@@ -1,13 +1,39 @@
+import SwarmException from '#exceptions/swarm_exception'
+import { tasks } from '../values/editorial.js'
 import { isDeepStrictEqual } from 'node:util'
 import vine from '@vinejs/vine'
-import type { Infer } from '@vinejs/vine/types'
+import { drawingLimits, drawingValidator } from '#validators/editor_drawing'
 import { secretPattern } from '#lib/protocol'
 
 const limits = { headline: 170, title: 56, description: 160, items: 4 }
 
-// Only short lines of plain text cross the provider boundary.
+export const taskSlots: Record<(typeof tasks)[number], readonly string[]> = {
+  update: [],
+  methods: ['method1', 'method2', 'method3'],
+  lessons: ['lesson1', 'lesson2', 'lesson3'],
+  questions: ['question1', 'question2', 'question3'],
+}
+const slots = Object.values(taskSlots).flat()
+
 const line = (max: number) => vine.string().trim().minLength(1).maxLength(max)
 const schema = vine.create({
+  highlights: vine
+    .array(
+      vine.object({
+        slot: vine.enum(slots),
+        svg: vine.string().minLength(1).maxLength(drawingLimits.bytes),
+        title: line(limits.title),
+        description: line(limits.description),
+        sources: vine
+          .array(vine.string().regex(/^S[1-9][0-9]?$/))
+          .minLength(1)
+          .maxLength(3)
+          .distinct(),
+      })
+    )
+    .maxLength(3)
+    .distinct('slot'),
+  retire: vine.array(vine.enum(slots)).maxLength(slots.length).distinct(),
   headline: line(limits.headline).nullable(),
   items: vine
     .array(
@@ -19,50 +45,77 @@ const schema = vine.create({
     .maxLength(limits.items),
 })
 
-export const responseJsonSchema = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['headline', 'items'],
-  properties: {
-    headline: {
-      type: ['string', 'null'],
-      description: `At most ${limits.headline} characters. Use one optional newline between thoughts.`,
-    },
-    items: {
-      type: 'array',
-      maxItems: limits.items,
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['title', 'description'],
-        properties: {
-          title: { type: 'string', description: `At most ${limits.title} characters.` },
-          description: { type: 'string', description: `At most ${limits.description} characters.` },
-        },
-      },
-    },
-  },
-}
-
-export const usageValidator = vine.create(
-  vine.number({ strict: true }).withoutDecimals().range([0, 2147483647])
-)
-
-export type Edition = Infer<typeof schema>
+export const reservationValidator = vine.create({ task: vine.enum(tasks) })
 
 export const editionValidator = {
+  responseSchema(allowed: readonly string[]) {
+    return {
+      type: 'object',
+      additionalProperties: false,
+      required: ['headline', 'items', 'highlights', 'retire'],
+      properties: {
+        retire: {
+          type: 'array',
+          maxItems: allowed.length,
+          items: { type: 'string', enum: allowed.length ? allowed : slots },
+        },
+        highlights: {
+          type: 'array',
+          maxItems: allowed.length,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['slot', 'svg', 'title', 'description', 'sources'],
+            properties: {
+              slot: { type: 'string', enum: allowed.length ? allowed : slots },
+              svg: { type: 'string', maxLength: drawingLimits.bytes },
+              title: { type: 'string', maxLength: limits.title },
+              description: { type: 'string', maxLength: limits.description },
+              sources: { type: 'array', minItems: 1, maxItems: 3, items: { type: 'string' } },
+            },
+          },
+        },
+        headline: {
+          type: allowed.length ? ['null'] : ['string', 'null'],
+          description: `At most ${limits.headline} characters. Use one optional newline between thoughts.`,
+        },
+        items: {
+          type: 'array',
+          maxItems: allowed.length ? 0 : limits.items,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['title', 'description'],
+            properties: {
+              title: { type: 'string', description: `At most ${limits.title} characters.` },
+              description: {
+                type: 'string',
+                description: `At most ${limits.description} characters.`,
+              },
+            },
+          },
+        },
+      },
+    }
+  },
+
   async validate(raw: unknown) {
     const edition = await schema.validate(raw)
-    const { headline, items } = edition
+    const { headline, items, highlights, retire } = edition
     const text = items.flatMap(({ title, description }) => [title, description])
     const parts = headline?.split('\n') ?? []
     if (parts.length > 2 || parts.some((part) => !part.trim() || part !== part.trim()))
-      throw new Error('Invalid headline break')
+      throw new SwarmException('invalid_headline_break', 422)
     text.push(...parts)
+    const distinct = new Set(text.map((s) => s.toLowerCase())).size === text.length
+    text.push(...highlights.flatMap(({ title, description }) => [title, description]))
+    if (highlights.some((h) => retire.includes(h.slot)))
+      throw new SwarmException('conflicting_slot_edits', 422)
+    if (!isDeepStrictEqual(edition, raw)) throw new SwarmException('unexpected_edition_fields', 422)
+    if (Boolean(headline) !== Boolean(items.length))
+      throw new SwarmException('headline_requires_items', 422)
+    if (!distinct) throw new SwarmException('duplicate_edition_text', 422)
     if (
-      !isDeepStrictEqual(edition, raw) ||
-      Boolean(headline) !== Boolean(items.length) ||
-      new Set(text.map((s) => s.toLowerCase())).size !== text.length ||
       text.some(
         (s) =>
           secretPattern.test(s) ||
@@ -71,7 +124,18 @@ export const editionValidator = {
           )
       )
     )
-      throw new Error('Invalid editorial update')
-    return edition
+      throw new SwarmException('invalid_edition_text', 422)
+    return {
+      ...edition,
+      highlights: highlights.map(({ svg, ...card }) => {
+        try {
+          return { ...card, drawing: drawingValidator.validate(svg) }
+        } catch {
+          throw new SwarmException('invalid_illustration', 422, { slot: card.slot })
+        }
+      }),
+    }
   },
 }
+
+export type Edition = Awaited<ReturnType<typeof editionValidator.validate>>

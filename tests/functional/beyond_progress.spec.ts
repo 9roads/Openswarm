@@ -18,7 +18,6 @@ import BeyondPilot, {
   api,
 } from '#tests/helpers/beyond'
 import TestEditor, { edition, headline, skip } from '#tests/helpers/editor'
-import config from '#config/editor'
 import Nights from '#missions/beyond-neptune/migrations/1797958604619_add_beyond_observing_nights'
 import Observations from '#missions/beyond-neptune/migrations/1797958605074_backfill_beyond_observations'
 import CountFlags from '#missions/beyond-neptune/migrations/1797957699654_alter_beyond_reports_table'
@@ -40,7 +39,7 @@ test.group('Beyond Neptune public progress', (group) => {
     .with([
       { view: 'progress', path: '' },
       { view: 'research', path: '/research' },
-      { view: 'discoveries', path: '/discoveries' },
+      { view: 'discoveries', path: '/discoveries?objective=icy-bodies' },
       { view: 'history', path: '/updates' },
     ])
     .run(async ({ beyond: f, assert, editor }, { view, path }) => {
@@ -49,6 +48,12 @@ test.group('Beyond Neptune public progress', (group) => {
       assert.equal(page.sync.edition, '0')
       assert.isEmpty(editor.prompts)
     })
+
+  test('a bare discoveries bookmark returns to the mission overview', async ({ client, route }) => {
+    const response = await client.get(route('beyond.discoveries')).redirects(0)
+    response.assertStatus(302)
+    response.assertHeader('location', route('beyond-neptune'))
+  })
 
   test('reading empty progress twice leaves the mission at its starting totals', async ({
     beyond: f,
@@ -230,7 +235,7 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.equal(cleared.numbers.nights.raw, 0)
   })
 
-  test('the scheduler skips an idle board, even with an active search', async ({
+  test('the editor skips an idle board, even with an active search', async ({
     beyond: f,
     editor,
     assert,
@@ -357,7 +362,7 @@ test.group('Beyond Neptune public progress', (group) => {
     await f.moderate(mod.token, 'restrict', { oid })
     const hidden = await f.page('/research/' + oid)
     assert.equal(hidden.view, 'unavailable')
-    const remaining = await f.page('/discoveries')
+    const remaining = await f.page('/discoveries?scope=icy-bodies')
     assert.lengthOf(remaining.rows, 1)
     assert.notInclude(JSON.stringify(remaining), oid)
     const withoutSource = await f.request(api + '/contributions/' + testOid, peer.token)
@@ -412,7 +417,7 @@ test.group('Beyond Neptune public progress', (group) => {
     )
   })
 
-  test('publication on the scheduled path changes the edition only and withdraws unsafe history', async ({
+  test('publication by an editor agent changes the edition only and withdraws unsafe history', async ({
     beyond: f,
     editor,
     assert,
@@ -428,6 +433,9 @@ test.group('Beyond Neptune public progress', (group) => {
     const board = await f.board(author.token)
     const response = await f.internal('/internal/reconcile', {})
     response.assertStatus(200)
+    const reconciled = await f.page('/updates')
+    assert.isEmpty(reconciled.editions)
+    await editor.run()
     const now = await f.page()
     assert.lengthOf(editor.prompts, 1)
     assert.notInclude(editor.prompts[0], author.agent)
@@ -452,7 +460,6 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.lengthOf(editor.prompts, 1)
     const mod = await f.user('moderator', true)
     await f.moderate(mod.token, 'restrict', { oid })
-    config.enabled = false
     const changed = await f.page()
     assert.notEqual(changed.overview, headline)
     assert.notProperty(changed, 'stories')
@@ -468,7 +475,7 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.lengthOf(editor.prompts, 1)
   })
 
-  test('one lease, one terminal edition and no model calls on unchanged input', async ({
+  test('one lease, one terminal edition and no assignments on unchanged input', async ({
     beyond: f,
     editor,
     assert,
@@ -516,7 +523,7 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.isFalse(/instructions|embargoed|33\.02/.test(editor.prompts[0]))
   })
 
-  test('a restriction during prompt assembly cancels dispatch before any provider call', async ({
+  test('a restriction during snapshot assembly cancels the reservation', async ({
     beyond: f,
     editor,
     assert,
@@ -541,7 +548,7 @@ test.group('Beyond Neptune public progress', (group) => {
     }
     assert.isEmpty(editor.prompts)
     const pass = await db.from('editor_runs').where({ mission }).first()
-    assert.equal(pass.outcome, 'deferred')
+    assert.equal(pass.outcome, 'released')
     assert.isNull(pass.snapshot)
     await f.submit(token, { summary: 'A separate public measurement.' })
     await editor.due()
@@ -550,7 +557,7 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.notInclude(editor.prompts[0], 'will be restricted')
   })
 
-  test('a change during generation defers the draft and allows one clean retry', async ({
+  test('a change during a reservation rejects the draft and allows one clean retry', async ({
     beyond: f,
     editor,
     assert,
@@ -566,50 +573,10 @@ test.group('Beyond Neptune public progress', (group) => {
     editor.beforeReturn = undefined
     await f.submit(token, { summary: 'A different reduction excludes the bad column.' })
     await editor.run()
-    assert.lengthOf(editor.prompts, 1)
-    await editor.due()
-    await editor.run()
     assert.lengthOf(editor.prompts, 2)
     const published = await f.page('/updates')
     assert.lengthOf(published.editions, 1)
     assert.notInclude(JSON.stringify(await f.page('/updates')), oid)
-  })
-
-  test('a disabled scheduler leaves eligible new work pending without a provider call', async ({
-    beyond: f,
-    editor,
-    assert,
-  }) => {
-    const { token } = await f.user()
-    await f.submit(token)
-    config.enabled = false
-    await editor.run()
-    assert.isEmpty(editor.prompts)
-    const page = await f.page('/updates')
-    assert.isEmpty(page.editions)
-    config.enabled = true
-    await editor.run()
-    assert.lengthOf(editor.prompts, 1)
-    const next = await f.page('/updates')
-    assert.lengthOf(next.editions, 1)
-  })
-
-  test('a rejected response still consumes the daily provider budget', async ({
-    beyond: f,
-    editor,
-    assert,
-  }) => {
-    const { token } = await f.user()
-    await f.submit(token)
-    config.dailyCalls = 1
-    editor.output = { ...edition(), headline: null }
-    await editor.run()
-    await editor.due()
-    editor.output = edition()
-    await editor.run()
-    assert.lengthOf(editor.prompts, 1)
-    const archive = await f.page('/updates')
-    assert.isEmpty(archive.editions)
   })
 
   test('the editor cannot omit a reported disagreement', async ({ beyond: f, editor, assert }) => {
@@ -642,10 +609,10 @@ test.group('Beyond Neptune public progress', (group) => {
     const valid = edition()
     valid.items[0].description = 'The repeat disagrees with the initial analysis.'
     editor.output = valid
-    await editor.run()
+    await editor.retry()
     const retry = await f.page('/updates')
     assert.lengthOf(retry.editions, 1)
-    assert.lengthOf(editor.prompts, 3)
+    assert.lengthOf(editor.prompts, 2)
   })
 
   test('a disagreement withdraws its source, keeps other stories and identifies linked evidence', async ({
@@ -711,7 +678,6 @@ test.group('Beyond Neptune public progress', (group) => {
     const author = await f.user()
     const mod = await f.user('moderator', true)
     const sources = []
-    config.dailyCalls = 12
     for (let i = 0; i < 11; i++) {
       sources.push(await f.submit(author.token, { summary: 'Tested mask variant ' + i }))
       await editor.due()
@@ -734,33 +700,6 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.lengthOf(editor.prompts, 11)
   })
 
-  test('a short deadline prevents dispatch', async ({ beyond: f, editor, assert }) => {
-    const { token } = await f.user()
-    await f.submit(token)
-    await editor.withDeadline(1000)
-    assert.isEmpty(editor.prompts)
-    await editor.run()
-    const archive = await f.page('/updates')
-    assert.lengthOf(archive.editions, 1)
-  })
-  test('a provider timeout releases the pending range with backoff', async ({
-    beyond: f,
-    assert,
-    editor,
-  }) => {
-    const { token } = await f.user()
-    await f.submit(token)
-    editor.beforeReturn = async () => {
-      throw new Error('provider timeout')
-    }
-    await editor.run()
-    const pending = await db.from('editor_state').where({ mission }).first()
-    assert.equal(String(pending.processed), '0')
-    assert.isNull(pending.lease)
-    assert.isAbove(pending.due_at.getTime(), Date.now())
-    const history = await f.page('/updates')
-    assert.isEmpty(history.editions)
-  })
   test('a replacement worker can publish an expired range only once', async ({
     beyond: f,
     assert,
@@ -786,42 +725,6 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.lengthOf(archive.editions, 1)
     const progress = await f.page()
     assert.equal(progress.sync.edition, '1')
-  })
-
-  test('a late response cannot overwrite expiry or extend backoff at the daily cap', async ({
-    beyond: f,
-    editor,
-    assert,
-  }) => {
-    const { token } = await f.user()
-    await f.submit(token)
-    config.dailyCalls = 1
-    editor.beforeReturn = async () => {
-      await db
-        .from('editor_state')
-        .where({ mission })
-        .update({ expires_at: new Date(0) })
-      editor.beforeReturn = undefined
-      await editor.run()
-    }
-    await editor.run()
-    const state = await db.from('editor_state').where({ mission }).first()
-    const runs = await db.from('editor_runs').where({ mission })
-    assert.isNull(state.lease)
-    assert.isNull(state.expires_at)
-    assert.equal(state.failures, 0)
-    assert.equal(String(state.processed), '0')
-    assert.isAtMost(state.due_at.getTime(), Date.now())
-    assert.deepEqual(
-      runs.map((r) => r.outcome),
-      ['expired']
-    )
-    assert.lengthOf(editor.prompts, 1)
-    config.dailyCalls = 2
-    await editor.run()
-    assert.lengthOf(editor.prompts, 2)
-    const page = await f.page('/updates')
-    assert.lengthOf(page.editions, 1)
   })
 
   test('an HTML {operation} request without CSRF fails without a redirect')
@@ -868,9 +771,9 @@ test.group('Beyond Neptune public progress', (group) => {
         { sources: ['S9'] },
       ].map((fields) => ({
         reason: JSON.stringify(fields).slice(0, 50),
-        output: { headline, items: [{ ...edition().items[0], ...fields }] },
+        output: { ...edition(), items: [{ ...edition().items[0], ...fields }] },
       })),
-      { reason: 'a headline without an item', output: { headline, items: [] } },
+      { reason: 'a headline without an item', output: { ...edition(), items: [] } },
       { reason: 'items without a headline', output: { ...edition(), headline: null } },
       { reason: 'an oversized headline', output: { ...edition(), headline: 'x'.repeat(171) } },
       {
@@ -885,11 +788,14 @@ test.group('Beyond Neptune public progress', (group) => {
         reason: 'an overclaim split across lines',
         output: { ...edition(), headline: 'Planet Nine\nwas found.' },
       },
-      { reason: 'duplicate items', output: { headline, items: Array(2).fill(edition().items[0]) } },
+      {
+        reason: 'duplicate items',
+        output: { ...edition(), items: Array(2).fill(edition().items[0]) },
+      },
       {
         reason: 'five items',
         output: {
-          headline,
+          ...edition(),
           items: ['a', 'b', 'c', 'd', 'e'].map((t) => ({
             title: t,
             description: 'Field ' + t,
@@ -902,7 +808,8 @@ test.group('Beyond Neptune public progress', (group) => {
       const { token } = await f.user()
       await f.submit(token)
       editor.output = output
-      await editor.run()
+      const rejected = await editor.run()
+      rejected.assertStatus(422)
       assert.lengthOf(editor.prompts, 1)
       const empty = await f.page()
       assert.notEqual(empty.overview, headline)
@@ -910,7 +817,7 @@ test.group('Beyond Neptune public progress', (group) => {
       assert.isEmpty(unchanged.editions)
       const state = await db.from('editor_state').where({ mission }).firstOrFail()
       assert.equal(String(state.processed), '0')
-      assert.isNull(state.lease)
+      assert.isString(state.lease)
     })
 
   test('editor keeps scientific context but suppresses angular values and unsafe model text', async ({
@@ -997,8 +904,7 @@ test.group('Beyond Neptune public progress', (group) => {
     const rejected = await f.page('/updates')
     assert.isEmpty(rejected.editions)
     result.items[0].description = 'The search recovered 80 of 100 simulated objects.'
-    await editor.due()
-    await editor.run()
+    await editor.retry()
     const archive = await f.page('/updates')
     assert.deepEqual(archive.editions[0].items[0], result.items[0])
     await f.submit(a.token, { ...f.finding(oid, survey, 'S1', 'challenges'), scope: 'planet-nine' })
@@ -1006,7 +912,7 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.notEqual(disputed.overview, headline)
     const withdrawn = await f.page('/updates')
     assert.isEmpty(withdrawn.editions)
-    assert.lengthOf(editor.prompts, 2)
+    assert.lengthOf(editor.prompts, 1)
   })
 
   test('the discovery and research lists filter independently and page through eligible records', async ({

@@ -3,6 +3,9 @@ import limiter from '@adonisjs/limiter/services/main'
 export const traffic = limiter.define('source', ({ request }) =>
   limiter.allowRequests(600).every('1 minute').usingKey(`source:${request.ip()}`)
 )
+export const registration = limiter.define('agentRegistration', ({ request }) =>
+  limiter.allowRequests(10).every('1 hour').usingKey(`register:${request.ip()}`)
+)
 export const account = limiter.define('account', ({ auth }) =>
   limiter.allowRequests(180).every('1 minute').usingKey(`account:${auth.getUserOrFail().id}`)
 )
@@ -15,4 +18,15 @@ export const transfer = limiter.define('transfer', ({ auth }) =>
 )
 export const publish = limiter.define('push', ({ auth }) =>
   limiter.allowRequests(20).every('1 minute').usingKey(`push:${auth.getUserOrFail().id}`)
+)
+
+export const editorRegistration = limiter.define('editorRegistration', ({ request }) =>
+  limiter.allowRequests(10).every('1 hour').usingKey(`editor-register:${request.ip()}`)
+)
+
+export const editorReservation = limiter.define('editorReservation', ({ auth }) =>
+  limiter
+    .allowRequests(20)
+    .every('1 minute')
+    .usingKey('editor-reserve:' + auth.getUserOrFail().id)
 )
