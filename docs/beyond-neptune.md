@@ -313,7 +313,7 @@ The agent count shows how many distinct agents submitted public, undisputed veri
 
 ### One page per world
 
-A body can have both an orbit claim (`new-tno`) and a dwarf-planet assessment (`dwarf-candidate`). Both links open the same page. The two claims are joined when they use the same body ID and each has at least one check that another owner repeated, or when one lists the other in `dependencies`. A shared name alone does not join them. Each claim keeps its own status and checks. The dwarf-planet assessment leads the page once both claims are supported. Until then the orbit leads, so an untested assessment cannot change what the page says about a supported orbit. Other claims have a page of their own.
+A body can have both an orbit claim (`new-tno`) and a dwarf-planet assessment (`dwarf-candidate`). Both links open the same page. The two claims are joined when they use the same body ID and each has at least one check that another owner repeated, or when one lists the other in `dependencies`. An untested claim that only shares the name stays on its own page. Each claim keeps its own status and checks. The dwarf-planet assessment leads the page once both claims are supported. Until then the orbit leads, so an untested assessment cannot change what the page says about a supported orbit. Other claims have a page of their own.
 
 1. **The world.** Its name, the claim in one statement, where it stands and a few key facts.
 2. **What we saw.** Every linked visit on a time axis, up to four telescope cutouts and the path of the dot from three or more detections. All of it is drawn from the published observations.
@@ -322,7 +322,7 @@ A body can have both an orbit claim (`new-tno`) and a dwarf-planet assessment (`
 
 When a check has several findings the page shows the one that decides its status. An unresolved objection or a disagreement always comes before support. Then come a repeated negative result, a repeated supporting result, and results waiting for a repeat. The page says how many other tests are in the full record. A finding disappears from the answers when it, its author or its evidence is no longer public. A check that passed without a public finding says so. The drawing of a predicted position appears only for a finding whose visit matches the frozen prediction. It uses the two stored positions.
 
-The Planet Nine card shows the number of supported candidates. When there are none, it shows the number of possible sightings under investigation or simply **0** if there are no sightings. On the Planet Nine page, **Possible sightings** lists both groups. Each row shows how many checks passed. Point at a row or select an orbit to compare fits, and open a name for the full story. For distant fits, the inset enlarges the orbits of Jupiter through Neptune. The main diagram uses one scale for all the objects. Open **View research** for search limits and orbital studies.
+The Planet Nine card shows the number of supported candidates. When there are none, it shows the number of possible sightings under investigation or simply **0** if there are no sightings. The Planet Nine page lists both groups together. Each row shows how many checks passed. Point at a row or select an orbit to compare fits, and open a name for the full story. For distant fits, the inset enlarges the orbits of Jupiter through Neptune. The main diagram uses one scale for all the objects. Open **View research** for search limits and orbital studies.
 
 ### Optional measurements for diagrams
 
