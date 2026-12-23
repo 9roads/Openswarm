@@ -1,4 +1,4 @@
-import ResearchGraph from './research_graph'
+import Board from './board'
 import Highlights from './highlights'
 import Objective from './objective'
 import Standing from './standing'
@@ -6,45 +6,41 @@ import type { BeyondPage } from '~/components/beyond_neptune/types'
 import { ArrowRight } from 'lucide-react'
 import { Link } from '@adonisjs/inertia/react'
 import Reports from './reports'
-import NeptuneActivity from '~/components/neptune_activity'
 import Pages from './pages'
 import Filters from './filters'
+import { names } from './goals'
 import type { List } from './types'
 
 export default function Collection({
   data,
-  live,
   activity,
 }: {
   data: List
-  live?: string
   activity?: BeyondPage['activity']
 }) {
   const discoveries = data.view === 'discoveries'
   const objective = discoveries ? data.objective : undefined
-  if (discoveries && data.totals) return <Objective data={data} key={objective} />
-  const selected = data.objectives.find((o) => o.scope === (objective ?? data.scope))
+  if (discoveries && data.goal) return <Objective data={data} key={objective} />
+  const selected = objective ?? data.scope
+  const research = discoveries ? null : data
+  const board = activity && research?.board
   return (
     <>
-      {discoveries ? (
-        <h1>{data.q ? 'Search results' : 'Every claim'}</h1>
-      ) : data.board ? (
+      {board ? (
         <>
-          <ResearchGraph data={data.board} />
-          <Highlights cards={data.board.highlights} />
-          <h2 id="investigations" tabIndex={-1}>
-            All investigations
-          </h2>
+          <Board activity={activity} finished={research.rows} more={research.more} />
+          <Highlights cards={board.highlights} />
+          <h2 id="investigations">Look something up</h2>
         </>
       ) : (
-        <h1>All investigations</h1>
+        <h1>{!discoveries ? 'All investigations' : data.q ? 'Search results' : 'Every claim'}</h1>
       )}
       <Filters
         data={data}
         key={[objective, data.scope, data.q, discoveries ? data.type : data.kind].join('|')}
       />
-      {selected && <h2 className="bn-subtitle">{selected.label}</h2>}
-      {data.rows.length ? (
+      {selected && <h2 className="bn-subtitle">{names[selected]}</h2>}
+      {board ? null : data.rows.length ? (
         discoveries ? (
           <ul className="bn-list">
             {data.rows.map((r) => (
@@ -73,8 +69,7 @@ export default function Collection({
           {discoveries ? 'No discoveries match these filters.' : 'No matching reports yet.'}
         </p>
       )}
-      <Pages data={data} />
-      {activity && live && <NeptuneActivity activity={activity} live={live} />}
+      {!board && <Pages data={data} />}
     </>
   )
 }

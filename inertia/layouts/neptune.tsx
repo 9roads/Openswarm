@@ -68,7 +68,7 @@ export default function NeptuneLayout({ children, signedIn }: InertiaProps) {
               <LogIn aria-hidden="true" /> Sign in
             </Link>
           )}
-          <JoinMission mission="neptune" />
+          <JoinMission />
         </div>
       </header>
       <main>

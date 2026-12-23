@@ -7,7 +7,7 @@ import OrbitPlot from './orbit_plot'
 import SizePlot from './size_plot'
 import Standing from './standing'
 import EmptyObjective from './empty_objective'
-import { names } from './objective_nav'
+import { names } from './goals'
 import type { Candidate, Catalogue } from './types'
 
 function chartRow(row: Catalogue['rows'][number]): row is Candidate {
@@ -44,17 +44,17 @@ function Candidates({
 }
 
 export default function Objective({ data }: { data: Catalogue }) {
-  const { objective, totals } = data
+  const { objective, goal } = data
   const objects = data.rows.filter(chartRow)
   const pending = data.pending
   const [picked, choose] = useState('')
-  if (!objective || !totals) return null
+  if (!objective || !goal) return null
   const elsewhere = data.hasResearch && (
     <p className="bn-elsewhere">
-      <Link route="beyond.research" qs={{ scope: objective }}>
+      <Link route="beyond.research" qs={{ scope: objective }} className="bn-link">
         View research
       </Link>
-      <Link route="beyond.discoveries" qs={{ offset: 0 }}>
+      <Link route="beyond.discoveries" qs={{ offset: 0 }} className="bn-link">
         See every claim, including those we ruled out
       </Link>
     </p>
@@ -62,38 +62,21 @@ export default function Objective({ data }: { data: Catalogue }) {
   if (!data.offset && !data.rows.length && !pending.length) {
     return (
       <>
-        <EmptyObjective objective={objective} planetStatus={totals.planet} />
+        <EmptyObjective objective={objective} headline={goal.headline} />
         {elsewhere}
       </>
     )
   }
-  const icy = objective === 'icy-bodies'
-  const planet = objective === 'planet-nine'
   const plotted = objects.filter(({ graphic: g }) =>
     g.kind === 'moving-object' ? g.elements : g.kind === 'physical-characterization' && g.diameter
   )
   const current = plotted.find((r) => r.oid === picked) ?? plotted[0]
-  const investigating = totals.planet === 'Candidate under investigation'
-  const planetStatus =
-    investigating && objects.length > 1 ? 'Candidates under investigation' : totals.planet
-  const count = icy ? totals.icy : totals.dwarf
   return (
     <div className="bn-objective">
-      <div className="bn-feature">
+      <div className="bn-box bn-feature">
         <div>
-          <h1>{names[objective]}</h1>
-          <div className="bn-result">
-            {planet ? planetStatus : count + (count === '1' ? ' candidate' : ' candidates')}
-          </div>
-          <p>
-            {planet
-              ? objects.length
-                ? 'We’re tracking faint points of light to see if any follow a path predicted for Planet Nine.'
-                : 'We’re looking for a distant planet and testing whether its gravity could explain the paths of other worlds.'
-              : icy
-                ? 'We look for small worlds by tracking faint points of light as they move against the stars.'
-                : 'Could gravity have pulled these worlds into a nearly round shape? Size is one clue.'}
-          </p>
+          <h1 data-found={goal.found > 0}>{goal.headline}</h1>
+          <p>{goal.text}</p>
         </div>
         {current?.graphic.kind === 'physical-characterization' ? (
           <SizePlot {...current.graphic} />
@@ -107,9 +90,7 @@ export default function Objective({ data }: { data: Catalogue }) {
           <Diagram scope={objective} />
         )}
       </div>
-      {(objects.length > 0 || data.offset > 0) && (
-        <h2 className="sr-only">{planet ? 'Possible sightings' : 'Candidates'}</h2>
-      )}
+      {(objects.length > 0 || data.offset > 0) && <h2 className="sr-only">{names[objective]}</h2>}
       {(data.more || data.offset > 0) && <Filters data={data} />}
       {!!objects.length && <Candidates rows={objects} selected={current?.oid} choose={choose} />}
       {!objects.length && data.offset > 0 && (

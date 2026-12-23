@@ -131,12 +131,12 @@ later (`scheduled`). New reports during editing wait for the next review.
 
 ## What visitors see
 
-The blue panel on Overview shows one headline of up to 170 characters.
+The daily read on Overview shows one headline of up to 170 characters.
 The editor can put one newline between two thoughts. It counts toward the
-limit and renders as a small paragraph gap on both pages. Item titles and
-descriptions stay on a single logical line. Read updates opens a dated archive. Each edition has the same headline
+limit and sets off the second thought as the line below the title. Item titles and
+descriptions stay on a single logical line. Stories holds the dated archive. Each edition has the same headline
 and one to four short items. An observation, a setback, a correction or
-a useful open question can stand on its own. Research and Discoveries
+a useful open question can stand on its own. Board and Discoveries
 remain the places to inspect individual reports and scientific evidence.
 
 ### What the editor receives

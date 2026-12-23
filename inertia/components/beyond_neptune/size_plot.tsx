@@ -36,7 +36,8 @@ export default function SizePlot({
   body,
   diameter,
   measurement,
-}: Plot<'physical-characterization'>) {
+  bare,
+}: Plot<'physical-characterization'> & { bare?: boolean }) {
   if (!diameter) return null
   const objects = [
     { name: body, km: diameter, label: measurement },
@@ -70,9 +71,11 @@ export default function SizePlot({
           )
         })}
       </svg>
-      <figcaption>
-        <b>{body}</b> next to worlds we know. Sizes to scale, shapes illustrative.
-      </figcaption>
+      {!bare && (
+        <figcaption>
+          <b>{body}</b> next to worlds we know. Sizes to scale, shapes illustrative.
+        </figcaption>
+      )}
     </figure>
   )
 }

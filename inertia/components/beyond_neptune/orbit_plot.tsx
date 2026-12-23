@@ -71,10 +71,12 @@ export default function OrbitPlot({
   rows,
   selected,
   choose,
+  bare,
 }: {
   rows: (Pick<Candidate, 'oid' | 'graphic'> & { settled: boolean })[]
   selected: string
   choose?: (oid: string) => void
+  bare?: boolean
 }) {
   const paths = rows.flatMap(({ oid, graphic: g, settled }) =>
     g.kind === 'moving-object' && g.elements
@@ -162,9 +164,11 @@ export default function OrbitPlot({
           </g>
         </g>
       </svg>
-      <figcaption>
-        The orbit of <b>{current.body}</b>. The dot marks its closest point to the Sun.
-      </figcaption>
+      {!bare && (
+        <figcaption>
+          The orbit of <b>{current.body}</b>. The dot marks its closest point to the Sun.
+        </figcaption>
+      )}
     </figure>
   )
 }

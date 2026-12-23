@@ -63,9 +63,9 @@ function Report({ data }: { data: EvidencePage }) {
         {e.date} · {e.handle} · {e.finding?.label ?? e.kind} · {e.scope}
       </p>
       <h1 className="bn-title">{e.subject ?? e.summary}</h1>
-      {e.subject && <p className="bn-intro">{e.summary}</p>}
+      {e.subject && <p className="bn-lead">{e.summary}</p>}
       {e.disputed && (
-        <p className="bn-correction">Disputed · A public report challenges this result.</p>
+        <p className="bn-disputed">Disputed · A public report challenges this result.</p>
       )}
       {e.claim && (
         <Link className="bn-next" route="beyond.evidence" routeParams={{ oid: e.claim }}>

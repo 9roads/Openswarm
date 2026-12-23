@@ -1,11 +1,4 @@
-/* Discovery lists and the page of one world. Loaded after beyond.css. */
-.bn .bn-lead {
-  max-width: 34em;
-  font-size: clamp(19px, 1.6vw, 26px);
-  line-height: 1.42;
-  letter-spacing: -0.022em;
-  color: var(--grey);
-}
+/* Discoveries, one goal and one world. Loaded after beyond.css. */
 .bn .bn-note {
   color: var(--grey);
 }
@@ -13,7 +6,6 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-weight: 450;
 }
 .bn .bn-standing span {
   align-self: baseline;
@@ -22,13 +14,141 @@
   flex: none;
   color: var(--blue);
 }
+.bn .bn-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 20px;
+  color: var(--grey);
+}
+.bn .bn-back:hover {
+  color: var(--ink);
+}
+.bn .bn-elsewhere {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 32px;
+  margin-top: 32px;
+}
+.bn .bn-disputed {
+  margin-top: 16px;
+}
 
-/* Lists */
+/* All discoveries, one card per goal */
+.bn .bn-kind {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+  gap: 12px 56px;
+  align-items: center;
+  margin-top: var(--gap);
+  padding: 36px 44px 34px 32px;
+}
+.bn .bn-lead + .bn-kind {
+  margin-top: 36px;
+}
+.bn .bn-kind :is(figure, svg:not(.bn-standing svg)) {
+  width: 100%;
+  max-width: none;
+  height: auto;
+  overflow: visible;
+}
+.bn .bn-kind h2 {
+  font-size: 38px;
+  line-height: 1.08;
+  letter-spacing: -0.052em;
+}
+.bn .bn-kind h2 + p {
+  margin-top: 12px;
+  max-width: 32em;
+  font-size: 17px;
+}
+.bn .bn-kind ul {
+  margin-top: 18px;
+}
+.bn .bn-kind li {
+  border-top: 1px solid var(--rule);
+}
+.bn .bn-kind li a {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  gap: 18px;
+  align-items: baseline;
+  padding: 17px 0;
+}
+.bn .bn-kind li b {
+  font-size: 21px;
+  font-weight: 400;
+  letter-spacing: -0.04em;
+}
+.bn .bn-kind li a > span:not(.bn-standing) {
+  color: var(--grey);
+}
+.bn .bn-kind li a:hover b {
+  color: var(--blue);
+}
+.bn .bn-kind li .bn-standing {
+  white-space: nowrap;
+}
+.bn .bn-kind > div > .bn-link {
+  display: inline-block;
+  margin-top: 18px;
+}
+
+/* One goal, or one world: words beside a picture */
+.bn .bn-feature {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 24px 56px;
+  align-items: center;
+  padding: 44px 48px;
+}
+.bn .bn-feature h1 {
+  font-size: clamp(36px, 3.6vw, 52px);
+  line-height: 1.05;
+}
+.bn .bn-feature > div > p:not(.bn-meta) {
+  margin-top: 16px;
+  max-width: 28em;
+  font-size: 18px;
+  line-height: 1.5;
+}
+.bn .bn-feature :is(figure, .bn-diagram) {
+  width: 100%;
+  min-width: 0;
+}
+.bn .bn-feature :is(figure > svg, .bn-diagram) {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 440px;
+}
+.bn figcaption {
+  margin-top: 14px;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--grey);
+  text-align: center;
+}
+.bn figcaption b {
+  font-weight: 400;
+  color: var(--ink);
+}
+.bn .bn-search details {
+  margin-top: 24px;
+}
+.bn .bn-search details p {
+  margin-top: 10px;
+  max-width: 32em;
+  color: var(--grey);
+}
 .bn .bn-subhead {
-  margin-bottom: 26px;
+  margin-bottom: 20px;
 }
 .bn .bn-worlds ~ .bn-subhead {
-  margin-top: clamp(48px, 5vw, 80px);
+  margin-top: var(--between);
+}
+.bn .bn-worlds {
+  margin-top: 28px;
 }
 .bn .bn-worlds li {
   border-top: 1px solid var(--rule);
@@ -38,68 +158,39 @@
 }
 .bn .bn-worlds a {
   display: grid;
-  grid-template-columns: minmax(0, 0.5fr) minmax(0, 2fr) minmax(0, 1fr);
-  gap: 8px clamp(20px, 3vw, 56px);
+  grid-template-columns: minmax(0, 0.6fr) minmax(0, 2fr) minmax(0, 1fr);
+  gap: 6px clamp(20px, 3vw, 48px);
   align-items: baseline;
-  padding: 26px 0;
-}
-.bn .bn-worlds :is(h3, p) {
-  margin: 0;
+  padding: 20px 0;
 }
 .bn .bn-worlds h3 {
-  overflow-wrap: anywhere;
+  font-size: 24px;
+  letter-spacing: -0.04em;
 }
 .bn .bn-worlds p {
   color: var(--grey);
 }
 .bn .bn-worlds .bn-standing {
   justify-self: end;
-  font-size: 16px;
 }
-.bn .bn-worlds a:hover :is(p, .bn-standing) {
-  color: var(--ink);
-}
-.bn .bn-worlds li[data-active='true'] h3 {
+.bn .bn-worlds :is(a:hover, li[data-active='true']) h3 {
   color: var(--blue);
-}
-.bn .bn-elsewhere {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 32px;
-  max-width: none;
-  margin-top: 32px;
-  font-size: 16px;
-  color: var(--blue);
-}
-.bn .bn-elsewhere a:hover,
-.bn .bn-more a:hover {
-  text-decoration: underline;
-}
-.bn .bn-list .bn-standing {
-  font-size: 16px;
-}
-.bn .bn-list a > p .bn-standing svg {
-  margin-left: 0;
 }
 
 /* One world */
-.bn .bn-world {
-  margin-block: 32px clamp(36px, 4vw, 64px);
-}
 .bn .bn-world h1 {
+  font-size: clamp(40px, 4.1vw, 60px);
+  margin-top: 8px;
   overflow-wrap: break-word;
 }
 /* A name is short. The title of a study needs more room. */
 .bn .bn-world h1[data-long] {
-  font-size: clamp(34px, 3.6vw, 60px);
+  font-size: clamp(32px, 3vw, 44px);
   line-height: 1.08;
 }
-.bn .bn-kind {
-  margin-bottom: 12px;
-  color: var(--grey);
-}
-.bn .bn-world .bn-lead {
-  margin: 20px 0 24px;
+.bn .bn-world [role='status'] {
+  margin-top: 22px;
+  font-size: 17px;
 }
 .bn .bn-world .bn-why {
   margin-top: 6px;
@@ -109,38 +200,27 @@
 .bn .bn-keyfacts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 32px clamp(20px, 3vw, 56px);
-  padding-block: 32px;
-  border-block: 1px solid var(--rule);
+  gap: 32px 48px;
+  margin-top: 44px;
 }
-.bn .bn-keyfacts dt,
-.bn .bn-keyfacts .bn-note {
-  font: inherit;
-  font-size: 16px;
+.bn .bn-keyfacts :is(dt, .bn-note) {
+  font-size: 15px;
   line-height: 1.4;
-  letter-spacing: -0.01em;
   color: var(--grey);
 }
-.bn .bn-keyfacts dd {
-  margin: 6px 0 0;
-  font-family: inherit;
-  font-size: clamp(26px, 2.5vw, 42px);
+.bn .bn-keyfacts dd:not(.bn-note) {
+  margin: 6px 0 2px;
+  font-size: 32px;
   line-height: 1.12;
-  letter-spacing: -0.045em;
-  color: var(--ink);
+  letter-spacing: -0.05em;
 }
 
 /* What we saw */
-.bn .bn-seen,
-.bn .bn-checks {
-  margin-top: clamp(64px, 7vw, 120px);
-}
-.bn .bn-seen > .bn-lead,
-.bn .bn-checks > .bn-lead {
-  margin-top: 18px;
+.bn :is(.bn-seen, .bn-checks, .bn-record) {
+  margin-top: var(--between);
 }
 .bn .bn-seen > .bn-quiet {
-  margin-top: 14px;
+  margin-top: 10px;
 }
 .bn .bn-nights {
   margin-top: clamp(36px, 4vw, 60px);
@@ -274,11 +354,13 @@
 }
 
 /* The checks */
-.bn .bn-checks .bn-split {
-  margin-top: clamp(40px, 5vw, 72px);
+.bn .bn-checks .bn-split h3 {
+  font-size: 23px;
+  line-height: 1.15;
+  letter-spacing: -0.04em;
 }
 .bn .bn-checks .bn-split h3 + p {
-  margin-top: 10px;
+  margin-top: 8px;
 }
 .bn .bn-checks .bn-quiet + .bn-quiet {
   margin-top: 4px;
@@ -415,9 +497,7 @@
   width: min(100%, 24em);
   padding: 14px 18px;
   border: 1px solid var(--rule);
-  border-radius: 12px;
   background: white;
-  box-shadow: 0 8px 26px rgb(0 24 49 / 8%);
   line-height: 1.45;
 }
 .bn .bn-meaning [role='tooltip'][hidden] {
@@ -426,7 +506,6 @@
 
 /* Everything technical */
 .bn .bn-record {
-  margin-top: clamp(64px, 7vw, 120px);
   border-block: 1px solid var(--rule);
 }
 .bn .bn-record > summary {
@@ -434,10 +513,9 @@
   flex-wrap: wrap;
   gap: 4px 20px;
   align-items: baseline;
-  padding-block: 28px;
-  font-size: clamp(22px, 1.9vw, 30px);
+  padding-block: 24px;
+  font-size: 23px;
   letter-spacing: -0.035em;
-  cursor: pointer;
 }
 .bn .bn-record > summary .bn-note {
   font-size: 16px;
@@ -446,6 +524,10 @@
 .bn .bn-record > section {
   padding-block: 28px 40px;
   border-top: 1px solid var(--rule);
+}
+.bn .bn-record h3 {
+  font-size: 23px;
+  letter-spacing: -0.035em;
 }
 .bn .bn-record h4 {
   font-size: 20px;
@@ -469,9 +551,31 @@
   }
   .bn .bn-keyfacts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 26px 20px;
+  }
+  .bn .bn-keyfacts dd:not(.bn-note) {
+    font-size: 26px;
+  }
+  .bn .bn-kind,
+  .bn .bn-feature {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
+  .bn .bn-kind {
+    padding: 22px 24px 24px;
+  }
+  .bn .bn-kind h2 {
+    font-size: 30px;
+  }
+  .bn .bn-kind li a {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    padding: 15px 0;
+  }
+  .bn .bn-feature {
+    padding: 28px 24px;
+  }
   .bn .bn-nights figcaption {
     flex-wrap: wrap;
     font-size: 14px;

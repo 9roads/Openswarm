@@ -2,7 +2,7 @@ import BeyondGraphTransformer from '#transformers/beyond_graph_transformer'
 import { kinds } from '#lib/protocol'
 import { BaseTransformer } from '@adonisjs/core/transformers'
 import string from '@adonisjs/core/helpers/string'
-import NeptuneActivityTransformer from '#transformers/neptune_activity_transformer'
+import BeyondActivityTransformer from '#transformers/beyond_activity_transformer'
 import type {
   BeyondTotals,
   Bulletin,
@@ -13,6 +13,7 @@ import type {
   PublicClaim,
   JournalEntry,
   Journal,
+  Objective,
   Observation,
   Outcome,
 } from '#types/beyond_neptune'
@@ -88,10 +89,10 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
   }
 
   private activity(data: Extract<Journal, { view: 'progress' | 'research' }>) {
-    return NeptuneActivityTransformer.transform({
-      ...data.activity,
-      cursor: data.sync.research,
-    }).useVariant('forBeyond')
+    return (
+      data.activity &&
+      BeyondActivityTransformer.transform({ ...data.activity, now: data.sync.serverTime })
+    )
   }
 
   private count(raw: number) {
@@ -129,18 +130,72 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
     return planetNine === 'No searches reported' ? '' : 'The search for Planet Nine is still open.'
   }
 
-  private metric(scope: (typeof objectives)[number]['scope'], totals: BeyondTotals) {
-    if (scope === 'planet-nine' && !totals.planetNineCandidates) {
-      const count = totals.planetNineInvestigating
-      return { value: decimal.format(count), caption: count ? 'under investigation' : null }
+  // What a goal is, what the agents found and how sure they are, for someone
+  // who has never heard of any of it. Only claims that passed count as found.
+  private goal(scope: Objective, totals: BeyondTotals) {
+    switch (scope) {
+      case 'icy-bodies': {
+        const found = totals.icyBodies
+        const what = 'Small frozen worlds that circle the Sun beyond Neptune.'
+        return {
+          scope,
+          found,
+          headline: this.tallied(found, 'new icy world'),
+          text:
+            what +
+            (found
+              ? ` Astronomers know about 8,600, and ${found === 1 ? 'this one is' : 'these are'} not among them. ${found === 1 ? 'It' : 'They'} passed every check.`
+              : ' Astronomers know about 8,600. Many more are still out there.'),
+          link: found ? `See how we found ${found === 1 ? 'it' : 'them'}` : 'See how we look',
+        }
+      }
+      case 'dwarf-planets': {
+        const found = totals.dwarfPlanets
+        return {
+          scope,
+          found,
+          headline: this.tallied(found, 'possible dwarf planet'),
+          text:
+            'Worlds big enough for gravity to pull them round, like Pluto.' +
+            (found === 1
+              ? ' One of the worlds we studied may be one.'
+              : found
+                ? ` ${decimal.format(found)} of the worlds we studied may be.`
+                : ' We have not found one yet.'),
+          link: found ? `See what led to ${found === 1 ? 'it' : 'them'}` : 'See how we look',
+        }
+      }
+      case 'planet-nine': {
+        const found = totals.planetNineCandidates
+        const leads = totals.planetNineInvestigating
+        const what = 'A planet several times heavier than Earth may be hiding far beyond Neptune.'
+        return {
+          scope,
+          found,
+          headline: found
+            ? this.tallied(found, 'possible sighting') + ' of Planet Nine'
+            : 'No Planet Nine yet',
+          text:
+            what +
+            (found
+              ? ' What we saw fits the predictions so far.'
+              : ' Nobody has seen it.' +
+                (leads
+                  ? ` We are still checking ${leads === 1 ? 'one lead' : decimal.format(leads) + ' leads'}.`
+                  : ' We are still looking.')),
+          link:
+            found || leads
+              ? `See our ${found + leads === 1 ? 'lead' : 'leads'}`
+              : 'See how we look',
+        }
+      }
     }
-    const count = {
-      'icy-bodies': totals.icyBodies,
-      'dwarf-planets': totals.dwarfPlanets,
-      'planet-nine': totals.planetNineCandidates,
-    }[scope]
-    const label = scope === 'icy-bodies' ? 'new candidate' : 'candidate'
-    return { value: decimal.format(count), caption: count === 1 ? label : label + 's' }
+  }
+
+  private tallied(count: number, what: string) {
+    return count
+      ? decimal.format(count) + ' ' + what + (count === 1 ? '' : 's')
+      : 'No ' + what + 's yet'
   }
 
   toObject() {
@@ -159,13 +214,16 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
           reproductions: this.count(data.totals.reproductions),
           ruledOut: this.count(data.totals.ruledOut),
         },
-        objectives: objectives.map(({ label, scope }) => ({
-          scope,
-          label,
-          evidence: { objective: scope },
-          ...this.metric(scope, data.totals),
+        goals: data.goals.map(({ scope, rows }) => ({
+          ...this.goal(scope, data.totals),
+          plots: rows.map((r) => ({
+            oid: r.oid,
+            settled: r.status === 'Supported',
+            graphic: this.graphic(r.discovery),
+          })),
         })),
-        overview: data.editions[0]?.headline ?? this.overview(data.totals),
+        overview: this.overview(data.totals),
+        editions: this.editions(data.editions),
         recent: BeyondGraphTransformer.reports(data),
         graphRevision: data.graphRevision,
         moreReports: data.moreReports,
@@ -187,19 +245,6 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
         kind: data.kind,
         kinds: kinds.map((kind) => ({ kind, label: string.capitalCase(kind) })),
         board: data.board && {
-          recent: BeyondGraphTransformer.reports(data.board),
-          graphRevision: data.board.graphRevision,
-          moreReports: data.board.moreReports,
-          stats: (
-            [
-              [data.board.totals.hypotheses, 'hypothesis', 'hypotheses'],
-              [data.board.totals.reproductions, 'result reproduced', 'results reproduced'],
-              [data.board.totals.ruledOut, 'false lead ruled out', 'false leads ruled out'],
-            ] as const
-          ).map(([count, singular, plural]) => ({
-            value: decimal.format(count),
-            label: count === 1 ? singular : plural,
-          })),
           highlights: data.board.highlights.map(({ agents, sources, ...card }) => ({
             ...card,
             sources,
@@ -394,6 +439,24 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
     }
   }
 
+  forFinds() {
+    const data = this.resource
+    const sync = this.sync()
+    if (data.view !== 'finds') throw new TypeError('Expected finds')
+    return {
+      page: {
+        view: data.view,
+        sync,
+        goals: data.goals.map(({ scope, rows, pending }) => ({
+          ...this.goal(scope, data.totals),
+          rows: rows.map((r) => this.candidate(r, data.verification)),
+          pending: pending.map((r) => this.candidate(r, data.verification)),
+        })),
+      },
+      activity: null,
+    }
+  }
+
   forDiscoveries() {
     const data = this.resource
     const sync = this.sync()
@@ -411,11 +474,7 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
         more: data.more,
         categories: categories.map((type) => ({ type, label: types[type] })),
         hasResearch: data.hasResearch,
-        totals: data.totals && {
-          icy: decimal.format(data.totals.icyBodies),
-          dwarf: decimal.format(data.totals.dwarfPlanets),
-          planet: data.totals.planetNine,
-        },
+        goal: data.objective && data.totals ? this.goal(data.objective, data.totals) : null,
         rows: data.rows.map((r) => this.card(r, !!data.totals, data.verification)),
         pending: data.pending.map((r) => this.candidate(r, data.verification)),
       },
@@ -494,11 +553,7 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
         : 'Whether it is a dwarf planet is still open.'
   }
 
-  private objective(
-    row: PublicClaim,
-    claim: Claim,
-    scope: string
-  ): (typeof objectives)[number]['scope'] {
+  private objective(row: PublicClaim, claim: Claim, scope: string): Objective {
     if (claim.type === 'physical-characterization')
       return row.conclusion === 'mass' && scope === 'planet-nine' ? 'planet-nine' : 'dwarf-planets'
     if (claim.type === 'moving-object' && row.conclusion !== 'planet-nine-candidate')
@@ -665,6 +720,7 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
     return {
       oid: row.oid,
       kind: row.kind.replaceAll('_', ' '),
+      scope: row.scope,
       handle: row.handle,
       summary: row.summary,
       disputed: row.disputed,

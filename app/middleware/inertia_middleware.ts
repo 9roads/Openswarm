@@ -1,5 +1,6 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
+import { appUrl } from '#config/app'
 import swarm from '#config/swarm'
 import BaseInertiaMiddleware from '@adonisjs/inertia/inertia_middleware'
 
@@ -10,6 +11,7 @@ export default class InertiaMiddleware extends BaseInertiaMiddleware {
       signedIn: ctx.inertia.always(Boolean(ctx.auth?.user)),
       beyondEnabled: ctx.inertia.always(swarm.beyond),
       researchEnabled: ctx.inertia.always(swarm.research),
+      swarmOrigin: ctx.inertia.always(new URL(appUrl).origin),
     }
   }
 

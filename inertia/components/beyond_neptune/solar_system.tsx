@@ -1,11 +1,12 @@
-import { memo } from 'react'
+import { memo, useEffect, useEffectEvent, useRef, useState } from 'react'
 import System from './system'
 import Belt from './belt'
 import { tilt, blue } from './orbit_style'
+import type { Find } from './sky'
 
-export default memo(function SolarSystemFigure() {
+const Drawing = memo(function SolarSystemDrawing() {
   return (
-    <figure className="bn-system">
+    <figure className="bn-drawing">
       <svg
         viewBox="0 0 840 462"
         role="img"
@@ -30,7 +31,48 @@ export default memo(function SolarSystemFigure() {
           </text>
         </g>
       </svg>
-      <figcaption>Illustration · Not to scale</figcaption>
     </figure>
   )
 })
+
+export default function SolarSystem({ finds }: { finds: Find[] }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [unavailable, fallback] = useState(false)
+  const [touched, touch] = useState(false)
+  const current = useEffectEvent(() => finds)
+  // A heartbeat replaces the props. Only another set of finds restarts the model.
+  const names = finds.map((f) => f.name).join()
+  useEffect(() => {
+    let gone = false
+    let destroy: (() => void) | undefined
+    void import('./sky')
+      .then(({ mount }) => mount(box.current!, current(), () => touch(true)))
+      .then((stop) => {
+        if (gone) stop()
+        else destroy = stop
+      })
+      .catch(() => {
+        if (!gone) fallback(true)
+      })
+    return () => {
+      gone = true
+      destroy?.()
+    }
+  }, [names])
+  if (unavailable) return <Drawing />
+  return (
+    <>
+      <div
+        ref={box}
+        className="bn-sky"
+        role="group"
+        tabIndex={0}
+        aria-label="The Sun, the outer planets and the known worlds beyond Neptune, slowly moving. The arrow keys turn the model."
+      />
+      <p className="bn-hint">
+        <span data-done={touched || undefined}>Drag to turn it.</span>
+        {!!finds.length && ' The blue paths are our finds.'}
+      </p>
+    </>
+  )
+}

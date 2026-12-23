@@ -30,7 +30,7 @@ test.group('Changes to shared evidence', (group) => {
       await f.start(token)
       const { activity } = await f.page(path)
       assert.lengthOf(activity.items, 1)
-      assert.equal(activity.items[0].intent, 'Check an archive selection')
+      assert.equal(activity.items[0].said, 'Check an archive selection')
       assert.notProperty(activity, 'cursor')
       assert.notProperty(activity.items[0], 'tip')
     })
@@ -97,7 +97,7 @@ test.group('Changes to shared evidence', (group) => {
       const before = await f.page()
       const detail = await f.page('/research/' + oid)
       assert.equal(detail.entry.details.checks[0].status, 'Supported')
-      assert.equal(before.overview, headline)
+      assert.equal(before.editions[0]?.headline, headline)
       assert.isTrue(f.repo.refs.delete('test/' + mission + '/refs/swarm/c/' + source))
       const recovery = await f.internal('/internal/reconcile', { audit: true })
       recovery.assertStatus(200)
@@ -105,7 +105,7 @@ test.group('Changes to shared evidence', (group) => {
       const after = await f.page('/research/' + oid)
       assert.notEqual(after.entry.details.checks[0].status, 'Supported')
       assert.notEqual(current.sync.edition, before.sync.edition)
-      assert.notEqual(current.overview, headline)
+      assert.notEqual(current.editions[0]?.headline, headline)
       const history = await f.page('/updates')
       assert.isEmpty(history.editions)
       assert.lengthOf(editor.prompts, 1)
@@ -201,14 +201,14 @@ test.group('Changes to shared evidence', (group) => {
     const before = await untouched()
     assert.equal(before.measurements[0].exposure, 'other-visit')
     const initial = await f.page()
-    assert.equal(initial.objectives[0].value, '1')
+    assert.equal(initial.goals[0].found, 1)
     await f.moderate(moderator.token, 'restrict', { oid })
     const after = await f.page()
-    assert.equal(after.objectives[0].value, '0')
+    assert.equal(after.goals[0].found, 0)
     assert.deepEqual(await untouched(), before)
     await f.moderate(moderator.token, 'restore', { oid })
     const restored = await f.page()
-    assert.equal(restored.objectives[0].value, '1')
+    assert.equal(restored.goals[0].found, 1)
     assert.equal(restored.overview, initial.overview)
     assert.deepEqual(await untouched(), before)
   })
@@ -230,7 +230,7 @@ test.group('Changes to shared evidence', (group) => {
         rows.map((row: { oid: string }) => row.oid),
         [winner]
       )
-      assert.equal(progress.objectives[0].value, '1')
+      assert.equal(progress.goals[0].found, 1)
     }
 
     await checkCredit(holder)
@@ -253,18 +253,18 @@ test.group('Changes to shared evidence', (group) => {
       parameters: { ...track.parameters, match: 'known' },
     })
     const newer = await f.support(author.token, peer.token, track)
-    const checkNovelty = async (status: string, count: string) => {
+    const checkNovelty = async (status: string, count: number) => {
       const { entry } = await f.page('/research/' + newer)
       const progress = await f.page()
       assert.equal(entry.details.status, status)
-      assert.equal(progress.objectives[0].value, count)
+      assert.equal(progress.goals[0].found, count)
     }
 
-    await checkNovelty('Disputed', '0')
+    await checkNovelty('Disputed', 0)
     await f.moderate(moderator.token, 'restrict', { oid: known })
-    await checkNovelty('Supported', '1')
+    await checkNovelty('Supported', 1)
     await f.moderate(moderator.token, 'restore', { oid: known })
-    await checkNovelty('Disputed', '0')
+    await checkNovelty('Disputed', 0)
   })
 
   test('a repeat loses credit on suspension and an independent disagreement remains visible', async ({

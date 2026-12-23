@@ -141,13 +141,17 @@ export default class Mission extends MissionSchema {
 
   // research_intents enforces visibility, suspensions, revocations and expiry.
   // Count devices in SQL. Only public work descriptions leave the database.
-  async activity(trx: Trx | typeof db = db) {
+  // The items are the newest overall, or the newest of each activity.
+  async activity(
+    trx: Trx | typeof db = db,
+    { limit = 8, each = false }: { limit?: number; each?: boolean } = {}
+  ) {
     const {
       rows: [activity],
     }: { rows: LiveActivity[] } = await trx.rawQuery(
       `
       WITH live AS MATERIALIZED (
-        SELECT a.agent,i.id,i.handle,i.activity,i.intent,i.progress,i.tip,i.created_at
+        SELECT a.agent,i.id,i.handle,i.activity,i.scope,i.intent,i.progress,i.tip,i.created_at
         FROM research_intents i JOIN attempts a ON (a.mission,a.id)=(i.mission,i.id)
         WHERE i.mission=? ORDER BY i.created_at DESC,i.id LIMIT 1001
       )
@@ -155,12 +159,19 @@ export default class Mission extends MissionSchema {
         count(*) FILTER(WHERE activity='explore')::int AS exploring,
         count(*) FILTER(WHERE activity='develop')::int AS developing,
         count(*) FILTER(WHERE activity='verify')::int AS verifying,
+        (SELECT json_agg(spread) FROM (
+          SELECT activity,scope,count(*)::int AS count FROM live
+          GROUP BY activity,scope ORDER BY activity,scope
+        ) spread) AS scopes,
         (SELECT json_agg(work) FROM (
-          SELECT handle,activity,intent,progress,tip,created_at AS started
-          FROM live ORDER BY created_at DESC,id LIMIT 8
+          SELECT handle,activity,scope,intent,progress,tip,created_at AS started FROM (
+            SELECT *,row_number() OVER (
+              PARTITION BY CASE WHEN ? THEN activity END ORDER BY created_at DESC,id
+            ) AS place FROM live
+          ) ranked WHERE place<=? ORDER BY created_at DESC,id
         ) work) AS items
       FROM live`,
-      [this.slug]
+      [this.slug, each, limit]
     )
     return activity
   }

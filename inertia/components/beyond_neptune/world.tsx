@@ -6,7 +6,7 @@ import OrbitPlot from './orbit_plot'
 import Recovery from './recovery'
 import SizePlot from './size_plot'
 import Standing from './standing'
-import { names } from './objective_nav'
+import { names } from './goals'
 import type { EvidencePage, World as Subject } from './types'
 
 function Picture({ world: { graphic: g, objective, standing } }: { world: Subject }) {
@@ -43,9 +43,9 @@ export default function World({ data }: { data: EvidencePage & { world: Subject 
       >
         <ArrowLeft size={16} aria-hidden="true" /> {names[world.objective]}
       </Link>
-      <div className="bn-feature bn-world">
+      <div className="bn-box bn-feature bn-world">
         <div>
-          <p className="bn-kind">{world.kind}</p>
+          <p className="bn-meta">{world.kind}</p>
           <h1 data-long={world.name.length > 14 || undefined}>{world.name}</h1>
           <p className="bn-lead">{world.statement}</p>
           <div role="status">

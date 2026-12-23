@@ -205,25 +205,22 @@ const illustrations = {
 
 export default function ResearchNumbers({ numbers }: { numbers: Numbers }) {
   return (
-    <section className="bn-numbers" aria-labelledby="research-numbers">
-      <h2 id="research-numbers">Research in numbers</h2>
-      <div className="bn-stats">
-        {(Object.keys(illustrations) as (keyof Numbers)[]).map((key) => {
-          const [Diagram, singular, plural, description] = illustrations[key]
-          const { raw, formatted } = numbers[key]
-          return (
-            <article key={key}>
-              <svg aria-hidden="true" viewBox="0 0 180 120" fill="none" stroke="currentColor">
-                <Diagram />
-              </svg>
-              <h3>
-                <strong>{formatted}</strong> {raw === 1 ? singular : plural}
-              </h3>
-              <p>{description}</p>
-            </article>
-          )
-        })}
-      </div>
-    </section>
+    <ul className="bn-stats">
+      {(Object.keys(illustrations) as (keyof Numbers)[]).map((key) => {
+        const [Diagram, singular, plural, description] = illustrations[key]
+        const { raw, formatted } = numbers[key]
+        return (
+          <li key={key}>
+            <svg aria-hidden="true" viewBox="0 0 180 120" fill="none" stroke="currentColor">
+              <Diagram />
+            </svg>
+            <h3>
+              <strong>{formatted}</strong> {raw === 1 ? singular : plural}
+            </h3>
+            <p>{description}</p>
+          </li>
+        )
+      })}
+    </ul>
   )
 }

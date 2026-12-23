@@ -12,6 +12,7 @@ import type {
   JournalEntry,
   JournalFilter,
   PublicClaim,
+  Objective,
   Outcome,
   Peer,
   Visit,
@@ -22,7 +23,7 @@ import type { ResearchFile } from '#types/protocol'
 import EditorialService from '#services/editorial_service'
 import BeyondNeptuneService from './beyond_neptune_service.js'
 import positionTest from './position_test.js'
-import { creditedMetrics } from './standards.js'
+import { creditedMetrics, objectives } from './standards.js'
 
 const pageSize = 12
 const graphLimit = 500
@@ -152,9 +153,8 @@ export default class BeyondJournalService {
       async (trx) => {
         const sync = await m.progressSnapshot(trx)
         const totals = await this.mission.progress.totals(m.slug, trx)
-        const editions = await this.editor.editions(m, trx, this.mission.editorial, {
-          headlineOnly: true,
-        })
+        const goals = await this.#goals(m.slug, trx)
+        const editions = await this.editor.editions(m, trx, this.mission.editorial, { limit: 3 })
         const activity = await m.activity(trx)
         const graphRevision = await this.#graphRevision(m, trx)
         const { recent, links, moreReports } = await this.#graphWindow(m, trx, 18)
@@ -179,6 +179,7 @@ export default class BeyondJournalService {
           view: 'progress' as const,
           sync,
           totals,
+          goals,
           editions,
           activity,
           graphRevision,
@@ -235,6 +236,57 @@ export default class BeyondJournalService {
       .select('r.*', trx.raw("c.extension#>'{input,discovery}' as discovery"))
   }
 
+  // The claims behind the number on one goal, newest first.
+  #counted(mission: string, trx: Trx, objective: Objective) {
+    const claims = this.#claims(mission, trx).orderBy('r.created_at', 'desc').orderBy('r.oid')
+    return objective === 'planet-nine'
+      ? claims.whereRaw("r.credits && ARRAY['candidate','pending']")
+      : claims.whereRaw('r.credits && ?::text[]', [[...creditedMetrics[objective]]])
+  }
+
+  #pending(mission: string, trx: Trx, objective: Objective): Promise<CatalogClaim[]> {
+    return this.#claims(mission, trx)
+      .where('r.status', 'Investigating')
+      .where('r.conclusion', objective === 'icy-bodies' ? 'new-tno' : 'dwarf-candidate')
+      .where('r.identified', false)
+      .orderBy('r.created_at', 'desc')
+      .orderBy('r.oid')
+      .limit(3)
+  }
+
+  async #goals(mission: string, trx: Trx) {
+    const goals = []
+    for (const { scope } of objectives) {
+      const rows: CatalogClaim[] = await this.#counted(mission, trx, scope).limit(pageSize)
+      goals.push({ scope, rows })
+    }
+    return goals
+  }
+
+  // Everything found so far, one goal after the other.
+  async finds(m: Mission) {
+    return db.transaction(
+      async (trx) => {
+        const sync = await m.progressSnapshot(trx)
+        const totals = await this.mission.progress.totals(m.slug, trx)
+        const goals = []
+        for (const goal of await this.#goals(m.slug, trx))
+          goals.push({
+            ...goal,
+            pending:
+              goal.scope === 'planet-nine' ? [] : await this.#pending(m.slug, trx, goal.scope),
+          })
+        const verification = await this.#verification(
+          m.slug,
+          trx,
+          goals.flatMap(({ rows, pending }) => [...rows, ...pending]).map((r) => r.oid)
+        )
+        return { view: 'finds' as const, sync, totals, goals, verification }
+      },
+      { isolationLevel: 'repeatable read' }
+    )
+  }
+
   // A peer may repeat several findings for one claim. Count that agent once
   // per check, once per claim and once across the claims, over all visible findings.
   async #verification(mission: string, trx: Trx, claims: string[]): Promise<VerificationCount[]> {
@@ -267,31 +319,21 @@ export default class BeyondJournalService {
     return db.transaction(
       async (trx) => {
         const sync = await m.progressSnapshot(trx)
-        const search = this.#claims(m.slug, trx)
         const focus = objective && !scope && !type && !q
-        if (focus && objective === 'planet-nine')
-          search.whereRaw("r.credits && ARRAY['candidate','pending']")
-        else if (objective)
+        const search = focus
+          ? this.#counted(m.slug, trx, objective)
+          : this.#claims(m.slug, trx).orderBy('r.created_at', 'desc').orderBy('r.oid')
+        if (objective && !focus)
           search.whereRaw('r.credits && ?::text[]', [[...creditedMetrics[objective]]])
         if (scope) search.where('r.scope', scope)
         if (type) search.where('r.category', type)
         if (q) search.whereRaw("r.document @@ websearch_to_tsquery('english',?)", [q])
         const totals = focus ? await this.mission.progress.totals(m.slug, trx) : null
-        const pending: CatalogClaim[] =
+        const pending =
           focus && objective !== 'planet-nine' && offset === 0
-            ? await this.#claims(m.slug, trx)
-                .where('r.status', 'Investigating')
-                .where('r.conclusion', objective === 'icy-bodies' ? 'new-tno' : 'dwarf-candidate')
-                .where('r.identified', false)
-                .orderBy('r.created_at', 'desc')
-                .orderBy('r.oid')
-                .limit(3)
+            ? await this.#pending(m.slug, trx, objective)
             : []
-        const rows: CatalogClaim[] = await search
-          .orderBy('r.created_at', 'desc')
-          .orderBy('r.oid')
-          .offset(offset)
-          .limit(pageSize + 1)
+        const rows: CatalogClaim[] = await search.offset(offset).limit(pageSize + 1)
         const page = rows.slice(0, pageSize)
         const verification = await this.#verification(
           m.slug,
@@ -354,28 +396,19 @@ export default class BeyondJournalService {
     return db.transaction(
       async (trx) => {
         const sync = await m.progressSnapshot(trx)
-        // The first page of the archive is already in the board's preview.
+        // The board shows people at work. A filtered or older page is an archive.
         const board =
-          !scope && !kind && !q && !offset
-            ? {
-                ...(await this.#graphWindow(m, trx, 18)),
-                graphRevision: await this.#graphRevision(m, trx),
-                totals: await this.mission.progress.totals(m.slug, trx),
-                highlights: await this.#highlights(m, trx),
-              }
-            : null
+          !scope && !kind && !q && !offset ? { highlights: await this.#highlights(m, trx) } : null
         const search = this.#reports(m.slug, trx)
         if (scope) search.where('r.scope', scope)
         if (kind) search.where('r.kind', kind)
         if (q) search.whereRaw("c.search @@ websearch_to_tsquery('english',?)", [q])
-        const rows: Bulletin[] =
-          board?.recent ??
-          (await search
-            .orderBy('r.created_at', 'desc')
-            .orderBy('r.oid')
-            .offset(offset)
-            .limit(pageSize + 1))
-        const activity = await m.activity(trx)
+        const rows: Bulletin[] = await search
+          .orderBy('r.created_at', 'desc')
+          .orderBy('r.oid')
+          .offset(offset)
+          .limit(pageSize + 1)
+        const activity = board && (await m.activity(trx, { limit: 25, each: true }))
         return {
           view: 'research' as const,
           sync,

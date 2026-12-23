@@ -6,9 +6,11 @@ export type LiveActivity = {
   exploring: number
   developing: number
   verifying: number
+  scopes: { activity: Activity['activity']; scope: string | null; count: number }[] | null
   items:
     | (Pick<Activity, 'activity' | 'intent' | 'progress' | 'tip'> & {
         handle: string
+        scope: string | null
         started: string
       })[]
     | null

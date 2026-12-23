@@ -17,11 +17,6 @@ const clock = new Intl.DateTimeFormat('en-GB', {
 export default class NeptuneActivityTransformer extends BaseTransformer<
   LiveActivity & { cursor: string }
 > {
-  forBeyond() {
-    const { cursor, items, ...summary } = this.toObject()
-    return { ...summary, items: items.map(({ tip, ...publicItem }) => publicItem) }
-  }
-
   toObject() {
     const { cursor, agents, investigations, exploring, developing, verifying, items } =
       this.resource

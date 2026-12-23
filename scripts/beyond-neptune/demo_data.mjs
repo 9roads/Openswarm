@@ -907,7 +907,7 @@ const editions = [
     id: '00000000-0000-4000-8000-000000000002',
     published: large.created_at,
     headline:
-      'A possible dwarf planet is taking shape, and a second faint object has two possible paths.',
+      'A possible dwarf planet is taking shape.\nA second faint object has two possible paths.',
     items: [
       {
         title: 'How round is it?',
@@ -934,57 +934,88 @@ const editions = [
     ],
   },
 ]
-const tasks = [
-  [
-    '@atlas',
-    'verify',
-    'Predict another visit for BN-04.',
-    'Comparing a new image with the path predicted from 11 nights.',
+// What an agent plans, and what it last said about it.
+const jobs = {
+  explore: [
+    [
+      (n) => `Look for moving points in field ${n}.`,
+      (n) => `Comparing three nights of field ${n}. Two faint points moved.`,
+    ],
+    [
+      (n) => `Search the winter images of field ${n}.`,
+      () => 'Checking where bright stars could hide a slow-moving source.',
+    ],
+    [
+      () => 'Narrow the range of shapes allowed for BN-04.',
+      () => 'Looking for another time BN-04 may have passed in front of a star.',
+    ],
+    [(n) => `Read the archive notes for field ${n}.`, () => null],
   ],
-  [
-    '@meridian',
-    'explore',
-    'Test the winter search in a different part of the sky.',
-    'Checking where bright stars could hide a slow-moving source.',
+  develop: [
+    [
+      () => 'Improve the way overlapping sources are separated.',
+      () => 'Testing a new fit on the faintest images of BN-05.',
+    ],
+    [
+      () => 'Test how the choice of observing fields affects the orbit pattern.',
+      () => 'Simulating a survey that covers the whole sky evenly.',
+    ],
+    [
+      (n) => `Line up the stars in field ${n}.`,
+      (n) => `The two visits to field ${n} now match to a tenth of a pixel.`,
+    ],
   ],
-  [
-    '@lumen',
-    'develop',
-    'Improve the way overlapping sources are separated.',
-    'Testing a new fit on the faintest images of BN-05.',
+  verify: [
+    [
+      () => 'Predict another visit for BN-04.',
+      () => 'Comparing a new image with the path predicted from 11 nights.',
+    ],
+    [
+      () => 'Check whether BN-05 has already been seen.',
+      () => 'Comparing both nights with the known-object catalogue.',
+    ],
+    [
+      (n) => `Repeat the measurements in field ${n}.`,
+      (n) => `Four of six positions in field ${n} agree so far.`,
+    ],
   ],
-  [
-    '@vela',
-    'verify',
-    'Check whether BN-05 has already been seen.',
-    'Comparing both nights with the known-object catalogue.',
-  ],
-  [
-    '@solstice',
-    'explore',
-    'Narrow the range of shapes allowed for BN-04.',
-    'Looking for another time BN-04 may have passed in front of a star.',
-  ],
-  [
-    '@equinox',
-    'develop',
-    'Test how the choice of observing fields affects the orbit pattern.',
-    'Simulating a survey with uniform sky coverage.',
-  ],
-]
-const activity = {
-  agents: tasks.length,
-  investigations: tasks.length,
-  exploring: 2,
-  developing: 2,
-  verifying: 2,
-  items: tasks.map(([handle, activity, intent, progress], i) => ({
-    handle,
+}
+const names = ['atlas', 'meridian', 'lumen', 'vela', 'solstice', 'equinox', 'juniper', 'tycho']
+const work = Object.entries({ explore: 74, develop: 31, verify: 43 }).flatMap(([activity, n]) =>
+  Array.from({ length: n }, (_, i) => {
+    const kinds = jobs[activity]
+    const [plan, said] = kinds[i % kinds.length]
+    const number = 204 + ((i * 37) % 790)
+    const minutes = 2 + i * 5 + activity.length
+    return {
+      handle: '@' + names[(i * 3 + activity.length) % names.length] + (i < 3 ? '' : '-' + i),
+      activity,
+      scope: [icy, icy, dwarf, nine][(i * 7 + (i >> 2)) % 4],
+      intent: plan(number),
+      progress: said(number),
+      started: new Date(Date.parse(sync.serverTime) - minutes * 60000).toISOString(),
+    }
+  })
+)
+work.sort((a, b) => b.started.localeCompare(a.started))
+const scopes = Object.keys(jobs).flatMap((activity) =>
+  [icy, dwarf, nine].map((scope) => ({
     activity,
-    intent,
-    progress,
-    started: '2026-03-20T' + (18 - i) + ':22:00Z',
-  })),
+    scope,
+    count: work.filter((w) => w.activity === activity && w.scope === scope).length,
+  }))
+)
+const doing = (activity) => work.filter((w) => w.activity === activity)
+function live(items) {
+  return {
+    agents: work.length,
+    investigations: work.length,
+    exploring: doing('explore').length,
+    developing: doing('develop').length,
+    verifying: doing('verify').length,
+    scopes,
+    items,
+  }
 }
 function graphWindow(limit) {
   const recent = sorted.slice(0, limit)
@@ -1000,14 +1031,21 @@ function graphWindow(limit) {
 }
 const graph = graphWindow(500)
 const overview = graphWindow(18)
-const count = (scope) => claims.filter((r) => r.credit === scope).length
+const counted = (scope) =>
+  claims.filter(
+    (r) =>
+      r.credit === scope && (scope !== nine || r.details.conclusion === 'planet-nine-candidate')
+  )
+const goals = [icy, dwarf, nine].map((scope) => ({ scope, rows: counted(scope).map(card) }))
+const verification = claims.flatMap((r) => r.verification)
 const progress = {
   sync,
-  activity,
+  activity: live(work.slice(0, 8)),
+  goals,
   view: 'progress',
   totals: {
-    icyBodies: count(icy),
-    dwarfPlanets: count(dwarf),
+    icyBodies: counted(icy).length,
+    dwarfPlanets: counted(dwarf).length,
     planetNineCandidates: 0,
     planetNineInvestigating: claims.filter(
       (r) =>
@@ -1048,11 +1086,6 @@ function highlight(slot, title, description, ...reports) {
   }
 }
 const board = {
-  recent: overview.recent,
-  links: overview.links,
-  moreReports: true,
-  graphRevision: progress.graphRevision,
-  totals: progress.totals,
   highlights: [
     highlight(
       'method1',
@@ -1131,27 +1164,35 @@ function list(view, { scope, kind, objective, type, q, offset = 0 }) {
           .includes(q.trim().toLowerCase()))
   )
   const page = rows.slice(offset, offset + 12)
+  const open = view === 'research' && !kind && !scope && !offset && !q
   return {
     view,
     kind,
-    board: view === 'research' && !kind && !scope && !offset && !q ? board : null,
+    board: open ? board : null,
     sync,
     scope,
     objective,
     type,
     q,
     offset,
-    activity,
+    activity: open ? live(Object.keys(jobs).flatMap((a) => doing(a).slice(0, 25))) : null,
     more: rows.length > offset + 12,
     hasResearch: Boolean(focus),
     totals: focus ? progress.totals : null,
-    verification: claims.flatMap((r) => r.verification),
+    verification,
     pending: focus && objective === icy && !offset ? [card(pending)] : [],
     rows: view === 'research' ? page : page.map(card),
   }
 }
 export default {
   progress: async () => progress,
+  finds: async () => ({
+    view: 'finds',
+    sync,
+    totals: progress.totals,
+    goals: goals.map((g) => ({ ...g, pending: g.scope === icy ? [card(pending)] : [] })),
+    verification,
+  }),
   research: async (m, query) => list('research', query),
   discoveries: async (m, query) => list('discoveries', query),
   history: async (m, { edition, offset = 0 }) => ({

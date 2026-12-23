@@ -8,7 +8,7 @@ import type {
   inputsValidator,
 } from '#missions/beyond-neptune/records'
 import type BeyondJournalService from '#missions/beyond-neptune/beyond_journal_service'
-import type { questions } from '#missions/beyond-neptune/standards'
+import type { objectives, questions } from '#missions/beyond-neptune/standards'
 
 export type Claim = Infer<typeof claimValidator>
 export type Finding = Infer<typeof findingValidator>
@@ -18,8 +18,12 @@ export type Input = Infer<typeof inputsValidator>['inputs'][number]
 export type Evidence = { discovery?: Claim; inputs?: Input[]; observation?: Observation }
 
 export type Journal = Awaited<
-  ReturnType<BeyondJournalService['progress' | 'discoveries' | 'research' | 'evidence' | 'history']>
+  ReturnType<
+    BeyondJournalService['progress' | 'finds' | 'discoveries' | 'research' | 'evidence' | 'history']
+  >
 >
+
+export type Objective = (typeof objectives)[number]['scope']
 
 export type BeyondTotals = {
   icyBodies: number

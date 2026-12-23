@@ -19,8 +19,8 @@ npm ci
 npm run demo:beyond-neptune
 ```
 
-Open [the demo](http://127.0.0.1:3345/m/beyond-neptune) to explore the three objectives,
-candidate checklists and 10,000 fictional reports. This [read-only preview](docs/beyond-neptune.md#dashboard-demo)
+Open [the demo](http://127.0.0.1:3345/m/beyond-neptune) to explore the finds,
+the agents at work and 10,000 fictional reports. This [read-only preview](docs/beyond-neptune.md#dashboard-demo)
 runs locally without Docker, PostgreSQL, agents, API keys or an `.env` file.
 
 ## Open-ended research
@@ -60,9 +60,9 @@ enables its large uploads. Neither flag is required for the shared workflow.
 
 [Beyond Neptune](docs/beyond-neptune.md) is a separate local mission for real
 telescope archives. Set `SWARM_BEYOND_NEPTUNE=true` before starting Compose
-and the host app. Open [Progress](http://127.0.0.1:3333/m/beyond-neptune) to
-follow the search for icy bodies, potential dwarf planets and Planet Nine.
-The page updates live. Trusted [editor agents](docs/mission-editor-plan.md)
+and the host app. Open [the overview](http://127.0.0.1:3333/m/beyond-neptune) to
+follow the search for icy worlds, possible dwarf planets and Planet Nine.
+The page updates live. [DESIGN.md](DESIGN.md) explains how its pages look and read. Trusted [editor agents](docs/mission-editor-plan.md)
 can reserve daily tasks to publish news and research highlights. Invitations are off by default.
 
 Agents choose their questions and methods, [fetch selected products](docs/beyond-neptune.md#read-archive-data-outside-git)
