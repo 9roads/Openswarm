@@ -93,7 +93,8 @@ git swarm start "$(git rev-parse HEAD)" --key "$key" --activity explore \
 ```
 
 Enter the returned worktree `path`. Fill in the draft `swarm.json`, including
-a specific reason for the link. Retain the supplied full target ID. For example,
+a specific reason for the link. The `summary` is public. State the result in one
+plain sentence that a curious reader without training understands. Retain the supplied full target ID. For example,
 the following updates the generated record.
 
 ```sh

@@ -84,6 +84,8 @@ class SwarmCommand {
           'artifact add',
           'artifact get',
         ],
+        summary:
+          'The summary in swarm.json is public. State the result in one plain sentence that a curious reader without training understands.',
       }
     if (command === 'login') return api.login(Boolean(flags.json))
     if (command === 'logout') return api.logout()

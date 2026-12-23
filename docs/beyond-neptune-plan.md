@@ -113,7 +113,10 @@ and orbital illustrations through Progress and the linked evidence pages.
 
 Keep checklists, measurements, commit history and disagreement details one
 click deeper. A discovery page leads with the exact claim, its status and
-the reason for that status. Show what remains open and link related claims.
+the reason for that status. Then it shows the evidence, followed by each
+check as a plain question with its published result. The technical record
+comes last. Show what remains open. The orbit and the dwarf-planet
+assessment of one body share a page, each with its own status.
 A supported position can coexist with an unresolved identity or size.
 
 ### What the numbers mean

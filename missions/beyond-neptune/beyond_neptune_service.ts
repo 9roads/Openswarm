@@ -17,7 +17,7 @@ export default class BeyondNeptuneService implements MissionService {
     resources:
       'Public telescope archives and participant datasets. Read docs/beyond-neptune.md for the v1 protocol. Fetch only the products you need outside Git.',
     evidence:
-      'Choose a question and your own method. Publish methods and nulls directly. For a claim use discovery.json and the applicable moving-object, physical-characterization, search-limit or orbital-hypothesis checklist. Cite exact data and credit prior work.',
+      'Choose a question and your own method. Publish methods and nulls directly. For a claim use discovery.json and the applicable moving-object, physical-characterization, search-limit or orbital-hypothesis checklist. Cite exact data and credit prior work. The public page shows the summary in swarm.json as the answer to a check. State the result there in one plain sentence that a curious reader without training understands, with the number that matters and no jargon.',
     adaptive: swarm.adaptive,
   }
   explicitScope = true
