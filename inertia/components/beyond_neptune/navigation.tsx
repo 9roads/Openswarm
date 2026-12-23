@@ -1,4 +1,5 @@
 import { Link } from '@adonisjs/inertia/react'
+import DiscoveriesMenu from './discoveries_menu'
 import type { BeyondPage } from './types'
 
 function section(page: BeyondPage['page']) {
@@ -22,9 +23,12 @@ export default function Navigation({ page }: { page: BeyondPage['page'] }) {
       <Link route="beyond-neptune" aria-current={current === 'progress' ? 'page' : undefined}>
         Overview
       </Link>
-      <Link route="beyond.discoveries" aria-current={current === 'finds' ? 'page' : undefined}>
-        Discoveries
-      </Link>
+      <DiscoveriesMenu
+        current={current === 'finds'}
+        active={
+          page.view === 'finds' ? null : page.view === 'discoveries' ? page.objective : undefined
+        }
+      />
       <Link route="beyond.research" aria-current={current === 'research' ? 'page' : undefined}>
         Board
       </Link>

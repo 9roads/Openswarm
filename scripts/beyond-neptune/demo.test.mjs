@@ -68,7 +68,8 @@ test(
       ['Dwarf planets', 'More about dwarf planets', 'BN-04'],
       ['Planet Nine', 'More about Planet Nine', 'PN-01'],
     ]) {
-      await menu.getByRole('link', { name: 'Discoveries' }).click()
+      await menu.getByRole('button', { name: 'Discoveries' }).click()
+      await menu.getByRole('link', { name: 'All discoveries' }).click()
       await page.getByRole('link', { name: more }).click()
       await page.getByRole('heading', { name: id, exact: true }).click()
       await page.getByRole('heading', { name: 'What a discovery needs' }).waitFor()

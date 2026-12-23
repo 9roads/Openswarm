@@ -14,6 +14,7 @@
   --sky: #7cc0f5;
   --edge: max(clamp(16px, 4vw, 60px), calc((100vw - 1320px) / 2));
   --gap: 20px;
+  --floating: 0 0 0 1px #0000000f, 0 18px 60px #3024181f;
   --between: clamp(72px, 6.6vw, 104px);
   min-height: 100vh;
   background: var(--page);
@@ -254,13 +255,47 @@ body:has(.bn) {
   gap: 24px;
   margin-left: auto;
 }
-.bn .bn-nav a {
+.bn .bn-nav :is(a, button) {
   padding: 8px 0;
   color: var(--grey);
   white-space: nowrap;
 }
-.bn .bn-nav a:is(:hover, [aria-current]) {
+.bn .bn-nav :is(a, button):is(:hover, [aria-current], [aria-expanded='true']) {
   color: var(--ink);
+}
+.bn .bn-menu {
+  position: relative;
+  z-index: 10;
+}
+.bn .bn-menu button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.bn .bn-menu button svg {
+  transition: transform 0.2s;
+}
+.bn .bn-menu button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+/* The words line up with the button above them. No gap, or a mouse on its way
+   down would leave the menu. */
+.bn .bn-menu ul {
+  position: absolute;
+  top: 100%;
+  left: -16px;
+  min-width: 180px;
+  padding: 6px 0;
+  background: #fff;
+  box-shadow: var(--floating);
+}
+.bn .bn-menu li a {
+  display: block;
+  padding: 9px 16px;
+  color: var(--ink);
+}
+.bn .bn-menu li a:is(:hover, [aria-current]) {
+  background: var(--page);
 }
 .bn > header .bn-cta {
   height: 38px;
@@ -575,6 +610,18 @@ body:has(.bn) {
 .bn .bn-plot {
   overflow: hidden;
   cursor: grab;
+}
+/* The map library covers the whole map in grey while it says how to zoom. Here it
+   is one quiet line, and the map stays as it is. */
+.bn .sigma-gesture-hint {
+  inset: 84px auto auto 50%;
+  padding: 5px 12px;
+  background: var(--page);
+  color: var(--grey);
+  font-size: 14px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  transition: opacity 0.3s;
 }
 .bn .bn-loading {
   position: absolute;
@@ -1201,9 +1248,7 @@ body:has(.bn) {
   padding: 32px 34px 34px;
   background: #fff;
   color: var(--ink);
-  box-shadow:
-    0 0 0 1px #0000000f,
-    0 18px 60px #3024181f;
+  box-shadow: var(--floating);
   text-align: left;
   white-space: normal;
 }

@@ -57,7 +57,7 @@ Before you add an element, ask what a visitor would miss without it. If the answ
 round in themselves are round: planets, dots, the ring around a detection.
 
 **Surfaces.** A warm page and white boxes on it. No borders or shadows around boxes. A thin
-line separates rows of a list. The dialog is the one thing that floats, so it has a shadow.
+line separates rows of a list. Only the dialog and the menu float, so only they have a shadow.
 
 | Value                                  | Colour                                  | Use                                                           |
 | -------------------------------------- | --------------------------------------- | ------------------------------------------------------------- |
@@ -126,12 +126,14 @@ shows an idea never looks like a measurement.
 2. “What we have found so far”, three cards: what it is, what we know, one link.
 3. “The research, live”. The map is the main element. It runs from left to right, is as
    wide as the page and fades out at its edges. Search, zoom, fit and full screen sit on it.
+   Scrolling past it says in one small line how to zoom. The map is never dimmed.
 4. “How the search is going”: one sentence, then six illustrated numbers.
 5. The daily read: one story, narrower than the page, with the picture on top. “Read more”
    unfolds it. The two days before it are small cards. The rest is on its own page.
 
 **Discoveries.** One card per goal with everything found and everything still being checked.
-There is no switch at the top.
+“Discoveries” in the header opens a small menu with all discoveries and each goal, so a goal
+is one step away on every page. It opens when a mouse points at it, or on a press.
 
 **One world.** What it is and where it stands, a few facts, what we saw, then how it passed
 each check. The full record is folded away at the end. An orbit and a size for the same

@@ -139,10 +139,23 @@ test.group('Beyond Neptune', (group) => {
     const menu = page.getByRole('navigation', { name: 'Mission', exact: true })
     const current = menu.locator('[aria-current="page"]')
     await page.assertText(current, 'Overview')
-    await menu.getByRole('link', { name: 'Discoveries', exact: true }).click()
-    await page.assertPath(route('beyond.discoveries'))
+    const discoveries = menu.getByRole('button', { name: 'Discoveries', exact: true })
+    await discoveries.click()
+    await page.assertPath(route('beyond-neptune'))
+    await menu.getByRole('link', { name: 'All discoveries', exact: true }).click()
     await page.assertVisible(page.getByRole('heading', { name: 'Discoveries', exact: true }))
-    await page.getByRole('link', { name: 'How we look for dwarf planets', exact: true }).click()
+    await page.assertPath(route('beyond.discoveries'))
+    // The menu closes behind the visitor, and Escape closes it from the keyboard.
+    await page.mouse.move(0, 700)
+    await page.assertNotVisible(menu.getByRole('link', { name: 'Dwarf planets', exact: true }))
+    await discoveries.press('Enter')
+    await page.assertVisible(menu.getByRole('link', { name: 'Dwarf planets', exact: true }))
+    await page.keyboard.press('Escape')
+    await page.assertNotVisible(menu.getByRole('link', { name: 'Dwarf planets', exact: true }))
+    // Pointing at it is enough with a mouse, and a click then keeps it open.
+    await discoveries.hover()
+    await discoveries.click()
+    await menu.getByRole('link', { name: 'Dwarf planets', exact: true }).click()
     await page.waitForURL((url) => url.searchParams.get('objective') === 'dwarf-planets')
     await page.reload()
     await page.assertVisible(
@@ -151,7 +164,7 @@ test.group('Beyond Neptune', (group) => {
     await page.assertPath(route('beyond.discoveries'))
     await page.getByText('How do we tell how big it is?', { exact: true }).click()
     await page.assertVisible(page.getByText(/Sometimes a world passes/))
-    await page.assertText(current, 'Discoveries')
+    await page.assertElementsCount(menu.locator('button[aria-current="true"]'), 1)
     await menu.getByRole('link', { name: 'Board', exact: true }).click()
     await page.assertVisible(page.getByRole('heading', { name: 'The board', exact: true }))
     await page.assertText(current, 'Board')
@@ -169,8 +182,8 @@ test.group('Beyond Neptune', (group) => {
     const { token } = await f.user()
     await f.openClaim(token, physical, 'dwarf-planets')
     const page = await visit(route('beyond-neptune'))
-    await page.getByRole('link', { name: 'Discoveries', exact: true }).click()
-    await page.getByRole('link', { name: 'How we look for icy worlds', exact: true }).click()
+    await page.getByRole('button', { name: 'Discoveries', exact: true }).click()
+    await page.getByRole('link', { name: 'Icy worlds', exact: true }).click()
     await page.getByText('How do we know if it’s new?', { exact: true }).click()
     await page.assertVisible(page.getByText(/If nothing matches/))
     await page.assertNotExists(page.getByText('Filters', { exact: true }))
@@ -364,12 +377,22 @@ test.group('Beyond Neptune', (group) => {
     beyond: f,
     visit,
     route,
+    assert,
   }) => {
     await f.graphHistory(1001)
     const page = await visit(route('beyond-neptune'))
     const board = page.getByRole('region', { name: 'The research, live', exact: true })
     await board.scrollIntoViewIfNeeded()
     await board.getByText('Latest 500 investigations', { exact: true }).waitFor()
+    // Scrolling past the map explains how to zoom without covering it.
+    await board.locator('.bn-plot canvas').first().waitFor()
+    await board.locator('.bn-plot').hover()
+    await page.mouse.wheel(0, 20)
+    const hint = board.getByText(/^Hold (⌘|Ctrl) and scroll to zoom$/)
+    await hint.waitFor()
+    const [map, note] = [await board.locator('.bn-plot').boundingBox(), await hint.boundingBox()]
+    assert.isBelow(note!.width, map!.width / 3)
+    assert.isBelow(note!.height, 40)
     await board.getByRole('searchbox', { name: 'Find a report', exact: true }).fill('Sky tile 1001')
     await page.assertVisible(board.getByText('No matching reports', { exact: true }))
     await board.getByRole('link', { name: '502 earlier investigations', exact: true }).click()
