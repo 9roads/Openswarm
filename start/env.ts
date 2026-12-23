@@ -43,6 +43,7 @@ export default await Env.create(new URL('../', import.meta.url), {
   SWARM_SCHEDULER_EMAIL: Env.schema.string.optional(),
   SWARM_SCHEDULER_KEY: Env.schema.secret.optional(),
   SWARM_BEYOND_NEPTUNE: Env.schema.boolean.optional(),
+  SWARM_SCREENING_BEYOND_NEPTUNE: Env.schema.boolean.optional(),
   SWARM_BEYOND_SHARING: Env.schema.boolean.optional(),
   SWARM_RESEARCH: Env.schema.boolean.optional(),
   SWARM_ADAPTIVE_EXPLORATION: Env.schema.boolean.optional(),

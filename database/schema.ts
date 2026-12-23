@@ -841,7 +841,7 @@ export class RateLimitSchema extends BaseModel {
 }
 
 export class ResearchTransferSchema extends BaseModel {
-  static $columns = ['agent', 'attempt', 'base', 'completedAt', 'createdAt', 'expiresAt', 'fingerprint', 'generation', 'id', 'manifest', 'mission', 'oid', 'owner', 'policy', 'requestKey'] as const
+  static $columns = ['agent', 'attempt', 'base', 'completedAt', 'createdAt', 'expiresAt', 'fingerprint', 'generation', 'id', 'manifest', 'mission', 'oid', 'owner', 'pendingBase', 'policy', 'requestKey'] as const
   $columns = ResearchTransferSchema.$columns
   @column()
   declare agent: string
@@ -870,9 +870,58 @@ export class ResearchTransferSchema extends BaseModel {
   @column()
   declare owner: number
   @column()
+  declare pendingBase: string | null
+  @column()
   declare policy: FilePolicy
   @column()
   declare requestKey: string
+}
+
+export class ScreeningSchema extends BaseModel {
+  static $columns = ['action', 'agent', 'attempt', 'base', 'createdAt', 'decidedAt', 'editor', 'expiresAt', 'generation', 'id', 'lease', 'leaseUntil', 'mission', 'oid', 'owner', 'parent', 'reason', 'requestKey', 'retryAt', 'snapshot', 'state'] as const
+  $columns = ScreeningSchema.$columns
+  @column()
+  declare action: string
+  @column()
+  declare agent: string
+  @column()
+  declare attempt: string
+  @column()
+  declare base: string
+  @column.dateTime({ autoCreate: true })
+  declare createdAt: DateTime
+  @column.dateTime()
+  declare decidedAt: DateTime | null
+  @column()
+  declare editor: string | null
+  @column.dateTime()
+  declare expiresAt: DateTime
+  @column()
+  declare generation: number
+  @column()
+  declare id: string
+  @column()
+  declare lease: string | null
+  @column.dateTime()
+  declare leaseUntil: DateTime | null
+  @column({ isPrimary: true })
+  declare mission: string
+  @column()
+  declare oid: string
+  @column()
+  declare owner: number
+  @column()
+  declare parent: string | null
+  @column()
+  declare reason: string | null
+  @column()
+  declare requestKey: string
+  @column.dateTime()
+  declare retryAt: DateTime
+  @column()
+  declare snapshot: Record<string, unknown> | null
+  @column()
+  declare state: string
 }
 
 export class TaskInputSchema extends BaseModel {

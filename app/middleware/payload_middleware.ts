@@ -4,6 +4,7 @@ import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
 import BodyParser from '@adonisjs/core/bodyparser_middleware'
 import bodyParserConfig from '#config/bodyparser'
+import editor from '#config/editor'
 import swarm from '#config/swarm'
 import SwarmException from '#exceptions/swarm_exception'
 
@@ -37,9 +38,22 @@ export default class PayloadMiddleware {
     json: { ...bodyParserConfig.json, trimWhitespaces: false, limit: '128kb' },
   })
 
+  // Only a screened push may carry a complete 1 MiB UTF-8 snapshot.
+  private snapshotParser = new BodyParser({
+    ...bodyParserConfig,
+    json: {
+      ...bodyParserConfig.json,
+      trimWhitespaces: false,
+      convertEmptyStringsToNull: false,
+      limit: '2304kb',
+    },
+  })
+
   async handle(ctx: HttpContext, next: NextFn) {
     const { request } = ctx
     const path = ctx.route?.pattern
+    if (ctx.route?.name === 'missions.push' && editor.screening.has(ctx.params.mission))
+      return this.snapshotParser.handle(ctx, next)
     if (ctx.route?.name === 'missions.transfers') return this.transferParser.handle(ctx, next)
     if (!path?.startsWith('/internal/')) return this.parser.handle(ctx, next)
 

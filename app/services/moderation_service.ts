@@ -28,7 +28,8 @@ export default class ModerationService {
             .ignore()
           await trx
             .from('attempts')
-            .where({ mission, owner: target.id, outcome: 'active' })
+            .where({ mission, owner: target.id })
+            .whereIn('outcome', ['active', 'screening'])
             .update({ outcome: 'suspended' })
         } else {
           await trx.from('mission_suspensions').where(key).delete()

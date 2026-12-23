@@ -1,3 +1,4 @@
+import editor from '#config/editor'
 import SnapshotService from '#services/git/snapshot_service'
 import type { Admission } from '#validators/publication'
 import LfsTransferService from '#services/lfs_transfer_service'
@@ -66,6 +67,28 @@ export default class AdmissionService {
       if (p.state === 'admitted' && !isDeepStrictEqual(p.submission, submission))
         throw new SwarmException('snapshot_changed')
       if (!(await m.canWrite(trx, p))) throw new SwarmException('revoked', 403)
+      // A screened push was submitted under a live lease. The editor may
+      // decide after it expires. Finalization still fences attempt completion.
+      const screened = await trx
+        .from('screenings')
+        .where({
+          mission,
+          id: p.id,
+          agent: p.agent,
+          owner: p.owner,
+          attempt: p.attempt,
+          generation: p.generation,
+          oid: p.oid,
+          base: p.base,
+          state: 'approved',
+          action: p.action,
+        })
+        .select(trx.raw("snapshot->>'commit' as commit"))
+        .first()
+      if (screened && (screened.commit !== data.commit || p.tree !== data.tree))
+        throw new SwarmException('snapshot_changed')
+      if (editor.screening.has(mission) && !screened)
+        throw new SwarmException('screening_required', 403)
       const attempt: Attempt = await trx
         .from('attempts')
         .where({ mission, id: p.attempt, owner: p.owner, agent: p.agent, generation: p.generation })
@@ -73,8 +96,8 @@ export default class AdmissionService {
         .first()
       if (
         !attempt ||
-        attempt.tip !== p.base ||
-        !(await this.coordination.current(trx, mission, attempt))
+        (!screened &&
+          (attempt.tip !== p.base || !(await this.coordination.current(trx, mission, attempt))))
       )
         throw new SwarmException('lease_lost')
       if (service.explicitScope && attempt.scope !== record.scope)

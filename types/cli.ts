@@ -14,6 +14,8 @@ export type Attempt = {
   outcome: string
 }
 export type AttemptState = Attempt & {
+  screening?: boolean
+  closing?: boolean
   pending?: {
     key: string
     tip: string

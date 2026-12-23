@@ -9,6 +9,7 @@ import { Git, read, save } from './git.js'
 import {
   activities,
   digest,
+  limits,
   oidPattern,
   type MissionInfo,
   type ResearchRecord,
@@ -203,6 +204,85 @@ class SwarmCommand {
       if (current.outcome === 'active') save(statePath, { ...current, ...update })
       return update
     }
+    function acceptScreening(receipt: {
+      id: string
+      oid: string
+      state: string
+      completion?: string
+    }) {
+      const pending = state.pending!
+      const tip = pending.tip
+      if (receipt.oid !== tip || pending.transfer !== receipt.id)
+        throw new Error('Submission tip mismatch')
+      const accepted = ['pending', 'waiting', 'approved', 'published'].includes(receipt.state)
+      save(git.path, {
+        ...state,
+        pending: undefined,
+        screening: true,
+        ...(accepted && { base: tip, closing: pending.complete }),
+        ...(accepted && pending.hypothesis && { branch: tip, hypothesis: pending.hypothesis }),
+      })
+      if (
+        accepted &&
+        !pending.complete &&
+        git.head === tip &&
+        !git.run(['status', '--porcelain'])
+      ) {
+        save(join(git.root, 'swarm.json'), {
+          v: 1,
+          kind: 'result',
+          scope: state.scope,
+          summary: '',
+          links: [],
+        })
+      }
+      return receipt
+    }
+    // A lost enqueue response is recoverable even after the attempt expired,
+    // the parent was rejected, or the editor already published the commit.
+    if (mission.screening && state.pending?.transfer && ['status', 'push'].includes(command)) {
+      const receipt = await api
+        .request<{ id: string; oid: string; state: string }>(
+          path + '/pushes/' + encodeURIComponent(state.pending.transfer)
+        )
+        .catch((error) => {
+          if (
+            error instanceof RequestError &&
+            error.status === 404 &&
+            error.code === 'unknown_push'
+          )
+            return null
+          throw error
+        })
+      if (receipt) return acceptScreening(receipt)
+    }
+    if (
+      state.screening &&
+      (!state.pending || mission.screening) &&
+      ['status', 'push', 'squash'].includes(command)
+    ) {
+      const { outcome, submissions } = await api.request<{
+        outcome?: string
+        submissions: { id: string; oid: string; base: string; state: string; reason?: string }[]
+      }>(path + '/pushes?attempt=' + encodeURIComponent(state.id))
+      if (outcome) state.outcome = outcome
+      if (state.closing && outcome && outcome !== 'screening') state.closing = false
+      // Follow rejected descendants back to the last usable parent. Never
+      // reset the checkout or discard the researcher's local commits.
+      const failed = submissions.filter((s) => ['blocked', 'expired', 'rejected'].includes(s.state))
+      const last = submissions.at(-1)
+      if (last && failed.includes(last) && state.base === last.oid) {
+        for (const row of failed.reverse()) if (row.oid === state.base) state.base = row.base
+        state.pending = undefined
+        state.closing = false
+      }
+      save(git.path, state)
+      if (command === 'status' && !state.pending) return { ...state, submissions }
+      if (last?.state === 'held' && last.oid === state.base)
+        throw new Error('This submission is held for review. Check git swarm status.')
+      if (state.closing)
+        throw new Error('Already submitted for completion. Check git swarm status.')
+    }
     if (command === 'squash' || (command === 'push' && flags.externalize)) {
       const tip = git.head
       if (tip === state.base || state.pending) throw new Error('No eligible unpublished experiment')
@@ -297,12 +377,37 @@ class SwarmCommand {
       try {
         await new LfsClient(api, git, mission).prepare(state)
       } catch (error) {
-        if (error instanceof RequestError && [400, 404, 422].includes(error.status)) {
+        if (
+          (error instanceof RequestError && [400, 404, 422].includes(error.status)) ||
+          (mission.screening && error instanceof RequestError && error.status === 409)
+        ) {
           state.pending = undefined
           save(git.path, state)
         }
         throw error
       }
+    }
+    if (mission.screening) {
+      const files = git.files(mission, tip)
+      const commit = git.run(['cat-file', 'commit', tip], { max: limits.record })
+      const receipt = await api
+        .request<{ id: string; oid: string; state: string }>(path + '/pushes', {
+          attempt: state.id,
+          generation: state.generation,
+          base: state.base,
+          tip,
+          key: pending.key,
+          complete: pending.complete,
+          snapshot: { commit, files },
+        })
+        .catch((error) => {
+          if (error instanceof RequestError && [400, 403, 409, 422, 429].includes(error.status)) {
+            state.pending = undefined
+            save(git.path, state)
+          }
+          throw error
+        })
+      return acceptScreening(receipt)
     }
     const grant = await api
       .request<{

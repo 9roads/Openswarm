@@ -1,3 +1,4 @@
+import editor from '#config/editor'
 import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
 import type Mission from '#models/mission'
@@ -6,6 +7,7 @@ import type { Actor, Attempt, Publication, Published, Trx } from '#types/swarm'
 import type { PushRequest } from '#validators/publication'
 import { digest, reference } from '#lib/protocol'
 import WalgitService from '#services/git/walgit_service'
+import ScreeningService from '#services/screening_service'
 import ModerationService from '#services/moderation_service'
 import ConflictService from '#services/git/conflict_service'
 import ProjectionService from '#services/git/projection_service'
@@ -16,6 +18,7 @@ import CoordinationService from '#services/coordination_service'
 export default class PublicationService {
   constructor(
     private git: WalgitService,
+    private screening: ScreeningService,
     private moderation: ModerationService,
     private conflicts: ConflictService,
     private projection: ProjectionService,
@@ -24,6 +27,8 @@ export default class PublicationService {
   ) {}
 
   async authorize(m: Mission, actor: Actor, request: PushRequest) {
+    if (editor.screening.has(m.slug) || request.snapshot)
+      throw new SwarmException('screening_required', 409)
     const service = await m.service()
     const mission = m.slug
     const { attempt, base, tip: oid, generation, key: requestKey } = request
@@ -167,6 +172,7 @@ export default class PublicationService {
           .from('publications')
           .where(key)
           .update({ state: 'held', receipt, error: 'ref_conflict' })
+        await this.screening.reject(trx, mission, id, 'held', 'Git reference conflict')
         await this.conflicts.record(mission, p.ref, actual, p.oid, 'ref_conflict', trx)
         await m.emit(trx, 'conflict', id)
         return receipt
@@ -236,6 +242,10 @@ export default class PublicationService {
             [mission, row.oid]
           ),
         })
+      await trx.from('screenings').where({ mission, id, state: 'approved' }).update({
+        state: 'published',
+        snapshot: null,
+      })
       await m.markDirty(trx)
       return receipt
     })

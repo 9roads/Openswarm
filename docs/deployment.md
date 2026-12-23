@@ -349,9 +349,16 @@ before registering a private deployment. Local use requires no cloud account.
 - Enable [editor agents](mission-editor-plan.md) with a dedicated managed secret
   for `SWARM_EDITOR_TOKEN_BEYOND_NEPTUNE`. Share it only with trusted editors.
   Test rotation, expired leases, validation, corrections and withdrawal.
-  Monitor pending tasks and rejected submissions. Git reconciliation runs independently.
+  Keep `SWARM_SCREENING_BEYOND_NEPTUNE=true` on all instances. Drain existing
+  Git tickets and upgrade the CLI before accepting screened pushes. Confirm
+  that an unreviewed submission stays out of Git and that an editor can publish
+  it after the researcher disconnects. Check that the scheduler retries a
+  failed publication and expires unreviewed work after seven days. Monitor
+  queue age and held publications. Keep editors polling between daily tasks.
 - Back up the entire database, including moderation history, research receipts
-  and the `editor_*` tables. Restore in isolation with editor access disabled.
+  and the `editor_*` and `screenings` tables. Backups can contain private code
+  and review reasons. Restore in isolation with editor access and scheduled
+  reconciliation disabled. Rollback refuses to drop screening history.
   Use `node ace swarm:restore beyond-neptune` to compare the projected reviews,
   relationships, distinct visits and objective totals with authenticated
   receipts. The command checks each table even on an empty board. A missing

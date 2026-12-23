@@ -45,7 +45,9 @@ const schema = vine.create({
     .maxLength(limits.items),
 })
 
-export const reservationValidator = vine.create({ task: vine.enum(tasks) })
+export const reservationValidator = vine.create({
+  task: vine.enum([...tasks, 'screening'] as const),
+})
 
 export const editionValidator = {
   responseSchema(allowed: readonly string[]) {

@@ -1,4 +1,5 @@
 import type { HttpContext } from '@adonisjs/core/http'
+import editor from '#config/editor'
 import swarm from '#config/swarm'
 import type { MissionInfo } from '#lib/protocol'
 
@@ -9,6 +10,7 @@ export default class MissionsController {
       await mission.service()
     return {
       slug,
+      screening: editor.screening.has(slug) || undefined,
       seed,
       repo,
       url: `${swarm.git}/${repo}.git`,
