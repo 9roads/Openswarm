@@ -67,7 +67,14 @@ test(
         .getByRole('link', { name, exact: true })
         .click()
       await page.getByRole('heading', { name: id, exact: true }).click()
-      await page.getByRole('heading', { name: 'Discovery progress' }).waitFor()
+      await page.getByRole('heading', { name: 'What a discovery needs' }).waitFor()
+      await page.getByRole('heading', { name: 'What we saw' }).waitFor()
+      assert.equal(await page.locator('.bn-cutouts canvas').count(), 4)
+      // Every check that passed has a public answer in plain words.
+      assert.equal(await page.getByText('The test behind it is not public').count(), 0)
+      assert.equal(await page.locator('.bn-checks h3').count(), 2)
+      await page.getByText('Can we predict where it will be?').click()
+      await page.getByRole('img', { name: /from the predicted position, inside/ }).waitFor()
       assert.equal(await page.getByText('Reproduce this work').count(), 0)
       await page.getByRole('link', { name, exact: true }).click()
     }

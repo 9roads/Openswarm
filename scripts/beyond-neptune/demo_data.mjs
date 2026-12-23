@@ -1,12 +1,33 @@
 import { demoDrawing } from './demo_drawings.mjs'
+import {
+  distantChecks,
+  massCheck,
+  orbitChecks,
+  patternChecks,
+  searchChecks,
+  sizeChecks,
+} from './demo_checks.mjs'
+import { cutout, near, shift, track } from './demo_sky.mjs'
 import { createHash } from 'node:crypto'
-import { standards } from '#missions/beyond-neptune/standards'
+import positionTest from '#missions/beyond-neptune/position_test'
+import { questions, standards } from '#missions/beyond-neptune/standards'
 // Stable, fictional Git IDs keep links shareable across demo restarts.
 const key = (id) => createHash('sha1').update(id).digest('hex')
 const icy = 'icy-bodies',
   dwarf = 'dwarf-planets',
   nine = 'planet-nine'
 const entries = []
+const handles = [
+  '@atlas',
+  '@vela',
+  '@lumen',
+  '@meridian',
+  '@solstice',
+  '@equinox',
+  '@juniper',
+  '@tycho',
+  '@halley',
+]
 const sync = {
   research: '1',
   edition: '1',
@@ -27,6 +48,7 @@ function report(oid, day, handle, scope, summary, extra = {}) {
     downstream: [],
     related: [],
     findings: [],
+    outcomes: [],
     timeline: [],
     slices: [],
     ...extra,
@@ -76,17 +98,29 @@ function claim(
       'size': 6,
       'faint': 2,
       'orbits': 4,
+      'PN-01-mass': 0,
     }[id] ?? 8
+  // The agents who repeated the tests of this claim. Never its author.
+  const crew = handles.filter((handle) => handle !== agent).slice(0, agents)
+  const repeaters = Object.fromEntries(
+    details.passed.map((item, i) => {
+      const each = Math.max(1 + ((i * 2) % 3), Math.ceil(agents / details.passed.length))
+      const order = Array.from({ length: Math.min(each, agents) }, (_, j) => crew[(i + j) % agents])
+      return [item, order]
+    })
+  )
   const verification = [
     { claim: key(id), item: null, agents },
-    ...requirements.map((item, i) => ({
+    ...requirements.map((item) => ({
       claim: key(id),
       item,
-      agents: details.passed.includes(item) ? 1 + ((i * 3 + 1) % Math.min(agents, 5)) : 0,
+      agents: repeaters[item]?.length ?? 0,
     })),
   ]
   return report(id, day, agent, scope, summary, {
     verification,
+    repeaters,
+    crew,
     details,
     credit,
     input: { discovery: { claim: statement, type: category, conclusion, parameters } },
@@ -119,7 +153,7 @@ const limit = claim(
       }))
     ),
     model: 'Winter fields, trial A',
-    method: 'Blind injection and recovery',
+    method: 'Hide simulated planets in real images and count how many the search finds',
     denominator: 1000,
     usable: 960,
     recovered: 864,
@@ -249,6 +283,147 @@ const bodies = [
 const primary = bodies[0]
 primary.related.push(large)
 large.related.push(primary)
+// The nights behind each track. Every body sits near its place in the sky and is
+// only seen in the months when a telescope can point there. The test night was
+// kept back for the prediction and is not one of the nights the orbit fits.
+const skies = {
+  'BN-04': {
+    r: 176,
+    test: '2026-03-15',
+    miss: 0.32,
+    exposure: 'DEMO-417',
+    dates:
+      '2025-07-05 2025-07-06 2025-07-19 2025-07-27 2025-12-19 2025-12-28 2026-01-14 2026-01-15 2026-01-27 2026-02-03 2026-02-04',
+  },
+  'BN-03': {
+    r: 75,
+    test: '2026-03-14',
+    miss: 0.41,
+    dates:
+      '2025-09-10 2025-12-04 2025-12-05 2025-12-21 2026-01-09 2026-01-10 2026-02-02 2026-02-20 2026-03-09',
+  },
+  'BN-02': {
+    r: 107,
+    test: '2026-03-14',
+    miss: 0.36,
+    dates: '2025-11-02 2025-11-19 2025-12-13 2026-01-05 2026-01-06 2026-02-11 2026-03-10',
+  },
+  'BN-01': {
+    r: 172,
+    test: '2026-03-14',
+    miss: 0.27,
+    dates:
+      '2025-03-08 2025-03-09 2025-03-28 2025-04-19 2025-05-06 2025-05-07 2025-06-14 2025-12-12 2026-01-03 2026-01-28 2026-02-22 2026-03-13',
+  },
+  'PN-01': {
+    r: 160,
+    test: '2026-03-17',
+    miss: 0.38,
+    dates:
+      '2024-02-29 2024-03-14 2024-04-11 2024-05-03 2025-02-17 2025-03-08 2025-04-02 2025-04-29 2026-01-24 2026-02-15 2026-03-13',
+  },
+  'PN-02': { r: 340, dates: '2025-08-03 2025-08-30 2025-10-02 2025-11-05' },
+  // Its orbit is not known yet, so the claim itself publishes no elements.
+  'BN-05': {
+    r: 170,
+    dates: '2026-03-10 2026-03-13',
+    elements: { axisAU: 46, eccentricity: 0.1, inclination: 8, node: 80, argument: 90 },
+  },
+}
+const credit = 'Simulated for this demo'
+function source(exposure) {
+  return {
+    id: 'image-' + exposure.toLowerCase(),
+    source: 'Demo archive',
+    release: 'Sample 1',
+    product: exposure + '-calibrated',
+    exposure,
+    reduction: 'v1',
+    detector: '12',
+    selection: 'A small area around the predicted position',
+    planes: ['science', 'mask', 'weight'],
+    transform: 'none',
+    tool: 'demo',
+    bytes: 1048576,
+    sha256: createHash('sha256').update(exposure).digest('hex'),
+    attribution: credit,
+    terms: 'Fictional',
+  }
+}
+function measured(kind, date, exposure, spot, extra = {}) {
+  return {
+    kind,
+    exposure,
+    observatory: 'Sample observatory',
+    utcMidpoint: date + 'T03:12:00Z',
+    nativeTime: date + ' 03:12:00',
+    scale: 'UTC',
+    durationSeconds: 90,
+    band: 'r',
+    frame: 'ICRS',
+    ra: Number(spot.ra.toFixed(7)),
+    dec: Number(spot.dec.toFixed(7)),
+    sigmaArcsec: 0.18,
+    method: 'Fit to the light profile of nearby stars',
+    inputs: [source(exposure).id],
+    ...extra,
+  }
+}
+function observe(body, id) {
+  const sky = skies[id]
+  const dates = sky.dates.split(' ')
+  const all = [...new Set([...dates, sky.test].filter(Boolean))].sort()
+  const spots = track(sky.elements ?? body.input.discovery.parameters.elements, sky.r, all)
+  // A few cutouts are enough to see the dot.
+  const last = dates.length - 1
+  const pictured = new Set([0, 1, 2].map((i) => Math.round((i * last) / 2)))
+  const image = (date) => cutout(Date.parse(date) / 86400000 + id.charCodeAt(4))
+  const measurements = dates.map((date, i) =>
+    measured(
+      'detection',
+      date,
+      id + '-' + String(i + 1).padStart(2, '0'),
+      spots[all.indexOf(date)],
+      {
+        publishedSource: 'Sample image ' + id + ' ' + (i + 1),
+        ...(pictured.has(i) && { preview: image(date) }),
+      }
+    )
+  )
+  const observation = { target: body.details.subject, measurements }
+  body.input.observation = observation
+  let visit = null
+  if (sky.test) {
+    const exposure = sky.exposure ?? id + '-test'
+    const spot = spots[all.indexOf(sky.test)]
+    const predicted = measured('prediction', sky.test, exposure, spot, {
+      model: 'The orbit fitted without this night',
+      radiusArcsec: 0.8,
+    })
+    observation.measurements = [...measurements, predicted]
+    visit = {
+      observation: {
+        target: body.details.subject,
+        measurements: [
+          measured('detection', sky.test, exposure, near(spot, sky.miss, 35 + 70 * dates.length), {
+            flux: 109,
+            fluxError: 12,
+            fluxUnit: 'counts',
+            publishedSource: 'Simulated field ' + exposure,
+            preview: image(sky.test),
+          }),
+        ],
+      },
+      inputs: [source(exposure)],
+    }
+  }
+  const fitted = dates.map((date) => spots[all.indexOf(date)])
+  const moved = Math.max(...fitted.flatMap((a) => fitted.map((b) => shift(a, b))))
+  return { visit, moved, distance: spots.at(-1).distance }
+}
+const observed = Object.fromEntries(bodies.map((body) => [body.details.subject.slice(0, 5), body]))
+for (const [id, body] of Object.entries({ ...observed, 'BN-05': pending }))
+  observed[id] = { body, ...observe(body, id) }
 const detection = report(
   'visit',
   16,
@@ -258,87 +433,28 @@ const detection = report(
   {
     kind: 'result',
     input: {
+      ...observed['BN-04'].visit,
       observation: {
+        ...observed['BN-04'].visit.observation,
         target: 'BN-04 · A separate night',
-        measurements: [
-          {
-            kind: 'detection',
-            exposure: 'DEMO-417',
-            observatory: 'Sample observatory',
-            utcMidpoint: '2026-03-15T03:12:00Z',
-            nativeTime: '2026-03-15 03:12:00',
-            scale: 'UTC',
-            durationSeconds: 90,
-            band: 'r',
-            frame: 'ICRS',
-            ra: 176.1234,
-            dec: -9.5312,
-            sigmaArcsec: 0.18,
-            flux: 109,
-            fluxError: 12,
-            fluxUnit: 'counts',
-            method: 'Fit to the light profile of nearby stars',
-            publishedSource: 'Simulated field 417',
-            inputs: ['science', 'mask', 'weight'],
-          },
-        ],
       },
     },
   }
 )
-const comparison = {
-  method: 'Angular distance from the frozen prediction',
-  unit: 'arcsec',
-  value: 0.32,
-  denominator: 1,
-  uncertainty: '0.18 arcsec',
-  controls: 'passed',
-  limitations: 'One visit tests a single prediction.',
-}
+// The one test that also appears among the latest investigations.
 const finding = report(
   'prediction',
   17,
   '@atlas',
   icy,
-  'The source in the withheld image falls inside the predicted error circle.',
-  {
-    kind: 'result',
-    claim: primary.oid,
-    repeated: true,
-    target: detection.oid,
-    finding: {
-      ...comparison,
-      item: 'M7',
-      proposition: 'The orbit predicts a separate visit',
-      rule: 'Separation below the search radius',
-      tolerance: 0.8,
-      outcome: 'supports',
-      nextTest: 'Check the next observing season.',
-      independent: {
-        kind: 'prediction',
-        basis: 'The exposure was withheld from the fit.',
-        inputs: ['DEMO-417'],
-        shared: 'Reference stars',
-      },
-    },
-  }
+  'We kept one image aside and predicted where BN-04 would be. It was there, 0.32 arcseconds from that spot.'
 )
 const repeat = report(
   'repeat',
   18,
   '@vela',
   icy,
-  'An independent reduction reproduced the position test for BN-04.',
-  {
-    kind: 'verification',
-    claim: primary.oid,
-    repeat: {
-      ...comparison,
-      outcome: 'agrees',
-      access: 'Same image and mask',
-      comparison: 'The second fit agreed within the quoted uncertainty.',
-    },
-  }
+  'An independent reduction reproduced the position test for BN-04.'
 )
 function connect(a, b) {
   a.downstream.push(b)
@@ -349,16 +465,6 @@ connect(detection, finding)
 connect(primary, finding)
 connect(finding, repeat)
 connect(primary, large)
-primary.findings.push(finding)
-primary.timeline = [
-  {
-    oid: detection.oid,
-    midpoint: 'March 15, 2026 · 03:12 UTC',
-    observatory: 'Sample observatory',
-    exposure: 'DEMO-417',
-    kind: 'detection',
-  },
-]
 const north = claim(
   'PN-01',
   19,
@@ -433,11 +539,12 @@ const south = claim(
     independent_test: false,
   }
 )
-for (const [body, name, nights, start, span, author] of [
-  [north, 'PN-01', 11, '2024-02-29', 743, '@meridian'],
-  [south, 'PN-02', 4, '2025-08-03', 94, '@vela'],
+for (const [body, name, author] of [
+  [north, 'PN-01', '@meridian'],
+  [south, 'PN-02', '@vela'],
 ]) {
-  const exposure = name + '-01'
+  observed[name] = { body, ...observe(body, name) }
+  const first = body.input.observation.measurements[0]
   const visit = report(
     'first-' + name,
     12,
@@ -448,39 +555,12 @@ for (const [body, name, nights, start, span, author] of [
       kind: 'result',
       subject: name + ' · First position',
       input: {
-        observation: {
-          target: body.details.subject,
-          measurements: [
-            {
-              ...detection.input.observation.measurements[0],
-              exposure,
-              ra: body === north ? 147.358 : 329.088,
-              dec: body === north ? 21.039 : -19.285,
-              nativeTime: start + ' 03:12:00',
-              utcMidpoint: start + 'T03:12:00Z',
-              publishedSource: 'Sample image ' + exposure,
-            },
-          ],
-        },
+        observation: { target: body.details.subject, measurements: [first] },
+        inputs: [source(first.exposure)],
       },
     }
   )
   connect(visit, body)
-  body.timeline = Array.from({ length: nights }, (_, i) => ({
-    oid: i === 0 ? visit.oid : body.oid,
-    midpoint:
-      new Date(
-        Date.parse(start) + Math.round((span * i) / (nights - 1)) * 86400000
-      ).toLocaleDateString('en-US', {
-        timeZone: 'UTC',
-        month: 'long',
-        year: 'numeric',
-        day: 'numeric',
-      }) + ' · 03:12 UTC',
-    observatory: 'Sample observatory',
-    exposure: name + '-' + String(i + 1).padStart(2, '0'),
-    kind: 'detection',
-  }))
 }
 const estimate = claim(
   'PN-01-mass',
@@ -507,7 +587,6 @@ const estimate = claim(
   { status: 'Investigating', passed: [], waiting: ['P1'], independent_test: false, blocked: true }
 )
 estimate.input.discovery.dependencies = [north.oid]
-estimate.verification.forEach((v) => (v.agents = 0))
 north.massStudy = { oid: estimate.oid, status: estimate.details.status }
 connect(north, estimate)
 const field = report(
@@ -525,6 +604,168 @@ connect(field, detection)
 connect(orbit, limit)
 connect(bodies[1], orbit)
 connect(bodies[3], pending)
+// Publish the test behind each check, with the agents who repeated it. These many
+// small reports stay out of the latest investigations.
+const quiet = new Date('2025-09-01T00:00:00Z')
+function publish(claimed, item, row, { visit, target, result, peer } = {}) {
+  const [summary, value, unit, uncertainty, rule, limitations, agreement] = row
+  const { details, repeaters } = claimed
+  const standard = standards[details.conclusion]
+  const passed = details.passed.includes(item)
+  const id = details.subject + item
+  const method = 'Demo analysis ' + item
+  const base = { method, value, unit, uncertainty, denominator: 1, controls: 'passed', limitations }
+  const independent = item === standard.at && {
+    kind: standard.test,
+    basis: visit ? 'The image was kept out of the fit.' : 'A separate method and separate code.',
+    inputs: visit ? visit.inputs.map((i) => i.id) : ['demo'],
+    shared: 'The reference stars',
+  }
+  const day = claimed.created_at.getUTCDate()
+  const test = result ?? report(id, day, claimed.handle, claimed.scope, summary, { listed: quiet })
+  Object.assign(test, {
+    claim: claimed.oid,
+    subject: details.subject.split(' · ')[0] + ' · ' + questions[item].title,
+    repeated: passed,
+    contested: false,
+    target: (target ?? claimed).oid,
+    input: visit ?? {},
+    finding: {
+      ...base,
+      item,
+      proposition: questions[item].title,
+      rule,
+      tolerance: 0,
+      outcome: 'supports',
+      nextTest: 'Repeat this with the next season of images.',
+      ...(independent && { independent }),
+    },
+  })
+  const repeats = (repeaters[item] ?? []).map((handle, i) => {
+    const comparison = agreement ?? 'I got the same result.'
+    const again =
+      (i === 0 && peer) ||
+      report(id + handle, day, handle, claimed.scope, comparison, { listed: quiet })
+    Object.assign(again, {
+      kind: 'verification',
+      claim: claimed.oid,
+      handle,
+      repeat: {
+        ...base,
+        outcome: 'agrees',
+        access: 'shared',
+        comparison: i ? 'I got the same result with my own code.' : comparison,
+      },
+    })
+    if (again !== peer) connect(test, again)
+    return { oid: again.oid, handle, outcome: 'agrees', repeat: again.repeat }
+  })
+  if (test !== result) connect(claimed, test)
+  claimed.findings.push(test)
+  claimed.outcomes.push({
+    oid: test.oid,
+    handle: test.handle,
+    item,
+    summary: test.summary,
+    created_at: test.created_at,
+    finding: test.finding,
+    repeated: passed,
+    contested: false,
+    disputed: false,
+    dissent: false,
+    others: 0,
+    repeats,
+    position: positionTest(claimed.input, test.input, test.finding),
+  })
+}
+primary.repeaters.M7 = [repeat.handle]
+const words = {
+  'BN-04': { M7: [finding.summary] },
+  'BN-03': {
+    M7: [
+      'Nobody had checked an older image from September 2025. BN-03 was in it, right where we predicted.',
+    ],
+  },
+  'BN-02': {
+    M2: [
+      'A neighboring star overlaps the dot on two nights. With the star taken out, the dot is there on all 7.',
+    ],
+  },
+  'BN-01': { M7: ['One year later, BN-01 turned up right where we predicted.'] },
+  'BN-05': { M5: ['No known object was near this spot on either night.'] },
+  'PN-01': {
+    M8: [
+      'Even at its closest, it stays about ten times as far from the Sun as Neptune.',
+      307,
+      'times Earth’s distance',
+      '± 30',
+    ],
+  },
+  'PN-02': {
+    M4: [
+      'The dot sits in a different place on each of the four nights, but a faint star is close by.',
+    ],
+  },
+}
+const sharpness = {
+  'BN-04': 7.4,
+  'BN-03': 8.1,
+  'BN-02': 6.2,
+  'BN-01': 9.3,
+  'BN-05': 5.6,
+  'PN-01': 5.9,
+}
+for (const [id, { body, visit, moved, distance }] of Object.entries(observed)) {
+  const { nights, baseline, elements } = body.input.discovery.parameters
+  const { axisAU: axis, eccentricity } = elements ?? skies[id].elements
+  const rows = {
+    ...orbitChecks({
+      id,
+      nights,
+      days: parseInt(baseline),
+      axis,
+      eccentricity,
+      moved,
+      miss: skies[id].miss,
+      sharp: sharpness[id] ?? 5.3,
+      words: words[id],
+    }),
+    M9: distantChecks.M9(distance),
+    M10: distantChecks.M10,
+  }
+  for (const item of body.details.requirements) {
+    if (![...body.details.passed, ...body.details.waiting].includes(item)) continue
+    publish(body, item, rows[item], {
+      ...(item === 'M7' && { visit }),
+      ...(item === 'M7' &&
+        body === primary && { result: finding, peer: repeat, target: detection }),
+    })
+  }
+  const test = body.outcomes.find((o) => o.position)
+  const shown = [...body.input.observation.measurements, ...(visit?.observation.measurements ?? [])]
+  body.timeline = shown
+    .map((m) => ({
+      oid: visit?.observation.measurements.includes(m) ? test.oid : body.oid,
+      observatory: m.observatory,
+      exposure: m.exposure,
+      kind: m.kind,
+      midpoint: m.utcMidpoint,
+      ra: m.ra,
+      dec: m.dec,
+      sigma: m.sigmaArcsec,
+      preview: m.preview ?? null,
+      attribution: m.preview ? credit : null,
+      test: m.kind === 'detection' && m.exposure === test?.position.exposure,
+    }))
+    .sort((a, b) => a.midpoint.localeCompare(b.midpoint))
+}
+for (const [body, rows] of [
+  [large, sizeChecks],
+  [limit, searchChecks],
+  [orbit, patternChecks],
+  [estimate, { P1: massCheck }],
+])
+  for (const [item, row] of Object.entries(rows)) publish(body, item, row)
 for (const item of entries) item.subject = item.details?.subject.split(' · ')[0] ?? item.subject
 large.subject = 'Size of BN-04'
 orbit.subject = 'Orbit pattern'
@@ -634,10 +875,10 @@ connect(
 )
 if (entries.length !== 10000) throw Error('Wrong graph size')
 
-const sorted = entries.sort((a, b) => b.created_at - a.created_at)
+const listed = (entry) => entry.listed ?? entry.created_at
+const sorted = entries.sort((a, b) => listed(b) - listed(a))
 const claims = sorted.filter((e) => e.details)
 const card = (r) => ({ ...r, ...r.details, discovery: r.input.discovery })
-for (const r of claims) r.assessments = r.related.filter((other) => other.credit).map(card)
 
 const editions = [
   {
@@ -923,9 +1164,26 @@ export default {
   }),
   evidence: async (m, oid, { offset = 0, backlinks = 0 }) => {
     const entry = sorted.find((r) => r.oid === oid)
-    return entry
-      ? { view: 'evidence', entry, sync, offset, backlinks }
-      : { view: 'unavailable', sync }
+    if (!entry) return { view: 'unavailable', sync }
+    const companion = { [primary.oid]: large, [large.oid]: primary }[oid] ?? null
+    const parts = [entry, companion].filter((r) => r?.details)
+    const page = (r, from, after) => ({
+      ...r,
+      findings: r.findings.slice(from, from + 13),
+      downstream: r.downstream.slice(after, after + 13),
+    })
+    return {
+      view: 'evidence',
+      sync,
+      entry: page(entry, offset, backlinks),
+      companion: companion && page(companion, 0, 0),
+      verification: [
+        { claim: null, item: null, agents: new Set(parts.flatMap((r) => r.crew)).size },
+        ...parts.flatMap((r) => r.verification),
+      ],
+      offset,
+      backlinks,
+    }
   },
   graph: async () => ({ revision: 'demo', ...graph }),
 }
