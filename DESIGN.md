@@ -110,7 +110,8 @@ card is clickable.
 **Marks.** The mission’s ringed planet in the header and the browser tab. “Powered by
 OpenSwarm” with the woven rings in the footer
 ([logo.tsx](inertia/components/beyond_neptune/logo.tsx)). The gaps between the bands take
-the colour behind the mark.
+the colour behind the mark. The planet is 44 px wide, with the name in 17 px. Any smaller and
+its stripes run together.
 
 **Drawings.** Thin lines, small dots and few labels. Known things are ink or grey, our finds
 are blue and the Sun is orange. A drawing made from data says what it shows. One that only

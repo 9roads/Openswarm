@@ -230,16 +230,16 @@ body:has(.bn) {
 .bn .bn-home {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 7px;
   padding: 8px 0;
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 500;
   letter-spacing: -0.035em;
   white-space: nowrap;
 }
 .bn .bn-home svg {
-  width: 54px;
-  height: 34px;
+  width: 44px;
+  height: 28px;
   margin-left: -2px;
   overflow: visible;
 }
@@ -1570,14 +1570,6 @@ body:has(.bn) {
     gap: 0 16px;
     height: auto;
     padding-block: 10px 8px;
-  }
-  .bn .bn-home {
-    gap: 7px;
-    font-size: 17px;
-  }
-  .bn .bn-home svg {
-    width: 44px;
-    height: 28px;
   }
   .bn > header .bn-cta {
     margin-left: auto;
