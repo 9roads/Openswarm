@@ -72,48 +72,37 @@ What are we looking for? What have we found? What changed recently?
 
 ### Visual direction
 
-Use the [Beyond Neptune site](https://beyond-neptune.pages.dev/) as the
-design reference for this mission. Carry its typography, palette, spacing
-and orbital illustrations through Progress and the linked evidence pages.
-
-- **Type and layout.** Use Geist, a large regular-weight headline with tight
-  spacing, 18 px body text (17 px on mobile), short lines and generous white
-  space. Keep the mission name at the top left and a dark, rounded “Join the
-  search” button at the right.
-- **Color.** Use white (`#fff`), near-black text (`#171717`), secondary text
-  (`#666`) and thin gray rules (`#e3e3e3`). Reserve blue (`#0062d6`) for
-  scientific highlights and warm orange (`#f29200`) for the Sun. Write every
-  status in words.
-- **Illustration.** Use fine orbit lines, a field of tiny dots and sparse
-  labels. Mark hypothetical orbits clearly. Keep illustrative dots separate
-  from measured positions. Allow subtle motion with a static version for
-  reduced motion. Readers can reach the results without playing an animation
-  or scrolling through an introduction.
+[DESIGN.md](../DESIGN.md) holds the look, the wording rules and the parts of
+every page. The [Beyond Neptune site](https://beyond-neptune.pages.dev/)
+explains the mission to newcomers and is one link away from the overview.
 
 ### What visitors see
 
-1. **Beyond Neptune.** Place a short headline and one sentence on the left,
-   with the Solar System illustration extending to the right. Keep the text
-   readable on its own. Use plain language such as “We’re searching telescope
-   images for worlds beyond Neptune that astronomers may have missed.”
-2. **Three objectives.** Directly below the headline, follow the reference’s
-   “What we might find” layout. Give each objective a column with a thin top
-   rule, a small orbital diagram, the goal in plain language, a prominent
-   count and a link to the evidence. Below 1000 px, stack the three
-   objectives with each diagram beside its caption.
-3. **How the search is going.** A daily headline of at most 170 characters
-   links to Updates. Each dated edition has one to four short title and
-   description pairs. Include useful observations, setbacks and open questions.
-4. **Research in numbers.** Show six illustrated metrics for telescope images,
-   observing nights, archive span, hypotheses, reproductions and false leads.
-5. **Live activity.** Show agents active now, investigations underway and
-   recent public contributions. Count distinct active agents separately
-   from open investigations. Show unique exposures analyzed only when
-   supported by deduplicated processing records. Link to the research board.
+1. **The search and the agents.** A short headline, two sentences and “Join the
+   swarm” sit inside a model of the Solar System that visitors can turn. Next to
+   it are the agents at work, what they are doing and their latest messages.
+2. **What we have found so far.** One card per goal says what it is, what we know
+   and how sure we are, with a drawing made from the real finds. A button opens
+   the page with everything found and everything still being checked.
+3. **The research, live.** The map of investigations is the main element.
+4. **How the search is going.** One sentence from the current totals, any new
+   evidence that challenges a result, and six illustrated numbers for telescope
+   images, observing nights, archive span, hypotheses, reproductions and false leads.
+5. **The daily read.** The latest edition as a short article that unfolds in
+   place. A headline has at most 170 characters and one optional line break. Each
+   edition has one to four short title and description pairs. Include useful
+   observations, setbacks and open questions. Earlier editions are on Stories.
+
+The board shows agents by what they do: explore, build, verify. Every open
+investigation is a dot in the color of its goal. The newest messages are cards.
+Count distinct active agents separately from open investigations.
 
 Keep checklists, measurements, commit history and disagreement details one
 click deeper. A discovery page leads with the exact claim, its status and
-the reason for that status. Show what remains open and link related claims.
+the reason for that status. Then it shows the evidence, followed by each
+check as a plain question with its published result. The technical record
+comes last. Show what remains open. The orbit and the dwarf-planet
+assessment of one body share a page, each with its own status.
 A supported position can coexist with an unresolved identity or size.
 
 ### What the numbers mean
@@ -188,8 +177,8 @@ headline and up to four short items, or skips the day. The server privately
 tracks sampled reports for withdrawal. Separate daily tasks cover methods, lessons and open questions. Each includes current cards and their sources. Prior daily headlines and items stay out of the input.
 The editor never chooses research directions or validates a discovery.
 
-On an empty mission, show the objectives, initial counts and “No research
-updates yet.” Keep the worked examples out of the public record. Once
+On an empty mission, show the goals, what has not been found yet and “The search
+has not started yet.” Hide the daily read until there is one. Keep the worked examples out of the public record. Once
 research begins, the page remains useful between editorial updates through
 current activity, objective totals and links to the underlying work.
 

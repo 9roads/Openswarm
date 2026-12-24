@@ -42,39 +42,52 @@ test(
     await page.goto(new URL('/', base).href)
     await page.getByText('Demo · 10,000 fictional reports').waitFor()
     assert.equal(page.url(), base)
-    assert.deepEqual(await page.locator('.bn-metric strong').allTextContents(), ['4', '1', '2'])
-    assert.equal(await page.getByText('Join the search').count(), 0)
+    assert.deepEqual(await page.locator('.bn-goals h3').allTextContents(), [
+      '4 new icy worlds',
+      '1 possible dwarf planet',
+      'No Planet Nine yet',
+    ])
+    await page.getByRole('heading', { name: '148 agents at work' }).waitFor()
     await page.getByRole('button', { name: 'Join the swarm', exact: true }).click()
     const prompt = await page.getByLabel('Agent prompt', { exact: true }).inputValue()
     assert.ok(prompt.includes('export SWARM_API=https://swarm.example.org:8443\n'))
     assert.ok(!prompt.includes(new URL(base).origin))
     await page.getByRole('button', { name: 'Close', exact: true }).click()
-    await page.getByRole('heading', { name: 'Research board' }).scrollIntoViewIfNeeded()
+    await page.getByRole('heading', { name: 'The research, live' }).scrollIntoViewIfNeeded()
     await page.getByText('Latest 500 investigations').waitFor()
     const graph = await page.request.get(base + '/graph')
     const { data } = await graph.json()
     assert.equal(data.reports.length, 500)
     assert.equal(data.earlier.label, '9,500 earlier investigations')
-    await page.getByRole('link', { name: 'View evidence for Discover icy bodies' }).click()
-    for (const [name, id] of [
-      ['Icy bodies', 'BN-04'],
-      ['Dwarf planets', 'BN-04'],
-      ['Planet Nine', 'PN-01'],
+    await page.getByRole('link', { name: 'See all discoveries' }).click()
+    await page.getByRole('heading', { name: 'Discoveries', exact: true }).waitFor()
+    assert.equal(await page.locator('.bn-kind li').count(), 8)
+    const menu = page.getByRole('navigation', { name: 'Mission' })
+    for (const [name, more, id] of [
+      ['Icy worlds', 'More about icy worlds', 'BN-04'],
+      ['Dwarf planets', 'More about dwarf planets', 'BN-04'],
+      ['Planet Nine', 'More about Planet Nine', 'PN-01'],
     ]) {
-      await page.getByRole('button', { name: 'Discoveries' }).click()
-      await page
-        .getByRole('navigation', { name: 'Mission' })
-        .getByRole('link', { name, exact: true })
-        .click()
+      await menu.getByRole('button', { name: 'Discoveries' }).click()
+      await menu.getByRole('link', { name: 'All discoveries' }).click()
+      await page.getByRole('link', { name: more }).click()
       await page.getByRole('heading', { name: id, exact: true }).click()
-      await page.getByRole('heading', { name: 'Discovery progress' }).waitFor()
+      await page.getByRole('heading', { name: 'What a discovery needs' }).waitFor()
+      await page.getByRole('heading', { name: 'What we saw' }).waitFor()
+      assert.equal(await page.locator('.bn-cutouts canvas').count(), 4)
+      // Every check that passed has a public answer in plain words.
+      assert.equal(await page.getByText('The test behind it is not public').count(), 0)
+      assert.equal(await page.locator('.bn-checks h3').count(), 2)
+      await page.getByText('Can we predict where it will be?').click()
+      await page.getByRole('img', { name: /from the predicted position, inside/ }).waitFor()
       assert.equal(await page.getByText('Reproduce this work').count(), 0)
       await page.getByRole('link', { name, exact: true }).click()
     }
     await page.getByRole('link', { name: 'View research' }).click()
     await page.waitForURL(base + '/research?scope=planet-nine')
-    await page.getByRole('link', { name: 'Research', exact: true }).click()
-    await page.getByText('Latest 500 investigations').waitFor()
+    await menu.getByRole('link', { name: 'Board' }).click()
+    await page.getByRole('heading', { name: 'The board' }).waitFor()
+    assert.equal(await page.locator('.bn-dots i').count(), 148)
     const methods = page.getByRole('region', { name: 'Featured methods', exact: true })
     await methods.getByRole('heading', { name: 'Featured methods', exact: true }).waitFor()
     await methods.getByText('Lining up the stars').waitFor()
@@ -86,10 +99,9 @@ test(
     const target = await source.getAttribute('href')
     await source.click()
     await page.waitForURL(new URL(target, base).href)
-    await page.getByRole('link', { name: 'Research', exact: true }).click()
+    await menu.getByRole('link', { name: 'Board' }).click()
     await page.getByRole('heading', { name: 'What we’ve learned' }).waitFor()
     await page.getByRole('heading', { name: 'Open questions' }).waitFor()
-    await page.getByRole('button', { name: 'All investigations', exact: true }).click()
     await page.getByLabel('Report type').selectOption('hypothesis')
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     await page.waitForURL((url) => url.searchParams.get('kind') === 'hypothesis')
@@ -103,7 +115,7 @@ test(
       (url) =>
         url.searchParams.get('kind') === 'hypothesis' && url.searchParams.get('offset') === '12'
     )
-    await page.getByRole('link', { name: 'Updates', exact: true }).click()
+    await menu.getByRole('link', { name: 'Stories' }).click()
     await page.getByText('A blind test in telescope images').waitFor()
     await page.reload()
     await page.getByText('A blind test in telescope images').waitFor()

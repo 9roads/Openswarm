@@ -1,7 +1,6 @@
 import { Link, useHttp } from '@adonisjs/inertia/react'
 import {
   ArrowRight,
-  ArrowDown,
   ChevronLeft,
   ChevronRight,
   Minus,
@@ -16,7 +15,8 @@ import type { Data } from '@generated/data'
 import type { View } from './types'
 import type { MapControls } from './research_map'
 
-type BoardData = View<'progress'> | NonNullable<View<'research'>['board']>
+type BoardData = View<'progress'>
+type Find = { oid: string; name: string }
 export type Research = View<'progress'>['recent']
 
 function GraphPage({
@@ -223,7 +223,7 @@ function Explorer({
                 onClick={async () => {
                   if (expanded) await document.exitFullscreen()
                   else {
-                    await plot.current?.closest('section')?.requestFullscreen()
+                    await plot.current?.closest('.bn-map')?.requestFullscreen()
                   }
                 }}
               >
@@ -234,7 +234,7 @@ function Explorer({
         )}
       </div>
       {unavailable && (
-        <p className="bn-quiet">
+        <p className="bn-loading">
           The map is unavailable. Search or step through the reports below.
         </p>
       )}
@@ -242,13 +242,74 @@ function Explorer({
   )
 }
 
+function Selected({
+  reports,
+  report,
+  select,
+}: {
+  reports: Research
+  report: Research[number]
+  select: (id: string) => void
+}) {
+  const at = reports.indexOf(report)
+  const sources = reports.filter((r) => report.sources.includes(r.oid))
+  return (
+    <div className="bn-selected">
+      <div aria-live="polite">
+        <p className="bn-meta">
+          {report.label} · {report.date}
+          {report.disputed && <strong> · Disputed</strong>}
+        </p>
+        <Link route="beyond.evidence" routeParams={{ oid: report.oid }}>
+          {report.summary}
+        </Link>
+        {!!sources.length && (
+          <p className="bn-parents">
+            Builds on{' '}
+            {sources.map((r) => (
+              <button
+                type="button"
+                key={r.oid}
+                aria-label={r.label + ' · ' + r.summary}
+                onClick={() => select(r.oid)}
+              >
+                {r.label}
+              </button>
+            ))}
+          </p>
+        )}
+      </div>
+      <div className="bn-move">
+        <button
+          type="button"
+          aria-label="Older report"
+          disabled={at === reports.length - 1}
+          onClick={() => select(reports[at + 1].oid)}
+        >
+          <ChevronLeft size={18} />
+        </button>
+        <button
+          type="button"
+          aria-label="Newer report"
+          disabled={at === 0}
+          onClick={() => select(reports[at - 1].oid)}
+        >
+          <ChevronRight size={18} />
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function Board({
   data,
+  finds,
   visible,
   picked,
   select,
 }: {
   data: BoardData
+  finds: Find[]
   visible: boolean
   picked?: string
   select: (id: string) => void
@@ -257,94 +318,61 @@ function Board({
   const [failed, fail] = useState(false)
   const reports = loaded?.reports ?? data.recent
   const selected = reports.find((r) => r.oid === picked) ?? reports[0]
-  const at = reports.indexOf(selected)
+  if (!selected)
+    return (
+      <p className="bn-box bn-waiting">
+        The first reports will appear here as agents publish their work.
+      </p>
+    )
+  const ready = visible && (!data.moreReports || loaded || failed)
+  const shown = finds.filter((f) => reports.some((r) => r.oid === f.oid))
   return (
-    <>
-      {loaded?.caption && <p className="bn-quiet">{loaded.caption}</p>}
-      {visible &&
-        data.moreReports &&
-        !loaded &&
-        (failed ? (
-          <p className="bn-quiet">
-            Showing recent reports.{' '}
-            <button type="button" onClick={() => fail(false)}>
-              Retry
-            </button>
-          </p>
-        ) : (
-          <GraphPage revision={data.graphRevision} fail={() => fail(true)} receive={finish} />
-        ))}
-      {selected ? (
-        <>
-          {visible && (!data.moreReports || loaded || failed) ? (
-            <Explorer
-              earlier={loaded?.earlier ?? null}
-              reports={reports}
-              selected={selected.oid}
-              select={select}
-            />
-          ) : (
-            <div className="bn-graph">
-              <div className="bn-plot bn-loading" role="status">
-                Loading research map…
-              </div>
-            </div>
-          )}
-          <div className="bn-selected">
-            <div className="bn-move">
-              <button
-                type="button"
-                aria-label="Older report"
-                disabled={at === reports.length - 1}
-                onClick={() => select(reports[at + 1].oid)}
-              >
-                <ChevronLeft size={18} />
-              </button>
-              <button
-                type="button"
-                aria-label="Newer report"
-                disabled={at === 0}
-                onClick={() => select(reports[at - 1].oid)}
-              >
-                <ChevronRight size={18} />
-              </button>
-            </div>
-            <div aria-live="polite">
-              <div className="bn-meta">
-                {selected.label} · {selected.date}
-                {selected.disputed && <strong> · Disputed</strong>}
-              </div>
-              <Link route="beyond.evidence" routeParams={{ oid: selected.oid }}>
-                {selected.summary} <ArrowRight size={17} aria-hidden="true" />
-              </Link>
-              {selected.sources.length > 0 && (
-                <div className="bn-parents">
-                  Builds on{' '}
-                  {reports
-                    .filter((r) => selected.sources.includes(r.oid))
-                    .map((r) => (
-                      <button
-                        type="button"
-                        key={r.oid}
-                        aria-label={r.label + ' · ' + r.summary}
-                        onClick={() => select(r.oid)}
-                      >
-                        {r.label}
-                      </button>
-                    ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </>
-      ) : (
-        <p className="bn-quiet">The first reports will appear here as agents publish their work.</p>
+    <div className="bn-box bn-map">
+      {visible && data.moreReports && !loaded && !failed && (
+        <GraphPage revision={data.graphRevision} fail={() => fail(true)} receive={finish} />
       )}
-    </>
+      {ready ? (
+        <Explorer
+          earlier={loaded?.earlier ?? null}
+          reports={reports}
+          selected={selected.oid}
+          select={select}
+        />
+      ) : (
+        <p className="bn-loading" role="status">
+          Loading research map…
+        </p>
+      )}
+      {failed ? (
+        <p className="bn-caption">
+          Showing recent reports.{' '}
+          <button type="button" className="bn-link" onClick={() => fail(false)}>
+            Retry
+          </button>
+        </p>
+      ) : (
+        loaded?.caption && <p className="bn-caption">{loaded.caption}</p>
+      )}
+      <Selected reports={reports} report={selected} select={select} />
+      {!!shown.length && (
+        <div className="bn-chips" role="group" aria-label="Go to a find">
+          {shown.map(({ oid, name }) => (
+            <button
+              key={oid}
+              type="button"
+              aria-pressed={selected.oid === oid}
+              onClick={() => select(oid)}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
 
-export default function ResearchGraph({ data }: { data: BoardData }) {
+export default function ResearchGraph({ data, finds }: { data: BoardData; finds: Find[] }) {
   const board = useRef<HTMLElement>(null)
   const [picked, select] = useState<string>()
   const [visible, show] = useState(false)
@@ -361,40 +389,20 @@ export default function ResearchGraph({ data }: { data: BoardData }) {
     return () => observer.disconnect()
   }, [])
   return (
-    <section ref={board} className="bn-research" aria-label="Research board">
-      <div className="bn-research-title">
-        {'stats' in data ? (
-          <>
-            <h1>Research board</h1>
-            <button
-              type="button"
-              className="bn-next"
-              onClick={() => document.getElementById('investigations')?.focus()}
-            >
-              All investigations <ArrowDown size={16} />
-            </button>
-          </>
-        ) : (
-          <>
-            <h2>Research board</h2>
-            <Link route="beyond.research" className="bn-next">
-              All research <ArrowRight size={16} />
-            </Link>
-          </>
+    <section ref={board} className="bn-part" aria-labelledby="research-title">
+      <div className="bn-opening">
+        <h2 id="research-title">The research, live</h2>
+        {!!data.recent.length && (
+          <p>
+            Every dot is one investigation, the oldest on the left. Pick one to see everything that
+            led to it.
+          </p>
         )}
       </div>
-      {'stats' in data && (
-        <ul className="bn-board-stats">
-          {data.stats.map(({ label, value }) => (
-            <li key={label}>
-              <strong>{value}</strong> {label}
-            </li>
-          ))}
-        </ul>
-      )}
       <Board
         key={data.graphRevision}
         data={data}
+        finds={finds}
         visible={visible}
         picked={picked}
         select={select}

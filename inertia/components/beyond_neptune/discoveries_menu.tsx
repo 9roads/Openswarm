@@ -1,24 +1,23 @@
 import { Link } from '@adonisjs/inertia/react'
 import { ChevronDown } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { names, scopes } from './goals'
 import type { Catalogue } from './types'
 
-export const names = {
-  'icy-bodies': 'Icy bodies',
-  'dwarf-planets': 'Dwarf planets',
-  'planet-nine': 'Planet Nine',
-}
+type Goal = Catalogue['objective']
 
-export default function ObjectiveNav({
+export default function DiscoveriesMenu({
   current,
   active,
 }: {
   current: boolean
-  active?: Catalogue['objective']
+  // The goal on the page, null for the page with all of them.
+  active?: Goal | null
 }) {
   const [open, setOpen] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
+  const hovered = useRef(false)
 
   useEffect(() => {
     if (!open) return
@@ -34,10 +33,19 @@ export default function ObjectiveNav({
     }
   }, [open])
 
+  // A mouse opens the menu by pointing at it. Touch and keyboard press the button.
+  function hover(pointer: string, over: boolean) {
+    if (pointer !== 'mouse') return
+    hovered.current = over
+    setOpen(over)
+  }
+
   return (
     <div
-      className="bn-discoveries"
+      className="bn-menu"
       ref={menu}
+      onPointerEnter={(event) => hover(event.pointerType, true)}
+      onPointerLeave={(event) => hover(event.pointerType, false)}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || !open) return
         setOpen(false)
@@ -49,13 +57,22 @@ export default function ObjectiveNav({
         ref={trigger}
         aria-current={current ? 'true' : undefined}
         aria-expanded={open}
-        aria-controls="bn-objectives"
-        onClick={() => setOpen(!open)}
+        aria-controls="bn-goals-menu"
+        onClick={() => setOpen(hovered.current || !open)}
       >
         Discoveries <ChevronDown size={14} aria-hidden="true" />
       </button>
-      <ul id="bn-objectives" hidden={!open}>
-        {(Object.keys(names) as (keyof typeof names)[]).map((objective) => (
+      <ul id="bn-goals-menu" hidden={!open}>
+        <li>
+          <Link
+            route="beyond.discoveries"
+            aria-current={active === null ? 'page' : undefined}
+            onClick={() => setOpen(false)}
+          >
+            All discoveries
+          </Link>
+        </li>
+        {scopes.map((objective) => (
           <li key={objective}>
             <Link
               route="beyond.discoveries"

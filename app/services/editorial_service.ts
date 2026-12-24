@@ -75,12 +75,10 @@ export default class EditorialService {
       offset = 0,
       limit = 1,
       selected,
-      headlineOnly = false,
     }: {
       offset?: number
       limit?: number
       selected?: string
-      headlineOnly?: boolean
     } = {}
   ) {
     const { rows }: { rows: StoredEdition[] } = await trx.rawQuery(
@@ -95,26 +93,16 @@ export default class EditorialService {
         ORDER BY e.revision DESC LIMIT ? OFFSET ?
       )
       SELECT p.id,p.published_at,p.headline,
-        CASE WHEN ? THEN '[]'::json ELSE (
+        (
           SELECT json_agg(json_build_object('title',b.headline,'description',b.body) ORDER BY b.position)
           FROM editor_blocks b WHERE (b.mission,b.edition)=(p.mission,p.id) AND b.kind='item'
-        ) END AS items,
+        ) AS items,
         json_agg(json_build_object('oid',s.oid,'fingerprint',s.fingerprint)) AS sources
       FROM page p JOIN editor_sources s ON (s.mission,s.edition)=(p.mission,p.id) AND s.position=0
       GROUP BY p.mission,p.id,p.published_at,p.revision,p.headline
       ORDER BY p.revision DESC
     `,
-      [
-        m.slug,
-        m.seed,
-        m.version,
-        promptVersion,
-        selected ?? '',
-        selected ?? '',
-        limit,
-        offset,
-        headlineOnly,
-      ]
+      [m.slug, m.seed, m.version, promptVersion, selected ?? '', selected ?? '', limit, offset]
     )
     const ids = [...new Set(rows.flatMap((r) => r.sources.map((s) => s.oid)))]
     const eligible = await brief.facts(m.slug, ids, trx)

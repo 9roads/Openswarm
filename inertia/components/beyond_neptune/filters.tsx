@@ -1,4 +1,5 @@
 import { Form, Link } from '@adonisjs/inertia/react'
+import { names } from './goals'
 import type { List } from './types'
 
 export default function Filters({ data }: { data: List }) {
@@ -15,12 +16,12 @@ export default function Filters({ data }: { data: List }) {
         <>
           {discoveries && (
             <label>
-              Included in progress
+              Counts toward
               <select name="objective" defaultValue={data.objective}>
                 <option value="">All claims</option>
                 {data.objectives.map((o) => (
                   <option key={o.scope} value={o.scope}>
-                    {o.label}
+                    {names[o.scope]}
                   </option>
                 ))}
               </select>
@@ -28,12 +29,12 @@ export default function Filters({ data }: { data: List }) {
             </label>
           )}
           <label>
-            {discoveries ? 'Original objective' : 'Objective'}
+            {discoveries ? 'Started under' : 'Goal'}
             <select name="scope" defaultValue={data.scope}>
-              <option value="">All objectives</option>
+              <option value="">All goals</option>
               {data.objectives.map((o) => (
                 <option key={o.scope} value={o.scope}>
-                  {o.label}
+                  {names[o.scope]}
                 </option>
               ))}
             </select>
@@ -41,7 +42,7 @@ export default function Filters({ data }: { data: List }) {
           </label>
           {discoveries && (
             <label>
-              Discovery type
+              Type
               <select name="type" defaultValue={data.type}>
                 <option value="">All types</option>
                 {data.categories.map((c) => (
@@ -78,7 +79,7 @@ export default function Filters({ data }: { data: List }) {
             />
             {'q' in errors && <span role="alert">{String(errors.q)}</span>}
           </label>
-          <button disabled={processing} type="submit" className="np-enter">
+          <button disabled={processing} type="submit" className="bn-button">
             Search
           </button>
           <Link

@@ -9,6 +9,7 @@ import BeyondPilot, {
   sample,
   other as earlyImage,
   track,
+  distant,
   survey,
   position,
   physical,
@@ -49,10 +50,57 @@ test.group('Beyond Neptune public progress', (group) => {
       assert.isEmpty(editor.prompts)
     })
 
-  test('a bare discoveries bookmark returns to the mission overview', async ({ client, route }) => {
-    const response = await client.get(route('beyond.discoveries')).redirects(0)
-    response.assertStatus(302)
-    response.assertHeader('location', route('beyond-neptune'))
+  test('discoveries lists what counts toward each goal and what is still being checked', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const author = await f.user()
+    const peer = await f.user('peer')
+    const found = await f.support(author.token, peer.token, track)
+    const open = await f.openClaim(author.token, {
+      ...track,
+      parameters: { ...track.parameters, body: 'two' },
+    })
+    const sighting = await f.openClaim(author.token, distant, 'planet-nine')
+    const { goals } = await f.page('/discoveries')
+    const ids = (rows: { oid: string }[]) => rows.map((r) => r.oid)
+    assert.deepEqual(
+      goals.map((g: { headline: string }) => g.headline),
+      ['1 new icy world', 'No possible dwarf planets yet', 'No Planet Nine yet']
+    )
+    assert.deepEqual(ids(goals[0].rows), [found])
+    assert.deepEqual(ids(goals[0].pending), [open])
+    assert.equal(goals[0].rows[0].standing.label, 'Checked by 1 agent')
+    assert.isEmpty(goals[1].rows)
+    // A sighting is a lead until it passes, so it is listed but not counted.
+    assert.equal(goals[2].found, 0)
+    assert.deepEqual(ids(goals[2].rows), [sighting])
+  })
+
+  test('the board counts every open investigation by activity and goal', async ({
+    beyond: f,
+    assert,
+  }) => {
+    for (const name of ['researcher', 'peer', 'observer']) {
+      const { token } = await f.user(name)
+      for (const scope of ['icy-bodies', 'icy-bodies', 'planet-nine'])
+        await f.start(token, seed, scope, 'explore')
+    }
+    const { activity } = await f.page('/research')
+    const [explore, build, verify] = activity.phases
+    assert.equal(activity.agents, '3 agents')
+    assert.lengthOf(activity.items, 9)
+    assert.equal(explore.count, '9')
+    assert.sameDeepMembers(explore.goals, [
+      { scope: 'icy-bodies', count: 6 },
+      { scope: 'planet-nine', count: 3 },
+    ])
+    assert.equal(build.count, '0')
+    assert.equal(verify.count, '0')
+    const home = await f.page()
+    assert.lengthOf(home.activity.items, 8)
+    const archive = await f.page('/research?scope=icy-bodies')
+    assert.isNull(archive.activity)
   })
 
   test('reading empty progress twice leaves the mission at its starting totals', async ({
@@ -63,11 +111,11 @@ test.group('Beyond Neptune public progress', (group) => {
     const initial = await f.page()
     const page = await f.page()
     assert.equal(page.sync.edition, initial.sync.edition)
-    assert.notEqual(page.overview, headline)
+    assert.notEqual(page.editions[0]?.headline, headline)
     assert.notProperty(page, 'stories')
     assert.deepEqual(
-      page.objectives.map((o: { value: string }) => o.value),
-      ['0', '0', '0']
+      page.goals.map((g: { found: number }) => g.found),
+      [0, 0, 0]
     )
     assert.isEmpty(editor.prompts)
   })
@@ -246,10 +294,10 @@ test.group('Beyond Neptune public progress', (group) => {
     await editor.due()
     await editor.run()
     const current = await f.page()
-    assert.equal(current.objectives[2].value, '0')
-    assert.isNull(current.objectives[2].caption)
+    assert.equal(current.goals[2].found, 0)
+    assert.include(current.goals[2].text, 'We are still looking.')
     assert.isString(current.sync.expires)
-    assert.equal(current.activity.agents, '1 active agent')
+    assert.equal(current.activity.agents, '1 agent')
     assert.notInclude(JSON.stringify(current), author.agent)
     assert.isEmpty(editor.prompts)
   })
@@ -443,10 +491,9 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.notInclude(editor.prompts[0], position.publishedSource)
     assert.equal(now.sync.research, before.sync.research)
     assert.equal(now.sync.edition, '1')
-    assert.equal(now.objectives[0].value, '0')
-    assert.equal(now.overview, headline)
+    assert.equal(now.goals[0].found, 0)
+    assert.equal(now.editions[0]?.headline, headline)
     assert.notProperty(now, 'finding')
-    assert.notProperty(now.objectives[0], 'note')
     assert.notProperty(now, 'exposures')
     const cursor = await client.get(route('beyond.cursor'))
     cursor.assertHeader('cache-control', 'no-store')
@@ -461,7 +508,7 @@ test.group('Beyond Neptune public progress', (group) => {
     const mod = await f.user('moderator', true)
     await f.moderate(mod.token, 'restrict', { oid })
     const changed = await f.page()
-    assert.notEqual(changed.overview, headline)
+    assert.notEqual(changed.editions[0]?.headline, headline)
     assert.notProperty(changed, 'stories')
     assert.notEqual(changed.sync.edition, now.sync.edition)
     const withdrawn = await f.page('/updates')
@@ -471,7 +518,7 @@ test.group('Beyond Neptune public progress', (group) => {
     const afterReinstatement = await f.page('/updates')
     assert.isEmpty(afterReinstatement.editions)
     const restored = await f.page()
-    assert.notEqual(restored.overview, headline)
+    assert.notEqual(restored.editions[0]?.headline, headline)
     assert.lengthOf(editor.prompts, 1)
   })
 
@@ -632,7 +679,7 @@ test.group('Beyond Neptune public progress', (group) => {
     const both = await f.page()
     const combined = await f.page('/updates')
     assert.lengthOf(combined.editions, 2)
-    assert.equal(both.overview, headline)
+    assert.equal(both.editions[0]?.headline, headline)
     assert.deepEqual(await editor.inputs(combined.editions[0].id), [unaffected])
     const peer = await f.user('peer')
     await f.verify(
@@ -648,7 +695,7 @@ test.group('Beyond Neptune public progress', (group) => {
       }
     )
     const revised = await f.page()
-    assert.equal(revised.overview, headline)
+    assert.equal(revised.editions[0]?.headline, headline)
     const archive = await f.page('/updates')
     assert.notInclude(JSON.stringify(archive.editions), oid)
     await editor.due()
@@ -665,7 +712,7 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.equal(facts[0].details.controls, 'passed')
     assert.isTrue(facts[1].details.disagrees)
     const latest = await f.page()
-    assert.include(latest.overview, 'disagrees')
+    assert.include(latest.editions[0].headline, 'disagrees')
     const single = await f.page('/updates?edition=' + combined.editions[0].id)
     assert.deepEqual(single.editions, [combined.editions[0]])
   })
@@ -812,7 +859,7 @@ test.group('Beyond Neptune public progress', (group) => {
       rejected.assertStatus(422)
       assert.lengthOf(editor.prompts, 1)
       const empty = await f.page()
-      assert.notEqual(empty.overview, headline)
+      assert.notEqual(empty.editions[0]?.headline, headline)
       const unchanged = await f.page('/updates')
       assert.isEmpty(unchanged.editions)
       const state = await db.from('editor_state').where({ mission }).firstOrFail()
@@ -909,7 +956,7 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.deepEqual(archive.editions[0].items[0], result.items[0])
     await f.submit(a.token, { ...f.finding(oid, survey, 'S1', 'challenges'), scope: 'planet-nine' })
     const disputed = await f.page()
-    assert.notEqual(disputed.overview, headline)
+    assert.notEqual(disputed.editions[0]?.headline, headline)
     const withdrawn = await f.page('/updates')
     assert.isEmpty(withdrawn.editions)
     assert.lengthOf(editor.prompts, 1)

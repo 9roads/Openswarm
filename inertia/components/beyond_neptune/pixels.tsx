@@ -1,21 +1,8 @@
-import { useEffect, useRef } from 'react'
+import Cutout from './cutout'
 import type { Detection } from './types'
 
 export default function Pixels({ detection: m }: { detection: Detection }) {
-  const element = useRef<HTMLCanvasElement>(null)
   const p = m.preview
-  useEffect(() => {
-    const canvas = element.current
-    const context = canvas?.getContext('2d')
-    if (!p || !context) return
-    const data = atob(p.pixels)
-    const image = context.createImageData(48, 48)
-    for (let i = 0; i < 2304; i++) {
-      const v = data.charCodeAt(i)
-      image.data.set([v, v, v, 255], i * 4)
-    }
-    context.putImageData(image, 0, 0)
-  }, [p])
   if (!p) return null
   const radius = m.sigmaArcsec.raw / p.arcsecPerPixel.raw
   const x = p.x + 0.5
@@ -24,7 +11,7 @@ export default function Pixels({ detection: m }: { detection: Detection }) {
   return (
     <figure className="bn-preview">
       <div>
-        <canvas ref={element} width="48" height="48" aria-label="Submitted grayscale cutout" />
+        <Cutout pixels={p.pixels} label="Submitted grayscale cutout" />
         <svg viewBox="0 0 48 48" aria-hidden="true" fill="none">
           <g transform={`translate(${x} ${y})`}>
             <circle r={Math.min(70, radius)} stroke="white" strokeWidth=".9" />

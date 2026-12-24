@@ -11,7 +11,7 @@ export default function EvidencePage({
   ) : (
     <>
       <h1>Report unavailable</h1>
-      <p>This report isn’t in the public research board.</p>
+      <p>This report is not public.</p>
     </>
   )
 }

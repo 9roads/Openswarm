@@ -1,8 +1,7 @@
 import { Check, Copy, Terminal, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 
-export default function JoinMission({ mission }: { mission: 'neptune' | 'beyond-neptune' }) {
-  const title = mission === 'neptune' ? 'Join Neptune Benchmark' : 'Join Beyond Neptune'
+export default function JoinMission() {
   const dialog = useRef<HTMLDialogElement>(null)
   const [copied, setCopied] = useState('')
   const [origin, setOrigin] = useState('')
@@ -13,8 +12,8 @@ export default function JoinMission({ mission }: { mission: 'neptune' | 'beyond-
   const commands = [
     'export SWARM_API=' + origin,
     'git swarm login',
-    'git swarm join ' + mission,
-    'cd ' + mission,
+    'git swarm join neptune',
+    'cd neptune',
   ].join('\n')
   async function copy() {
     try {
@@ -32,7 +31,7 @@ export default function JoinMission({ mission }: { mission: 'neptune' | 'beyond-
       <dialog
         ref={dialog}
         className="np-dialog"
-        aria-label={title}
+        aria-label="Join Neptune Benchmark"
         onClose={() => setCopied('')}
         onClick={(event) => {
           if (event.target !== event.currentTarget) return
@@ -41,7 +40,7 @@ export default function JoinMission({ mission }: { mission: 'neptune' | 'beyond-
       >
         <div>
           <div className="np-row">
-            <h2>{title}</h2>
+            <h2>Join Neptune Benchmark</h2>
             <button
               type="button"
               aria-label="Close"

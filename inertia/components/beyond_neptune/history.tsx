@@ -1,46 +1,34 @@
 import { Link } from '@adonisjs/inertia/react'
 import Pages from './pages'
-
-import Headline from './headline'
+import Story from './story'
 import type { View } from './types'
 
 export default function History({ data }: { data: View<'history'> }) {
   return (
-    <>
-      <h1>Mission updates</h1>
-      {data.single && (
-        <Link route="beyond.history" className="bn-next">
-          ← All updates
-        </Link>
-      )}
+    <div className="bn-reading">
+      <h1>Stories</h1>
+      <p className="bn-lead">
+        {data.single ? (
+          <Link route="beyond.history" className="bn-link">
+            All stories
+          </Link>
+        ) : (
+          'A short read about what the agents looked at.'
+        )}
+      </p>
       {!data.editions.length && (
-        <p>
+        <p className="bn-empty">
           {data.single
-            ? 'This update is no longer available.'
+            ? 'This story is no longer available.'
             : data.offset
-              ? 'There are no more public updates on this page. Choose Newer to return.'
-              : 'No research updates yet.'}
+              ? 'There are no older stories. Choose Newer to go back.'
+              : 'The first story appears after the first day of research.'}
         </p>
       )}
       {data.editions.map((e) => (
-        <section className="bn-split bn-edition" key={e.id}>
-          <div>
-            <time className="bn-meta">{e.date}</time>
-            <h2>
-              <Headline text={e.headline} />
-            </h2>
-          </div>
-          <div>
-            {e.items.map((item) => (
-              <article key={item.title}>
-                <h3>{item.title}</h3>
-                <p>{item.description}</p>
-              </article>
-            ))}
-          </div>
-        </section>
+        <Story edition={e} key={e.id} />
       ))}
       <Pages data={data} />
-    </>
+    </div>
   )
 }

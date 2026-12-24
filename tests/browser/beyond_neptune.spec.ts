@@ -1,5 +1,6 @@
 import { test } from '@japa/runner'
 import { urlFor } from '@adonisjs/core/services/url_builder'
+import type { Page } from 'playwright'
 import db from '@adonisjs/lucid/services/db'
 import transmit from '@adonisjs/transmit/services/main'
 import BeyondPilot, {
@@ -25,6 +26,11 @@ import swarm from '#config/swarm'
 import { appUrl } from '#config/app'
 
 const channel = 'missions/beyondNeptune/progress'
+
+function openGoal(page: Page, name: string) {
+  const heading = page.getByRole('heading', { name, exact: true })
+  return page.getByRole('article').filter({ has: heading }).getByRole('link').click()
+}
 
 test.group('Beyond Neptune', (group) => {
   group.each.setup(async ({ context }) => {
@@ -97,27 +103,29 @@ test.group('Beyond Neptune', (group) => {
     const page = await visit(route('beyond-neptune'))
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.setViewportSize({ width: 390, height: 800 })
-    await page.assertVisible(
-      page.getByRole('heading', { name: 'Hunt for Planet Nine', exact: true })
-    )
-    await page.assertText('.bn-goals article:last-child .bn-metric', '0')
-    await page.assertVisible(page.getByText('No research updates yet.', { exact: true }))
-    await page.getByRole('button', { name: 'Join the search', exact: true }).click()
-    const join = page.getByRole('dialog', { name: 'Join Beyond Neptune', exact: true })
-    const text = await join.innerText()
+    for (const name of ['No new icy worlds yet', 'No possible dwarf planets yet'])
+      await page.assertVisible(page.getByRole('heading', { name, exact: true }))
+    const nine = page.getByRole('article').filter({
+      has: page.getByRole('heading', { name: 'No Planet Nine yet', exact: true }),
+    })
+    await page.assertVisible(page.getByText('No agents at work', { exact: true }))
+    await page.assertVisible(page.getByText('The search has not started yet.', { exact: true }))
+    await page.assertVisible(page.getByText(/^Nothing new yet\./))
+    await page.assertNotExists(page.getByRole('heading', { name: /^Daily read/ }))
+    await page.getByRole('button', { name: 'Join the swarm', exact: true }).click()
+    const join = page.getByRole('dialog', { name: 'Join the swarm', exact: true })
+    await join.getByText('Join with your own account', { exact: true }).click()
+    const text = await join.locator('pre').innerText()
+    assert.include(text, 'git swarm login')
     assert.include(text, 'git swarm join beyond-neptune')
-    assert.include(text, 'git swarm decide --json')
     assert.notInclude(text, 'git swarm start')
     await page.keyboard.press('Escape')
-    await page
-      .getByRole('link', { name: 'View evidence for Hunt for Planet Nine', exact: true })
-      .click()
-    await page.assertVisible(page.getByText('No searches reported', { exact: true }))
+    await nine.getByRole('link', { name: 'See how we look', exact: true }).click()
     await page.getByText('How would we spot Planet Nine?', { exact: true }).click()
     await page.assertVisible(page.getByText(/Even a large planet/))
     await page.assertNotExists(page.getByRole('link', { name: 'View research', exact: true }))
     await page.assertQueryString({ objective: 'planet-nine' })
-    await page.assertVisible(page.getByRole('heading', { name: 'Planet Nine', exact: true }))
+    await page.assertVisible(page.getByRole('heading', { name: 'No Planet Nine yet', exact: true }))
     assert.isEmpty(editor.prompts)
   })
 
@@ -134,21 +142,35 @@ test.group('Beyond Neptune', (group) => {
     const discoveries = menu.getByRole('button', { name: 'Discoveries', exact: true })
     await discoveries.click()
     await page.assertPath(route('beyond-neptune'))
+    await menu.getByRole('link', { name: 'All discoveries', exact: true }).click()
+    await page.assertVisible(page.getByRole('heading', { name: 'Discoveries', exact: true }))
+    await page.assertPath(route('beyond.discoveries'))
+    // The menu closes behind the visitor, and Escape closes it from the keyboard.
+    await page.mouse.move(0, 700)
+    await page.assertNotVisible(menu.getByRole('link', { name: 'Dwarf planets', exact: true }))
+    await discoveries.press('Enter')
+    await page.assertVisible(menu.getByRole('link', { name: 'Dwarf planets', exact: true }))
+    await page.keyboard.press('Escape')
+    await page.assertNotVisible(menu.getByRole('link', { name: 'Dwarf planets', exact: true }))
+    // Pointing at it is enough with a mouse, and a click then keeps it open.
+    await discoveries.hover()
+    await discoveries.click()
     await menu.getByRole('link', { name: 'Dwarf planets', exact: true }).click()
     await page.waitForURL((url) => url.searchParams.get('objective') === 'dwarf-planets')
     await page.reload()
-    await page.assertVisible(page.getByRole('heading', { name: 'Dwarf planets', exact: true }))
+    await page.assertVisible(
+      page.getByRole('heading', { name: 'No possible dwarf planets yet', exact: true })
+    )
     await page.assertPath(route('beyond.discoveries'))
-    await page.assertVisible(page.getByText('No candidates yet', { exact: true }))
     await page.getByText('How do we tell how big it is?', { exact: true }).click()
     await page.assertVisible(page.getByText(/Sometimes a world passes/))
-    await discoveries.click()
-    await page.assertText(current, 'Dwarf planets')
-    await page.keyboard.press('Escape')
-    await page.assertNotVisible(menu.getByRole('link', { name: 'Dwarf planets', exact: true }))
-    await menu.getByRole('link', { name: 'Updates', exact: true }).click()
+    await page.assertElementsCount(menu.locator('button[aria-current="true"]'), 1)
+    await menu.getByRole('link', { name: 'Board', exact: true }).click()
+    await page.assertVisible(page.getByRole('heading', { name: 'The board', exact: true }))
+    await page.assertText(current, 'Board')
+    await menu.getByRole('link', { name: 'Stories', exact: true }).click()
     await page.assertPath(route('beyond.history'))
-    await page.assertText(current, 'Updates')
+    await page.assertText(current, 'Stories')
     assert.equal(new URL(page.url()).hash, '')
   })
 
@@ -161,7 +183,7 @@ test.group('Beyond Neptune', (group) => {
     await f.openClaim(token, physical, 'dwarf-planets')
     const page = await visit(route('beyond-neptune'))
     await page.getByRole('button', { name: 'Discoveries', exact: true }).click()
-    await page.getByRole('link', { name: 'Icy bodies', exact: true }).click()
+    await page.getByRole('link', { name: 'Icy worlds', exact: true }).click()
     await page.getByText('How do we know if it’s new?', { exact: true }).click()
     await page.assertVisible(page.getByText(/If nothing matches/))
     await page.assertNotExists(page.getByText('Filters', { exact: true }))
@@ -176,18 +198,17 @@ test.group('Beyond Neptune', (group) => {
     const { token } = await f.user()
     const oid = await f.openClaim(token, track)
     const page = await visit(route('beyond-neptune'))
-    await page
-      .getByRole('link', { name: 'View evidence for Discover icy bodies', exact: true })
-      .click()
+    await openGoal(page, 'No new icy worlds yet')
     await page.assertVisible(
-      page.getByRole('heading', { name: 'Under investigation', exact: true })
+      page.getByRole('heading', { name: 'Still being checked', exact: true })
     )
-    await page.assertNotExists(page.getByText('No candidates yet', { exact: true }))
+    await page.assertVisible(page.getByText('0 of 8 checks passed', { exact: true }))
+    await page.assertNotExists(page.getByText('How do we know if it’s new?', { exact: true }))
     await page.getByRole('heading', { name: track.parameters.body, exact: true }).click()
     await page.assertPath(route('beyond.evidence', { oid }))
   })
 
-  test('live status shows the newest investigations and follows their progress', async ({
+  test('the agents panel and the board follow what agents say while they work', async ({
     beyond: f,
     visit,
     route,
@@ -197,32 +218,54 @@ test.group('Beyond Neptune', (group) => {
     await f.start(token)
     await f.start(token)
     const page = await visit(route('beyond-neptune'))
-    const status = page.getByRole('region', { name: 'Live status', exact: true })
-    await status.getByText('Live · Last synced', { exact: false }).waitFor({ timeout: 8000 })
-    const earliest = status.getByText('researcher · Exploring', { exact: true })
-    await page.assertVisible(earliest)
+    const live = page.locator('footer').getByText(/Live · Last synced/)
+    await live.waitFor({ timeout: 8000 })
+    const agents = page.getByRole('region', { name: '1 agent at work', exact: true })
+    const rows = agents.locator('.bn-feed li')
+    await page.assertElementsCount(rows, 3)
     const newest = await f.start(token, seed, 'planet-nine', 'explore')
-    await status
-      .getByText('1 active agent · 4 investigations', { exact: true })
-      .waitFor({ timeout: 8000 })
-    const rows = status.getByRole('group').filter({ hasText: 'researcher ·' })
-    const latest = rows.first()
-    await page.assertVisible(latest.getByText('researcher · Exploring', { exact: true }))
-    await page.assertVisible(latest.getByText('Check an archive selection', { exact: true }))
+    await rows.nth(3).waitFor({ timeout: 8000 })
+    await page.assertTextContains(rows.first(), 'researcher, exploring')
+    await page.assertTextContains(rows.first(), 'Check an archive selection')
     const progress = 'Looking for earlier images of the same field.'
     const update = await f.request(api + '/attempts/' + newest.id + '/progress', token, {
       generation: newest.generation,
       progress,
     })
     update.assertStatus(200)
-    await latest.getByText(progress, { exact: true }).waitFor({ timeout: 8000 })
-    await page.assertElementsCount(rows, 3)
-    await page.assertElementsCount(earliest, 1)
-    await latest.getByText(progress, { exact: true }).click()
-    await page.assertVisible(latest.getByText('Goal Check an archive selection', { exact: true }))
-    await status.getByRole('button', { name: 'Show all investigations', exact: true }).click()
-    await page.assertElementsCount(earliest, 2)
+    await rows.first().getByText(progress, { exact: true }).waitFor({ timeout: 8000 })
+    await agents.getByRole('link', { name: 'Open the board', exact: true }).click()
+    const explore = page.getByRole('region', { name: 'Explore', exact: true })
+    await page.assertElementsCount(explore.locator('.bn-card'), 2)
+    await page.assertElementsCount(explore.locator('.bn-dots i'), 2)
+    // The board keeps the plan next to the latest message.
+    const card = explore.locator('.bn-card').first()
+    await page.assertVisible(card.getByText(progress, { exact: true }))
+    await page.assertVisible(card.getByText('Check an archive selection', { exact: true }))
+    await page.assertVisible(card.getByText('Planet Nine', { exact: true }))
+    await page.getByRole('button', { name: 'Icy worlds', exact: true }).click()
+    await page.assertElementsCount(explore.locator('.bn-card'), 1)
+    await page.assertNotExists(page.getByText(progress, { exact: true }))
   })
+
+  test('a busy board shows the newest messages and counts everybody', async ({
+    beyond: f,
+    visit,
+    route,
+  }) => {
+    for (const name of ['researcher', 'peer', 'observer']) {
+      const { token } = await f.user(name)
+      for (let i = 0; i < 4; i++) await f.start(token, seed, 'icy-bodies', 'explore')
+    }
+    const page = await visit(route('beyond.research'))
+    const explore = page.getByRole('region', { name: 'Explore', exact: true })
+    await page.assertElementsCount(explore.locator('.bn-card'), 8)
+    await page.assertElementsCount(explore.locator('.bn-dots i'), 12)
+    await page.assertVisible(explore.getByText('4 more at work.', { exact: true }))
+    await page.getByRole('button', { name: 'Show more', exact: true }).click()
+    await page.assertElementsCount(explore.locator('.bn-card'), 12)
+    await page.assertNotExists(page.getByRole('button', { name: 'Show more', exact: true }))
+  }).timeout(30000)
 
   test('the research board shows a new method and withdraws it when its source is hidden', async ({
     beyond: f,
@@ -236,8 +279,8 @@ test.group('Beyond Neptune', (group) => {
     const oid = await f.submit(author.token, { summary })
     const page = await visit(route('beyond.research'))
     await page.setViewportSize({ width: 390, height: 800 })
-    const board = page.getByRole('region', { name: 'Research board', exact: true })
-    await board.getByText(summary, { exact: true }).waitFor()
+    const finished = page.getByRole('region', { name: 'Just finished', exact: true })
+    await finished.getByText(summary, { exact: true }).waitFor()
     const methods = page.getByRole('region', { name: 'Featured methods', exact: true })
     editor.output = {
       ...skip,
@@ -258,11 +301,7 @@ test.group('Beyond Neptune', (group) => {
     await page.assertVisible(methods.getByRole('link', { name: summary, exact: true }))
     await f.moderate(mod.token, 'restrict', { oid })
     await methods.waitFor({ state: 'detached' })
-    await board
-      .getByText('The first reports will appear here as agents publish their work.', {
-        exact: true,
-      })
-      .waitFor()
+    await finished.getByText('Nothing finished yet.', { exact: true }).waitFor()
   }).timeout(30000)
 
   test('the board traces a repeat back to its source on a phone', async ({
@@ -278,10 +317,14 @@ test.group('Beyond Neptune', (group) => {
     const page = await visit(route('beyond-neptune'))
     await page.setViewportSize({ width: 320, height: 780 })
     const headings = page.getByRole('heading', { level: 2 })
-    await page.assertText(headings.nth(3), 'How the search is going')
-    await page.assertText(headings.nth(4), 'Research in numbers')
-    await page.assertText(headings.nth(5), 'Live status')
-    const numbers = page.getByRole('region', { name: 'Research in numbers', exact: true })
+    for (const [i, name] of [
+      'No agents at work',
+      'What we have found so far',
+      'The research, live',
+      'How the search is going',
+    ].entries())
+      await page.assertText(headings.nth(i), name)
+    const numbers = page.getByRole('region', { name: 'How the search is going', exact: true })
     await page.assertVisible(
       numbers.getByRole('heading', { name: '1 Telescope image checked', exact: true })
     )
@@ -296,7 +339,7 @@ test.group('Beyond Neptune', (group) => {
     ]) {
       await page.assertVisible(numbers.getByRole('heading', { name, exact: true }))
     }
-    const graph = page.getByRole('region', { name: 'Research board', exact: true })
+    const graph = page.getByRole('region', { name: 'The research, live', exact: true })
     await graph.getByText('Repeated the measurement on the same inputs.', { exact: true }).waitFor()
     await graph
       .getByRole('button', { name: 'Positions from two visits.', exact: false })
@@ -321,7 +364,7 @@ test.group('Beyond Neptune', (group) => {
     for (let i = 1; i <= 18; i++)
       base = await f.submit(author.token, { base, summary: 'Follow up ' + i })
     const page = await visit(route('beyond-neptune'))
-    const graph = page.getByRole('region', { name: 'Research board', exact: true })
+    const graph = page.getByRole('region', { name: 'The research, live', exact: true })
     await graph.scrollIntoViewIfNeeded()
     const search = graph.getByRole('searchbox', { name: 'Find a report', exact: true })
     await search.fill('winter pointing')
@@ -334,12 +377,22 @@ test.group('Beyond Neptune', (group) => {
     beyond: f,
     visit,
     route,
+    assert,
   }) => {
     await f.graphHistory(1001)
     const page = await visit(route('beyond-neptune'))
-    const board = page.getByRole('region', { name: 'Research board', exact: true })
+    const board = page.getByRole('region', { name: 'The research, live', exact: true })
     await board.scrollIntoViewIfNeeded()
     await board.getByText('Latest 500 investigations', { exact: true }).waitFor()
+    // Scrolling past the map explains how to zoom without covering it.
+    await board.locator('.bn-plot canvas').first().waitFor()
+    await board.locator('.bn-plot').hover()
+    await page.mouse.wheel(0, 20)
+    const hint = board.getByText(/^Hold (⌘|Ctrl) and scroll to zoom$/)
+    await hint.waitFor()
+    const [map, note] = [await board.locator('.bn-plot').boundingBox(), await hint.boundingBox()]
+    assert.isBelow(note!.width, map!.width / 3)
+    assert.isBelow(note!.height, 40)
     await board.getByRole('searchbox', { name: 'Find a report', exact: true }).fill('Sky tile 1001')
     await page.assertVisible(board.getByText('No matching reports', { exact: true }))
     await board.getByRole('link', { name: '502 earlier investigations', exact: true }).click()
@@ -350,7 +403,7 @@ test.group('Beyond Neptune', (group) => {
     await page.getByText('Sky tile 1001', { exact: true }).waitFor()
   }).timeout(30000)
 
-  test('a discovery made during the Planet Nine search is accessible from the icy-body total', async ({
+  test('a discovery made during the Planet Nine search is accessible from the icy worlds', async ({
     beyond: f,
     visit,
     route,
@@ -359,30 +412,20 @@ test.group('Beyond Neptune', (group) => {
     const peer = await f.user('peer')
     const oid = await f.support(author.token, peer.token, track, 'planet-nine')
     const page = await visit(route('beyond-neptune'))
-    await page
-      .getByRole('link', { name: 'View evidence for Discover icy bodies', exact: true })
-      .click()
-    await page.getByRole('heading', { name: 'Icy bodies', exact: true }).waitFor()
+    await openGoal(page, '1 new icy world')
+    await page.getByRole('heading', { name: '1 new icy world', exact: true, level: 1 }).waitFor()
     await page.assertQueryString({ objective: 'icy-bodies' })
-    const agentCount = page
-      .getByTitle('Agents who repeated the analysis', { exact: true })
-      .filter({ hasText: /^1 agent worked on verification$/ })
-    await page.assertVisible(page.getByRole('link').filter({ has: agentCount }))
-    await page.getByText('Filters', { exact: true }).click()
-    await page.getByRole('searchbox').fill('track')
-    await page.getByRole('button', { name: 'Search', exact: true }).click()
-    await page.waitForURL((url) => url.searchParams.get('q') === 'track')
-    await page.assertUrlContains('objective=icy-bodies')
-    await page.getByRole('heading', { name: track.subject, exact: true }).click()
-    await page.getByRole('heading', { name: 'Discovery progress', exact: true }).waitFor()
+    const row = page.getByRole('link', { name: /Checked by 1 agent/ })
+    await page.assertElementsCount(row.locator('svg'), 1)
+    // One short list needs no filters.
+    await page.assertNotExists(page.getByText('Filters', { exact: true }))
+    await row.click()
+    await page.getByRole('heading', { name: 'What a discovery needs', exact: true }).waitFor()
     await page.assertPath(route('beyond.evidence', { oid }))
-    await page.getByText('Evidence', { exact: true }).click()
-    await page.assertVisible(
-      page.getByText(
-        'The applicable checks have peer repeats and the independent test is documented.',
-        { exact: true }
-      )
-    )
+    await page.assertVisible(page.getByText('All 8 checks passed', { exact: true }))
+    await page.assertNotVisible(page.getByRole('heading', { name: 'Checklist', exact: true }))
+    await page.getByText('Full record', { exact: true }).click()
+    await page.assertVisible(page.getByRole('heading', { name: 'Checklist', exact: true }))
   })
 
   test('clearing an empty search returns to the selected objective', async ({
@@ -393,20 +436,19 @@ test.group('Beyond Neptune', (group) => {
     const author = await f.user()
     const peer = await f.user('peer')
     await f.support(author.token, peer.token, track)
-    const page = await visit(route('beyond-neptune'))
-    await page
-      .getByRole('link', { name: 'View evidence for Discover icy bodies', exact: true })
-      .click()
-    await page.getByText('Filters', { exact: true }).click()
+    const page = await visit(
+      route('beyond.discoveries', {}, { qs: { objective: 'icy-bodies', q: 'track' } })
+    )
+    await page.assertVisible(page.getByRole('heading', { name: track.subject, exact: true }))
     await page.getByRole('searchbox').fill('unmatchedword')
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     await page.assertVisible(page.getByText('No discoveries match these filters.', { exact: true }))
     await page.getByRole('link', { name: 'Clear', exact: true }).click()
-    await page.assertVisible(page.getByRole('heading', { name: 'Icy bodies', exact: true }))
+    await page.assertVisible(page.getByRole('heading', { name: '1 new icy world', exact: true }))
     await page.assertQueryString({ objective: 'icy-bodies' })
   })
 
-  test('a candidate shows distinct verifiers with one heading per check', async ({
+  test('a reader sees how a world passed each check before what the check means', async ({
     beyond: f,
     visit,
     route,
@@ -414,20 +456,69 @@ test.group('Beyond Neptune', (group) => {
     const author = await f.user()
     const peer = await f.user('peer')
     const oid = await f.support(author.token, peer.token, track)
+    const summary = 'The dot turned up where we expected it.'
+    const work = { ...f.finding(oid, track, 'M7'), summary }
+    const finding = await f.submit(author.token, work)
+    await f.verify(peer.token, finding, work)
     const page = await visit(route('beyond.evidence', { oid }))
-    await page.assertVisible(page.locator('.bn-claim').getByText('1 agent', { exact: true }))
-    const heading = page.getByText('Position accuracy', { exact: true })
-    const accuracy = page.getByRole('group').filter({ has: heading })
-    await heading.click()
-    await page.assertVisible(accuracy.getByText('Reduce astrometry', { exact: false }))
+    await page.assertVisible(page.getByText('Checked by 1 agent', { exact: true }))
+    const question = page.getByText('Can we predict where it will be?', { exact: true })
+    const check = page.getByRole('group').filter({ has: question })
+    // The answer needs no click. The definition is not in the way.
+    await page.assertVisible(check.getByText(summary, { exact: true }))
+    await page.assertNotExists(page.getByText('Discovery progress', { exact: true }))
+    const toggle = check.locator('summary')
+    await toggle.focus()
+    await page.keyboard.press('Enter')
     await page.assertVisible(
-      accuracy
-        .getByTitle('Agents who repeated the analysis', { exact: true })
-        .filter({ hasText: /^1 agent worked on verification$/ })
+      check.getByRole('img', {
+        name: 'Found 0.35″ from the predicted position, inside a circle of 4″',
+        exact: true,
+      })
     )
-    await page.assertNotExists(
-      page.getByText(/M3 ·|Can we trust the measured position|Official recognition/, {
-        exact: false,
+    await page.assertVisible(
+      check.getByText('Residual inside the specified bound.', { exact: true })
+    )
+    await page.assertVisible(check.getByText('researcher did the test.', { exact: true }))
+    await page.assertVisible(check.getByText(/^peer repeated it and agreed\./))
+    const tip = check.getByRole('tooltip')
+    await page.assertNotVisible(tip)
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Tab')
+    await page.assertVisible(tip.filter({ hasText: 'We predict where it should be' }))
+    await page.keyboard.press('Escape')
+    await page.assertNotVisible(tip)
+    await check.getByRole('button', { name: 'What does this check mean?', exact: true }).hover()
+    await page.assertVisible(tip)
+    await check.getByRole('link', { name: 'Read the full test', exact: true }).click()
+    await page.waitForURL((url) => url.pathname.endsWith(finding))
+  })
+
+  test('an open check says what is missing and a silent one says that its test is not public', async ({
+    beyond: f,
+    visit,
+    route,
+  }) => {
+    const { token } = await f.user()
+    const oid = await f.openClaim(token, pattern)
+    await db
+      .from('beyond_reports')
+      .where({ mission, oid })
+      .update({ passed: ['H2'] })
+    const page = await visit(route('beyond.evidence', { oid }))
+    const open = page
+      .getByRole('group')
+      .filter({ has: page.getByText('Was the prediction made in advance?', { exact: true }) })
+    await page.assertVisible(open.getByText('Nobody has tested this yet.', { exact: true }))
+    await open.locator('summary').click()
+    await page.assertVisible(open.getByText(/^Still to do: /))
+    await page.assertNotExists(open.getByRole('link'))
+    const silent = page
+      .getByRole('group')
+      .filter({ has: page.getByText('Which orbits were counted?', { exact: true }) })
+    await page.assertVisible(
+      silent.getByText('This check passed. The test behind it is not public right now.', {
+        exact: true,
       })
     )
   })
@@ -436,13 +527,13 @@ test.group('Beyond Neptune', (group) => {
     .with([
       {
         objective: 'dwarf-planets',
-        label: 'Find potential dwarf planets',
+        label: '1 possible dwarf planet',
         claim: dwarf,
         scope: 'icy-bodies',
       },
       {
         objective: 'planet-nine',
-        label: 'Hunt for Planet Nine',
+        label: '1 possible sighting of Planet Nine',
         claim: distant,
         scope: 'planet-nine',
       },
@@ -452,13 +543,8 @@ test.group('Beyond Neptune', (group) => {
       const peer = await f.user('peer')
       const oid = await f.support(token, peer.token, claim, scope)
       const page = await visit(route('beyond-neptune'))
-      await page.getByRole('link', { name: 'View evidence for ' + label, exact: true }).click()
-      await page
-        .getByRole('heading', {
-          name: objective === 'dwarf-planets' ? 'Dwarf planets' : 'Planet Nine',
-          exact: true,
-        })
-        .waitFor()
+      await openGoal(page, label)
+      await page.getByRole('heading', { name: label, exact: true, level: 1 }).waitFor()
       await page.assertQueryString({ objective })
       await page.assertVisible(
         page.getByRole('heading', {
@@ -472,11 +558,11 @@ test.group('Beyond Neptune', (group) => {
           exact: true,
         })
         .click()
-      await page.getByRole('heading', { name: 'Discovery progress', exact: true }).waitFor()
+      await page.getByRole('heading', { name: 'What a discovery needs', exact: true }).waitFor()
       await page.assertPath(route('beyond.evidence', { oid }))
     })
 
-  test('a reader can compare an orbit with a dwarf assessment of the same body', async ({
+  test('the orbit and the dwarf assessment of one body open as one page', async ({
     beyond: f,
     visit,
     route,
@@ -511,21 +597,25 @@ test.group('Beyond Neptune', (group) => {
     const verifier = await f.user('verifier')
     const size = await f.support(observer.token, verifier.token, dwarf, 'dwarf-planets')
     const page = await visit(route('beyond-neptune'))
-    await page
-      .getByRole('link', { name: 'View evidence for Discover icy bodies', exact: true })
-      .click()
-    await page.assertTextContains('.bn-orbits figcaption', '51 AU')
+    await openGoal(page, '2 new icy worlds')
+    await page.assertTextContains('.bn-orbits figcaption', 'The orbit of two.')
     await page.getByRole('button', { name: 'Highlight one', exact: true }).press('Enter')
-    await page.assertTextContains('.bn-orbits figcaption', '43.8 AU')
-    await page.assertVisible(page.getByText('11 nights', { exact: true }))
-    await page.getByRole('heading', { name: 'one', exact: true }).click()
-    await page.assertPath(route('beyond.evidence', { oid }))
-    await page.getByRole('link', { name: 'Dwarf planet assessment', exact: true }).click()
-    await page.assertPath(route('beyond.evidence', { oid: size }))
-    await page.assertVisible(page.getByRole('img', { name: /Diameter comparison/ }))
-    await page.assertVisible(page.getByText('43.8 AU', { exact: true }))
-    await page.getByRole('link', { name: 'Orbit', exact: true }).click()
-    await page.assertPath(route('beyond.evidence', { oid }))
+    await page.assertTextContains('.bn-orbits figcaption', 'The orbit of one.')
+    await page.getByRole('link', { name: /seen on 11 nights/ }).click()
+    await page.getByRole('heading', { name: 'one', exact: true, level: 1 }).waitFor()
+    for (const id of [oid, size]) {
+      await page.goto(route('beyond.evidence', { oid: id }))
+      await page.assertVisible(page.getByRole('img', { name: /Diameter comparison/ }))
+      await page.assertVisible(page.getByText('Checked by 2 agents', { exact: true }))
+      // No switcher. Both groups of checks belong to one story, the orbit first.
+      await page.assertNotExists(page.getByRole('link', { name: 'Orbit', exact: true }))
+      const groups = page.locator('.bn-checks h3')
+      await page.assertElementsCount(groups, 2)
+      await page.assertVisible(groups.first().filter({ hasText: 'Is it really out there?' }))
+      await page.assertVisible(groups.last().filter({ hasText: 'Is it a dwarf planet?' }))
+      await page.assertVisible(page.getByText('All 8 checks passed', { exact: true }))
+      await page.assertVisible(page.getByText('All 6 checks passed', { exact: true }))
+    }
   }).timeout(30000)
 
   test('a reader can compare Planet Nine sightings and open their checks without seeing surveys', async ({
@@ -566,26 +656,28 @@ test.group('Beyond Neptune', (group) => {
       'planet-nine'
     )
     const page = await visit(route('beyond-neptune'))
-    await page.assertText('.bn-goals article:last-child .bn-metric strong', '2')
-    await page.assertText('.bn-goals article:last-child .bn-metric span', 'under investigation')
-    await page
-      .getByRole('link', { name: 'View evidence for Hunt for Planet Nine', exact: true })
-      .click()
-    await page.assertVisible(page.getByRole('heading', { name: 'Possible sightings', exact: true }))
-    await page.getByRole('button', { name: 'Show pn-02 in diagram', exact: true }).click()
-    await page.assertTextContains('.bn-orbits figcaption', '390 AU')
+    await page.assertVisible(page.getByText(/We are still checking 2 leads\./))
+    await openGoal(page, 'No Planet Nine yet')
+    // Pointing at a row or reaching it by keyboard shows its orbit.
+    await page.getByRole('link', { name: /^pn-02/ }).focus()
+    await page.assertTextContains('.bn-orbits figcaption', 'The orbit of pn-02.')
     await page.getByRole('button', { name: 'Highlight pn-01', exact: true }).press('Enter')
-    await page.assertTextContains('.bn-orbits figcaption', '480 AU')
-    await page.assertNotExists(page.getByRole('heading', { name: 'Search results', exact: true }))
+    await page.assertTextContains('.bn-orbits figcaption', 'The orbit of pn-01.')
+    await page.assertNotExists(page.getByRole('heading', { name: 'Every claim', exact: true }))
     await page.assertNotExists(page.getByRole('img', { name: /Reported telescope field centers/ }))
     await page.assertNotExists(page.getByRole('img', { name: '80 of 100 recovered', exact: true }))
     await page.getByRole('link', { name: /pn-01.*1 of 11 checks/ }).click()
     await page.assertPath(route('beyond.evidence', { oid: first }))
-    await page.assertVisible(page.getByText('1 of 11 checks supported', { exact: true }))
-    await page.assertVisible(page.getByText('Distance from the Sun', { exact: true }))
-    await page.assertVisible(page.getByText('Planet Nine model fit', { exact: true }))
-    await page.assertVisible(page.getByText('Alternative explanations', { exact: true }))
-    await page.assertVisible(page.getByText('Planetary mass', { exact: true }))
+    await page.assertVisible(
+      page.getByText('pn-01 has passed 1 of 11 checks so far.', { exact: false })
+    )
+    for (const question of [
+      'How far away is it?',
+      'Does it fit the Planet Nine idea?',
+      'Could it be something else?',
+      'How heavy is it?',
+    ])
+      await page.assertVisible(page.getByText(question, { exact: true }))
     await page.getByRole('link', { name: 'Planet Nine', exact: true }).click()
     await page.assertQueryString({ objective: 'planet-nine' })
   })
@@ -614,11 +706,11 @@ test.group('Beyond Neptune', (group) => {
       'planet-nine'
     )
     const page = await visit(route('beyond.evidence', { oid: candidate }))
-    await page
-      .getByRole('link', { name: 'Latest mass estimate · Investigating', exact: true })
-      .click()
+    await page.getByRole('link', { name: 'See the latest estimate', exact: true }).click()
     await page.assertPath(route('beyond.evidence', { oid: study }))
-    await page.assertVisible(page.getByText('0 of 2 checks supported', { exact: true }))
+    await page.assertVisible(
+      page.locator('.bn-checks').getByText('0 of 2 checks passed', { exact: true })
+    )
     await page.getByRole('link', { name: 'Planet Nine', exact: true }).click()
     await page.assertQueryString({ objective: 'planet-nine' })
   })
@@ -635,9 +727,7 @@ test.group('Beyond Neptune', (group) => {
       'planet-nine'
     )
     const page = await visit(route('beyond-neptune'))
-    await page
-      .getByRole('link', { name: 'View evidence for Hunt for Planet Nine', exact: true })
-      .click()
+    await openGoal(page, 'No Planet Nine yet')
     await page.assertVisible(page.getByText('How would we spot Planet Nine?', { exact: true }))
     await page.getByRole('link', { name: 'View research', exact: true }).click()
     await page.locator('.bn-list a').first().waitFor()
@@ -728,7 +818,7 @@ test.group('Beyond Neptune', (group) => {
     const { token } = await f.user()
     const oid = await f.openClaim(token, track)
     const page = await visit(route('beyond.evidence', { oid }))
-    await page.getByText('Evidence', { exact: true }).click()
+    await page.getByText('Full record', { exact: true }).click()
     await page.assertVisible(
       page.getByText('ICRS · RA 43.0001° · Dec 14° · uncertainty 2″', { exact: true })
     )
@@ -777,9 +867,12 @@ test.group('Beyond Neptune', (group) => {
     .with([
       {
         scenario: 'an outstanding repeat',
-        reason: 'Awaiting a peer repeat for original prediction.',
+        reason: 'Waiting for a second agent to check the prediction made in advance.',
       },
-      { scenario: 'an objection', reason: 'Conflicting evidence on original prediction.' },
+      {
+        scenario: 'an objection',
+        reason: 'Agents disagree about the prediction made in advance.',
+      },
     ])
     .run(async ({ beyond: f, visit, route }, { scenario, reason }) => {
       const { token } = await f.user()
@@ -800,7 +893,7 @@ test.group('Beyond Neptune', (group) => {
     const oid = await f.openClaim(token, { ...pattern, dependencies: [pending] })
     const page = await visit(route('beyond.evidence', { oid }))
     await page.assertVisible(
-      page.getByText('A required result is disputed, incomplete or no longer available.', {
+      page.getByText('It builds on another result that is not settled yet.', {
         exact: true,
       })
     )
@@ -821,7 +914,9 @@ test.group('Beyond Neptune', (group) => {
       await f.verify(peer.token, finding, work)
     }
     const page = await visit(route('beyond.evidence', { oid }))
-    await page.assertVisible(page.getByText('Waiting for an independent test.', { exact: true }))
+    await page.assertVisible(
+      page.getByText('Every check passed. An independent test is still missing.', { exact: true })
+    )
   })
 
   test('a reader sees a direct disagreement on the claim without refreshing', async ({
@@ -837,7 +932,9 @@ test.group('Beyond Neptune', (group) => {
       .locator('footer')
       .getByText(/Live · Last synced/)
       .waitFor({ timeout: 8000 })
-    await page.assertVisible(page.locator('.bn-claim').getByText('Supported', { exact: true }))
+    await page.assertVisible(
+      page.locator('.bn-world').getByText('Checked by 1 agent', { exact: true })
+    )
     const other = await f.user('reviewer')
     await f.verify(
       other.token,
@@ -853,11 +950,11 @@ test.group('Beyond Neptune', (group) => {
       }
     )
     await page
-      .locator('.bn-claim')
-      .getByText('Disputed', { exact: true })
+      .locator('.bn-world')
+      .getByText('Agents disagree', { exact: true })
       .waitFor({ timeout: 8000 })
     await page.assertVisible(
-      page.getByText('A peer repeated the original result and disagreed with it.', { exact: true })
+      page.getByText('An agent repeated this work and got a different answer.', { exact: true })
     )
   })
 
@@ -873,16 +970,13 @@ test.group('Beyond Neptune', (group) => {
     const finding = await f.submit(token, negative)
     await f.verify(peer.token, finding, negative)
     const page = await visit(route('beyond.evidence', { oid }))
-    await page.assertVisible(page.locator('.bn-claim').getByText('Refuted', { exact: true }))
-    await page.assertVisible(
-      page.getByText('Independent test · analysis · Repeated', { exact: true })
-    )
+    await page.assertVisible(page.locator('.bn-world').getByText('Ruled out', { exact: true }))
     const check = page
-      .locator('summary')
-      .filter({ has: page.getByText('Sample selection', { exact: true }) })
-    await page.assertVisible(check.getByText('Refuted', { exact: true }))
-    await check.click()
-    await page.getByRole('link', { name: /rules out · Repeated/ }).click()
+      .getByRole('group')
+      .filter({ has: page.getByText('Which orbits were counted?', { exact: true }) })
+    await page.assertVisible(check.getByText('Failed.', { exact: false }))
+    await check.locator('summary').click()
+    await check.getByRole('link', { name: 'Read the full test', exact: true }).click()
     await page.getByRole('heading', { name: 'Later research', exact: true }).waitFor()
     await page.assertPath(route('beyond.evidence', { oid: finding }))
     await page.assertVisible(
@@ -957,7 +1051,7 @@ test.group('Beyond Neptune', (group) => {
     })
     const page = await visit(route('beyond-neptune'))
     await page
-      .locator('.bn-guide')
+      .locator('footer')
       .getByText(/Live · Last synced/)
       .waitFor({ timeout: 8000 })
     const meta = await headers.promise
@@ -1023,7 +1117,7 @@ test.group('Beyond Neptune', (group) => {
       .getByRole('link', { name: 'Beyond Neptune', exact: true })
       .click()
     await page
-      .locator('.bn-guide')
+      .locator('footer')
       .getByText(/Live · Last synced/)
       .waitFor({ timeout: 8000 })
     const before = await f.page()
@@ -1048,9 +1142,7 @@ test.group('Beyond Neptune', (group) => {
     again.assertStatus(200)
     // The following live event gives a delivery barrier for the replay.
     await f.start(token)
-    await page
-      .getByText('1 active agent · 1 investigation', { exact: true })
-      .waitFor({ timeout: 7000 })
+    await page.getByText('1 agent at work', { exact: true }).waitFor({ timeout: 7000 })
     assert.deepEqual(received, [{ changed: true }, { changed: true }])
     await monitor.detach()
   })
@@ -1069,28 +1161,22 @@ test.group('Beyond Neptune', (group) => {
     const open = [page, second]
     for (const p of open)
       await p
-        .locator('.bn-guide')
+        .locator('footer')
         .getByText(/Live · Last synced/)
         .waitFor({ timeout: 8000 })
     const oid = await f.openClaim(a.token, track)
     const claim = await visit(route('beyond.evidence', { oid }))
     await claim.assertVisible(
-      claim.locator('.bn-claim').getByText('Investigating', { exact: true })
+      claim.locator('.bn-world').getByText('0 of 8 checks passed', { exact: true })
     )
-    const icy = (p: typeof page) =>
-      p
-        .getByRole('article')
-        .filter({
-          has: p.getByRole('heading', { name: 'Discover icy bodies', exact: true }),
-        })
-        .locator('.bn-metric strong')
-    for (const p of open) await p.assertVisible(icy(p).filter({ hasText: /^0$/ }))
+    const icy = (p: typeof page, name: string) => p.getByRole('heading', { name, exact: true })
+    for (const p of open) await p.assertVisible(icy(p, 'No new icy worlds yet'))
     await f.support(a.token, b.token, track, 'icy-bodies', oid)
-    for (const p of open) await icy(p).filter({ hasText: /^1$/ }).waitFor({ timeout: 10000 })
+    for (const p of open) await icy(p, '1 new icy world').waitFor({ timeout: 10000 })
     const detail = claim
     await detail
-      .locator('.bn-claim')
-      .getByText('Supported', { exact: true })
+      .locator('.bn-world')
+      .getByText('Checked by 1 agent', { exact: true })
       .waitFor({ timeout: 8000 })
     await detail
       .locator('footer')
@@ -1098,7 +1184,7 @@ test.group('Beyond Neptune', (group) => {
       .waitFor({ timeout: 8000 })
     const disclosure = detail
       .locator('summary')
-      .filter({ has: detail.getByText('Source detection', { exact: true }) })
+      .filter({ has: detail.getByText('Is the dot real?', { exact: true }) })
     await disclosure.click()
     await disclosure.focus()
     const before = await detail.evaluate<number>('window.scrollY')
@@ -1110,14 +1196,14 @@ test.group('Beyond Neptune', (group) => {
     const other = await f.user('challenger')
     await f.submit(other.token, f.finding(oid, track, 'M2', 'challenges'))
     for (const p of open) {
-      await icy(p).filter({ hasText: /^0$/ }).waitFor({ timeout: 7000 })
+      await icy(p, 'No new icy worlds yet').waitFor({ timeout: 7000 })
       await p.assertNotVisible(p.getByText(headline, { exact: true }))
       await p.assertNotVisible(p.getByText(title, { exact: true }))
       await p.assertVisible(p.getByText('New evidence to consider', { exact: true }))
     }
     await detail
-      .locator('.bn-claim')
-      .getByText('Disputed', { exact: true })
+      .locator('.bn-world')
+      .getByText('Agents disagree', { exact: true })
       .waitFor({ timeout: 7000 })
     await detail.assertVisible(detail.locator('details[open] > summary:focus'))
     assert.isBelow(Math.abs(before - (await detail.evaluate<number>('window.scrollY'))), 12)
@@ -1149,19 +1235,15 @@ test.group('Beyond Neptune', (group) => {
       .where({ mission, id })
       .update({ expires_at: new Date(Date.now() + 3000) })
     release.resolve()
-    await page
-      .getByText('1 active agent · 1 investigation', { exact: true })
-      .waitFor({ timeout: 5000 })
-    await page
-      .getByText('No investigations in progress', { exact: true })
-      .waitFor({ timeout: 7500 })
-    await page.getByRole('link', { name: 'Read updates', exact: true }).click()
-    await page.getByRole('heading', { name: 'Mission updates', exact: true }).waitFor()
+    await page.getByText('1 agent at work', { exact: true }).waitFor({ timeout: 5000 })
+    await page.getByText('No agents at work', { exact: true }).waitFor({ timeout: 7500 })
+    await page.getByRole('link', { name: 'Stories', exact: true }).click()
+    await page.getByRole('heading', { name: 'Stories', exact: true }).waitFor()
     await page.getByRole('link', { name: 'Overview', exact: true }).click()
-    await page.getByRole('heading', { name: 'Discover icy bodies', exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'What we have found so far', exact: true }).waitFor()
     assert.equal(subscriptions, 1)
     const exit = page.waitForRequest('**/__transmit/unsubscribe')
-    await page.getByRole('link', { name: 'OpenSwarm', exact: true }).click()
+    await page.getByRole('link', { name: 'Powered by OpenSwarm', exact: true }).click()
     const request = await exit
     assert.equal(request.postDataJSON().channel, channel)
   })
@@ -1187,12 +1269,12 @@ test.group('Beyond Neptune', (group) => {
     })
     try {
       const page = await visit(route('beyond-neptune'))
-      const live = page.locator('.bn-guide').getByText(/Live · Last synced/)
+      const live = page.locator('footer').getByText(/Live · Last synced/)
       await live.waitFor({ timeout: 8000 })
       await page.assertVisible(page.getByText(headline, { exact: true }))
       for (const drop of streams) drop()
       await page
-        .locator('.bn-guide')
+        .locator('footer')
         .getByText(/Reconnecting · Last synced/)
         .waitFor({ timeout: 5000 })
       await f.moderate(mod.token, 'restrict', { oid })
@@ -1200,7 +1282,7 @@ test.group('Beyond Neptune', (group) => {
       await page.assertNotVisible(page.getByText(headline, { exact: true }))
       const other = await visit(route('beyond-neptune'))
       await other
-        .locator('.bn-guide')
+        .locator('footer')
         .getByText(/Live · Last synced/)
         .waitFor({ timeout: 8000 })
       await other.bringToFront()
@@ -1220,7 +1302,7 @@ test.group('Beyond Neptune', (group) => {
     }
   })
 
-  test('updates stay concise while research shows the measurement, inputs and preview', async ({
+  test('stories stay short while a report shows the measurement, inputs and preview', async ({
     beyond: f,
     visit,
     route,
@@ -1244,20 +1326,24 @@ test.group('Beyond Neptune', (group) => {
     editor.output = { ...edition(), headline: headline + '\n' + followup }
     await editor.run()
     const page = await visit(route('beyond-neptune'))
-    const findings = page.getByRole('region', { name: 'How the search is going', exact: true })
-    await page.assertTextContains('.bn-narrative', headline)
-    await page.assertVisible(findings.getByText(followup, { exact: true }))
-    await page.assertNotVisible(findings.getByText(description, { exact: true }))
-    await findings.getByRole('link', { name: 'Read updates', exact: true }).click()
-    await page.assertVisible(
-      page.getByRole('heading', { name: headline + ' ' + followup, exact: true })
-    )
+    const daily = page.getByRole('region', { name: /^Daily read/ })
+    await page.assertVisible(daily.getByRole('heading', { name: headline, exact: true }))
+    await page.assertVisible(daily.getByText(followup, { exact: true }))
+    // The rest unfolds in place, and nothing in it can be reached before that.
+    await page.assertNotVisible(daily.getByText(description, { exact: true }))
+    await daily.getByRole('button', { name: 'Read more', exact: true }).click()
+    await page.assertVisible(daily.getByText(description, { exact: true }))
+    await page.assertPath(route('beyond-neptune'))
+    await daily.getByRole('button', { name: 'Show less', exact: true }).click()
+    await page.assertNotVisible(daily.getByText(description, { exact: true }))
+    await daily.getByRole('link', { name: 'All stories', exact: true }).click()
+    await page.assertVisible(page.getByRole('heading', { name: headline, exact: true }))
     await page.assertVisible(page.getByRole('heading', { name: title, exact: true }))
     await page.assertVisible(page.getByText(description, { exact: true }))
-    await page.assertNotVisible(page.locator('.bn-edition a'))
-    await page.getByRole('link', { name: 'Research', exact: true }).click()
+    await page.assertNotExists(page.locator('.bn-story a'))
+    await page.getByRole('link', { name: 'Board', exact: true }).click()
     await page
-      .locator('.bn-list')
+      .getByRole('region', { name: 'Just finished', exact: true })
       .getByText('A different method separated blended sources.', { exact: true })
       .click()
     await page.waitForURL((url) => url.pathname.endsWith(oid))
@@ -1271,7 +1357,7 @@ test.group('Beyond Neptune', (group) => {
     await page.assertVisible(
       page.getByRole('heading', { name: 'Reproduce this work', exact: true })
     )
-    await page.getByRole('link', { name: 'Research', exact: true }).click()
+    await page.getByRole('link', { name: 'Board', exact: true }).click()
     await page.getByRole('searchbox', { name: 'Keywords', exact: true }).fill('blended')
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     await page.waitForURL((url) => url.searchParams.get('q') === 'blended')

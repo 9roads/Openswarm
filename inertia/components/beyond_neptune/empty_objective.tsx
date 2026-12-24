@@ -1,7 +1,6 @@
 import { ChevronDown } from 'lucide-react'
 import Belt from './belt'
 import Diagram from './diagram'
-import { names } from './objective_nav'
 import { blue } from './orbit_style'
 import type { Catalogue } from './types'
 
@@ -31,18 +30,17 @@ const copy = {
 
 export default function EmptyObjective({
   objective,
-  planetStatus,
+  headline,
 }: {
   objective: NonNullable<Catalogue['objective']>
-  planetStatus: string
+  headline: string
 }) {
   const { intro, question, answer } = copy[objective]
   const planet = objective === 'planet-nine'
   return (
-    <div className="bn-feature bn-search">
+    <div className="bn-box bn-feature bn-search">
       <div>
-        <h1>{names[objective]}</h1>
-        <div className="bn-result">{planet ? planetStatus : 'No candidates yet'}</div>
+        <h1>{headline}</h1>
         <p>{intro}</p>
         <details>
           <summary>

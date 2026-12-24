@@ -222,7 +222,7 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
     const detail = await f.page('/research/' + second)
     assert.equal(detail.entry.details.status, 'Supported')
     const page = await f.page()
-    assert.equal(page.objectives[0].value, '1')
+    assert.equal(page.goals[0].found, 1)
   })
 
   test('a later identification keeps the recovery and retires the candidate and story', async ({
@@ -242,8 +242,8 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
       cleanup()
     }
     const first = await f.page()
-    assert.equal(first.overview, headline)
-    assert.equal(first.objectives[0].value, '1')
+    assert.equal(first.editions[0]?.headline, headline)
+    assert.equal(first.goals[0].found, 1)
     const match: Claim = {
       ...track,
       subject: 'Published designation',
@@ -252,8 +252,8 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
     }
     const found = await f.support(recovery.token, reviewer.token, match)
     const after = await f.page()
-    assert.equal(after.objectives[0].value, '0')
-    assert.notEqual(after.overview, headline)
+    assert.equal(after.goals[0].found, 0)
+    assert.notEqual(after.editions[0]?.headline, headline)
     assert.include(after.overview, '2 telescope images')
     const history = await f.page('/updates')
     assert.isEmpty(history.editions)
@@ -278,7 +278,7 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
     const unresolved = await f.page('/research/' + uncertain)
     assert.equal(unresolved.entry.details.status, 'Investigating')
     const before = await f.page()
-    assert.equal(before.objectives[1].value, '0')
+    assert.equal(before.goals[1].found, 0)
   })
 
   test('a supported primary with uncertain equilibrium counts as a dwarf candidate', async ({
@@ -289,8 +289,8 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
     const b = await f.user('peer')
     await f.support(a.token, b.token, dwarf, 'dwarf-planets')
     const after = await f.page()
-    assert.equal(after.objectives[1].value, '1')
-    assert.equal(after.objectives[0].value, '0')
+    assert.equal(after.goals[1].found, 1)
+    assert.equal(after.goals[0].found, 0)
   })
 
   test('an orbit diagram must contain one longitude per member of the sample', async ({
@@ -412,7 +412,7 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
       const page = await f.page('/research/' + oid)
       assert.equal(page.entry.details.status, 'Investigating')
       const home = await f.page()
-      assert.equal(home.objectives[1].value, '0')
+      assert.equal(home.goals[1].found, 0)
     })
 
   test('a repeated exclusion cannot count when {reason}')
@@ -440,8 +440,8 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
       const detail = await f.page('/research/' + oid)
       assert.equal(detail.entry.details.status, 'Investigating')
       const page = await f.page()
-      assert.equal(page.objectives[2].value, '0')
-      assert.isNull(page.objectives[2].caption)
+      assert.equal(page.goals[2].found, 0)
+      assert.include(page.goals[2].text, 'We are still looking.')
     })
 
   test('a surviving candidate blocks exclusion even when sensitivity is supported', async ({
@@ -456,7 +456,7 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
     assert.equal(stalled.entry.details.status, 'Investigating')
     await f.support(a.token, b.token, { ...limits, conclusion: 'sensitivity' }, 'planet-nine')
     const page = await f.page()
-    assert.equal(page.objectives[2].value, '0')
+    assert.equal(page.goals[2].found, 0)
     assert.include(page.overview, 'tested how easily Planet Nine could escape detection')
   })
 
@@ -475,12 +475,13 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
       await f.verify(peer.token, await f.submit(author.token, work), work)
     }
     const before = await f.page()
-    assert.include(before.objectives[2], { value: '1', caption: 'candidate' })
+    assert.equal(before.goals[2].found, 1)
     await db.transaction(async (trx) => {
       await new PlanetChecks(trx, 'planet_checks').execUp()
     })
     const upgraded = await f.page()
-    assert.include(upgraded.objectives[2], { value: '1', caption: 'under investigation' })
+    assert.equal(upgraded.goals[2].found, 0)
+    assert.include(upgraded.goals[2].text, 'still checking one lead')
     const { entry } = await f.page('/research/' + oid)
     assert.equal(entry.details.version, 2)
     assert.lengthOf(
@@ -494,7 +495,7 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
       await f.verify(peer.token, await f.submit(author.token, work), work)
     }
     const complete = await f.page()
-    assert.include(complete.objectives[2], { value: '1', caption: 'candidate' })
+    assert.equal(complete.goals[2].found, 1)
   }).timeout(30000)
 
   test('a mass study must cite the exact candidate and remains a separate assessment', async ({
@@ -544,7 +545,7 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
     const b = await f.user('peer')
     await f.support(a.token, b.token, pattern, 'planet-nine')
     const indirect = await f.page()
-    assert.equal(indirect.objectives[2].value, '0')
+    assert.equal(indirect.goals[2].found, 0)
     assert.include(indirect.overview, 'tested the orbits of distant objects')
     await f.submit(a.token, {
       scope: 'planet-nine',
@@ -553,11 +554,12 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
       observation: sky,
     })
     const open = await f.page()
-    assert.include(open.objectives[2], { value: '1', caption: 'under investigation' })
+    assert.equal(open.goals[2].found, 0)
+    assert.include(open.goals[2].text, 'still checking one lead')
     await f.support(a.token, b.token, distant, 'planet-nine')
     const compatible = await f.page()
-    assert.include(compatible.objectives[2], { value: '1', caption: 'candidate' })
-    assert.equal(compatible.objectives[0].value, '0')
+    assert.equal(compatible.goals[2].found, 1)
+    assert.equal(compatible.goals[0].found, 0)
   })
 
   test('two supported Planet Nine fits for one body count once and remain available', async ({
@@ -572,7 +574,7 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
     const second = { ...distant, subject: 'Second fit' }
     await f.support(observer.token, reviewer.token, second, 'planet-nine')
     const home = await f.page()
-    assert.include(home.objectives[2], { value: '1', caption: 'candidate' })
+    assert.equal(home.goals[2].found, 1)
     const sightings = await f.page('/discoveries?objective=planet-nine')
     assert.lengthOf(sightings.rows, 2)
   }).timeout(30000)
@@ -697,7 +699,7 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
       parameters: { ...track.parameters, match: 'unresolved' },
     })
     const incomplete = await f.page()
-    assert.equal(incomplete.objectives[0].value, '0')
+    assert.equal(incomplete.goals[0].found, 0)
     assert.notProperty(incomplete, 'unresolved')
     const updated = await f.submit(a.token, {
       kind: 'correction',
@@ -814,16 +816,16 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
       const { challenge } = await f.claimChallenge(target)
       const moderator = await f.user('moderator', true)
       const count = async () => {
-        const { objectives } = await f.page()
-        return objectives[0].value
+        const { goals } = await f.page()
+        return goals[0].found
       }
-      assert.equal(await count(), '1')
+      assert.equal(await count(), 1)
       const oid = await challenge()
-      assert.equal(await count(), '0')
+      assert.equal(await count(), 0)
       await f.moderate(moderator.token, 'restrict', { oid })
-      assert.equal(await count(), '1')
+      assert.equal(await count(), 1)
       await f.moderate(moderator.token, 'restore', { oid })
-      assert.equal(await count(), '0')
+      assert.equal(await count(), 0)
     })
 
   test('the contribution distinguishes dissent on the {target} from a disputed dependency')

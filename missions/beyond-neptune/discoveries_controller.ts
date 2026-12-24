@@ -10,7 +10,11 @@ export default class DiscoveriesController {
     const input = await request.validateUsing(beyondPageValidator)
     response.header('Cache-Control', 'no-store')
     // A submitted search can include blank filters to request all claims.
-    if (!Object.keys(request.qs()).length) return response.redirect().toRoute('beyond-neptune')
+    if (!Object.keys(request.qs()).length)
+      return inertia.render('missions/beyond-neptune/finds', {
+        data: async () =>
+          BeyondTransformer.transform(await journal.finds(mission)).useVariant('forFinds'),
+      })
     return inertia.render('missions/beyond-neptune/discoveries', {
       data: async () =>
         BeyondTransformer.transform(await journal.discoveries(mission, input)).useVariant(

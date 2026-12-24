@@ -87,12 +87,15 @@ test.group('Beyond Neptune journal', (group) => {
     const peer = await f.user('peer')
     const oid = await f.openClaim(author.token, pattern)
     const first = await f.page('/research/' + oid)
-    assert.equal(first.entry.details.reason, '2 checks still need evidence.')
+    assert.equal(first.entry.details.reason, '2 checks still need a test.')
     const work = f.finding(oid, pattern, 'H1')
     const source = await f.submit(author.token, work)
     await f.verify(peer.token, source, work)
     const updated = await f.page('/research/' + oid)
-    assert.equal(updated.entry.details.reason, 'Waiting for evidence on sample selection.')
+    assert.equal(
+      updated.entry.details.reason,
+      'One check still needs a test: which objects were counted.'
+    )
     assert.equal(updated.entry.findings[0].finding.label, 'Original prediction')
     const report = await f.page('/research/' + source)
     assert.equal(report.entry.finding.label, 'Original prediction')
@@ -354,7 +357,7 @@ test.group('Beyond Neptune journal', (group) => {
     const candidate = await f.support(author.token, peer.token, track, 'planet-nine')
     const pending = await f.openClaim(author.token, track)
     const home = await f.page()
-    assert.equal(home.objectives[0].value, '1')
+    assert.equal(home.goals[0].found, 1)
     const counted = await f.page('/discoveries?objective=icy-bodies')
     assert.equal(counted.objective, 'icy-bodies')
     assert.lengthOf(counted.rows, 1)
@@ -380,19 +383,19 @@ test.group('Beyond Neptune journal', (group) => {
         })
       )
     const page = await f.page('/discoveries?objective=icy-bodies')
-    assert.equal(page.totals.icy, '0')
+    assert.equal(page.goal.found, 0)
     assert.isEmpty(page.rows)
     assert.deepEqual(
       page.pending.map((row: { oid: string }) => row.oid),
       ids.reverse().slice(0, 3)
     )
     const archive = await f.page('/discoveries?scope=icy-bodies')
-    assert.isNull(archive.totals)
+    assert.isNull(archive.goal)
     assert.isEmpty(archive.pending)
     assert.isNull(archive.rows[0].graphic)
   })
 
-  test('the profile links only the same visible body across objectives', async ({
+  test('the page joins only the same visible body across objectives', async ({
     beyond: f,
     assert,
   }) => {
@@ -411,15 +414,12 @@ test.group('Beyond Neptune journal', (group) => {
     )
     const read = async () => {
       const page = await f.page('/research/' + oid)
-      return page.entry.details.assessments
+      return page.companion
     }
     const before = await read()
-    assert.deepEqual(
-      before.map((r: { oid: string }) => r.oid),
-      [size]
-    )
+    assert.equal(before.oid, size)
     await f.moderate(mod.token, 'restrict', { oid: size })
-    assert.isEmpty(await read())
+    assert.isNull(await read())
   }).timeout(30000)
 
   test('later surveys do not displace a sighting or add pages', async ({ beyond: f, assert }) => {
@@ -456,7 +456,8 @@ test.group('Beyond Neptune journal', (group) => {
       )
     await f.openClaim(token, survey, 'planet-nine')
     const home = await f.page()
-    assert.include(home.objectives[2], { value: '13', caption: 'under investigation' })
+    assert.equal(home.goals[2].found, 0)
+    assert.include(home.goals[2].text, 'still checking 13 leads')
     const first = await f.page('/discoveries?objective=planet-nine')
     const next = await f.page('/discoveries?objective=planet-nine&offset=12')
     assert.isTrue(first.more)

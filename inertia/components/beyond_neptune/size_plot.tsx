@@ -35,9 +35,9 @@ const Disk = memo(function ShadedDisk({ x, r, active }: { x: number; r: number; 
 export default function SizePlot({
   body,
   diameter,
-  uncertainty,
   measurement,
-}: Plot<'physical-characterization'>) {
+  bare,
+}: Plot<'physical-characterization'> & { bare?: boolean }) {
   if (!diameter) return null
   const objects = [
     { name: body, km: diameter, label: measurement },
@@ -71,12 +71,11 @@ export default function SizePlot({
           )
         })}
       </svg>
-      <figcaption>
-        <b>
-          {body} · {measurement} ({uncertainty})
-        </b>{' '}
-        · Diameters to scale, shapes illustrative
-      </figcaption>
+      {!bare && (
+        <figcaption>
+          <b>{body}</b> next to worlds we know. Sizes to scale, shapes illustrative.
+        </figcaption>
+      )}
     </figure>
   )
 }

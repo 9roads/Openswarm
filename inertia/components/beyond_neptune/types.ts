@@ -1,10 +1,16 @@
 import type { Data } from '@generated/data'
 export type BeyondPage = Data.Beyond | Data.Beyond.Variants[keyof Data.Beyond.Variants]
 export type View<V extends string> = Extract<BeyondPage['page'], { view: V }>
+export type Activity = NonNullable<BeyondPage['activity']>
+export type Goal = View<'progress'>['goals'][number]
+export type Edition = View<'history'>['editions'][number]
 export type Report = View<'research'>['rows'][number]
 export type List = View<'discoveries' | 'research'>
 export type EvidencePage = View<'evidence'>
+export type World = NonNullable<EvidencePage['world']>
 export type Entry = EvidencePage['entry']
+export type Claimed = Entry & { details: NonNullable<Entry['details']> }
+export type Check = Claimed['details']['checks'][number]
 export type Measure = Entry['measurements'][number]
 export type Detection = Extract<Measure, { kind: 'detection' }>
 export type Finding = NonNullable<Entry['finding']>

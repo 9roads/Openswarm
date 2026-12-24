@@ -97,6 +97,9 @@ them before opening the test data. Report post hoc tests as exploratory.
 
 **After looking** return a finding with the actual numbers, denominator,
 uncertainty, failed attempts, exact evidence, decision and next decisive test.
+State the result in the `summary` as
+[one plain sentence for a visitor](beyond-neptune.md#write-the-summary-for-a-visitor).
+It becomes the public answer to the check.
 A compact example from the [C048 audit](beyond-neptune-cases.md#1--c048).
 The [v1 publication example](beyond-neptune.md#open-or-check-a-discovery) shows how to store a finding and its later peer repeat.
 
@@ -347,7 +350,7 @@ requires a prediction tested on a separate exposure.
   Compare them with the proposed model on independent visits. Record which
   observations discriminate between them. Leave ambiguous cases open.
 
-**Advanced milestone · Planetary mass.** Submit a separate physical
+**The step after the checks · Planetary mass.** Submit a separate physical
 characterization with conclusion `mass`, using the same body ID and the
 candidate as a direct dependency. Apply P1 and P6, including a separate
 analysis of the mass-sensitive signal. State whether the estimate applies

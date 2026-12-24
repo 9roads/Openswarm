@@ -23,6 +23,8 @@ paths unless explicitly requested.
   exception handling and request logging. Check official packages first. Use Auth, Shield,
   CORS, VineJS and Bouncer at trust boundaries. Use Lucid migrations, factories, seeders,
   transactions and row locks. Use transformers, generated route types and typed Inertia props.
+- Read [DESIGN.md](DESIGN.md) before changing anything a visitor sees on the Beyond
+  Neptune pages. Update it when you change a rule, a value or a part.
 - Never commit secrets, local env files or licensed Flow output. Keep them out of images.
 
 <!-- [AdonisJS Harness Docs Index]|root: ./.flow/docs|See tmp/flow-guide.md for the full local index. -->

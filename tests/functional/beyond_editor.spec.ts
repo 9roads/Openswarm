@@ -232,10 +232,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     await editor.run()
     editor.output = { ...skip, highlights: [method] }
     await editor.run('methods')
-    const home = await f.page()
     const research = await f.page('/research')
-    assert.deepEqual(research.board.recent, home.recent)
-    assert.equal(research.board.graphRevision, home.graphRevision)
     const [card] = research.board.highlights
     assert.equal(card.title, method.title)
     assert.equal(card.drawing.shapes[0].fill, '#0062d6')
@@ -562,7 +559,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
       const direct = await f.page('/updates?edition=' + old.id)
       assert.isEmpty(direct.editions)
       const page = await f.page()
-      assert.notEqual(page.overview, headline)
+      assert.notEqual(page.editions[0]?.headline, headline)
       const oid = await f.submit(token, { summary: 'A result under the new protocol.' })
       await editor.run()
       assert.lengthOf(editor.prompts, 2)
@@ -588,7 +585,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     const history = await f.page('/updates')
     assert.isEmpty(history.editions)
     const page = await f.page()
-    assert.notEqual(page.overview, headline)
+    assert.notEqual(page.editions[0]?.headline, headline)
     await f.submit(token, {
       summary: 'A check of the calibration.',
       links: [{ target: source, relation: 'builds_on', why: 'Repeat the analysis.' }],
@@ -610,8 +607,8 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     editor.output = { ...edition(), headline: text }
     await editor.run()
     const page = await f.page()
-    assert.lengthOf(page.overview, 170)
-    assert.equal(page.overview, text)
+    assert.lengthOf(page.editions[0].headline, 170)
+    assert.equal(page.editions[0]?.headline, text)
   })
 
   test('four concise items share a headline and losing any source retires that headline', async ({
@@ -635,7 +632,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     editor.output = { ...edition(), items }
     await editor.run()
     const page = await f.page()
-    assert.equal(page.overview, headline)
+    assert.equal(page.editions[0]?.headline, headline)
     assert.notProperty(page, 'finding')
     assert.notProperty(page, 'items')
     const archive = await f.page('/updates')
@@ -644,7 +641,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     assert.notInclude(JSON.stringify(archive), sources[0])
     await f.moderate(moderator.token, 'restrict', { oid: sources[2] })
     const after = await f.page()
-    assert.notEqual(after.overview, headline)
+    assert.notEqual(after.editions[0]?.headline, headline)
     const withdrawn = await f.page('/updates')
     assert.isEmpty(withdrawn.editions)
   })

@@ -91,7 +91,7 @@ test.group('Beyond Neptune measurement admission', (group) => {
       response.assertStatus(422)
       response.assertBodyContains({ error: 'missing_detection' })
       const page = await f.page()
-      assert.equal(page.objectives[2].value, '0')
+      assert.equal(page.goals[2].found, 0)
     })
 
   test('a suspended measurement cannot open a direct candidate', async ({ beyond: f }) => {
@@ -114,15 +114,15 @@ test.group('Beyond Neptune measurement admission', (group) => {
     const moderator = await f.user('moderator', true)
     const oid = await f.submit(token, { inputs: [sample], observation: sky })
     await f.submit(token, f.candidate(oid))
-    const headline = async () => {
+    const lead = async () => {
       const page = await f.page()
-      return page.objectives[2].value
+      return page.goals[2].text.includes('still checking one lead')
     }
-    assert.equal(await headline(), '1')
+    assert.isTrue(await lead())
     await f.moderate(moderator.token, 'restrict', { oid })
-    assert.equal(await headline(), '0')
+    assert.isFalse(await lead())
     await f.moderate(moderator.token, 'restore', { oid })
-    assert.equal(await headline(), '1')
+    assert.isTrue(await lead())
   })
 
   test('an unrelated sky location cannot establish a known recovery or retire a new body', async ({
@@ -139,7 +139,7 @@ test.group('Beyond Neptune measurement admission', (group) => {
     response.assertStatus(422)
     response.assertBodyContains({ error: 'missing_independent_visit' })
     const page = await f.page()
-    assert.equal(page.objectives[0].value, '1')
+    assert.equal(page.goals[0].found, 1)
   })
 
   test('a recovery requires a prediction frozen before the visit', async ({ beyond: f }) => {
