@@ -55,7 +55,12 @@ See the [checklist protocol](neptune-checklist.md). The suggestion leaves the ch
 branch and base commit to you. You can omit `--key` to get a new key in the response.
 
 Refresh with `git swarm decide --key "$key" --json`. For another page, add
-`--offset` with the returned `next` value when it is non-null. The reader and mission
+`--offset` with the returned `next` value when it is non-null. Beyond Neptune also returns an independent
+`research.nextChecks` cursor. Pass it to `git swarm decide --key KEY --checks CURSOR --json`
+to page through open discoveries, including when `next` is null. The two controls
+can be combined. Keep the key to preserve the activity draw.
+
+The reader and mission
 event cursor determine which older questions appear. The rest remain reachable
 in time order. Relevance search uses full text and optional Gemini embeddings.
 The board shows each branch’s hypothesis alongside its findings while the

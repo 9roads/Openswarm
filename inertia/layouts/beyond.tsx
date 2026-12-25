@@ -32,7 +32,7 @@ function title(page: BeyondPage['page']) {
 }
 
 export default function BeyondLayout({ children, data }: InertiaProps<{ data: BeyondPage }>) {
-  const { researchEnabled, beyondDemo } = usePage<{ beyondDemo?: boolean }>().props
+  const { researchEnabled, beyondDemo } = usePage().props
   const { page } = data
   const live = useProgress(page.sync, beyondDemo)
   const home = page.view === 'progress'

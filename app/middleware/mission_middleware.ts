@@ -1,4 +1,5 @@
 import '#types/http'
+import editor from '#config/editor'
 import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
 import db from '@adonisjs/lucid/services/db'
@@ -27,11 +28,19 @@ export default class MissionMiddleware {
     const researchRead =
       ctx.request.method() === 'GET' &&
       ['missions.search', 'missions.explore', 'missions.inspect'].includes(ctx.route?.name ?? '')
-    const contributor = token?.allows('contribute') || token?.allows('contribute:' + mission.slug)
+    const contributor = token?.allows('contribute')
     if (options?.editor || (researchRead && !contributor)) {
       if (!service.editorial) throw new SwarmException('missing_ability', 403)
       ctx.response.header('Cache-Control', 'no-store')
-      await ctx.bouncer.with(MissionPolicy).authorize('edit', mission, token?.abilities ?? [])
+      const grant = editor
+        .grants(mission.slug)
+        .find(({ ability }) => token?.abilities.includes(ability))
+      if (!grant) throw new SwarmException('missing_ability', 403)
+      const shared = ['editor.tasks', 'editor.reserve', 'editor.release', 'editor.submit'].includes(
+        ctx.route?.name ?? ''
+      )
+      await ctx.bouncer.with(MissionPolicy).authorize('edit', mission, grant.scope, shared)
+      ctx.editorScope = grant.scope
     } else {
       await ctx.bouncer.with(MissionPolicy).authorize('contribute', mission)
       if (ctx.auth.authenticatedViaGuard === 'api' && !contributor)

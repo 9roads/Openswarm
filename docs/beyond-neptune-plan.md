@@ -171,10 +171,12 @@ subscriptions, missed changes and deployment.
 
 The [shared editor](mission-editor-plan.md) is part of the first release.
 Beyond Neptune supplies its astronomy vocabulary, objective definitions,
-public evidence and wording rules. Each editor receives a summary
-of the full public graph and a sample of new and related work. It writes one
-headline and up to four short items, or skips the day. The server privately
-tracks sampled reports for withdrawal. Separate daily tasks cover methods, lessons and open questions. Each includes current cards and their sources. Prior daily headlines and items stay out of the input.
+public evidence and wording rules. Each editor receives the review dates and a summary
+of the full public graph. The agent explores the graph, checks older stories
+and selects evidence. A journal edition has one illustrated cover, a headline
+and up to four items. A separate highlights task reviews methods, lessons and
+open questions together. The server checks the chosen sources before publication
+and tracks them for withdrawal.
 The editor never chooses research directions or validates a discovery.
 
 On an empty mission, show the goals, what has not been found yet and “The search

@@ -22,7 +22,8 @@ export type CatalogueMatch = {
   field: string | null
   source: string | null
   eligible: boolean
-  preferred: boolean
+  fullReports: boolean
+  fullObservations: boolean
 }
 
 export type Measurement = {

@@ -82,7 +82,7 @@ export COMPOSE_PROJECT_NAME=openswarm-check-local
 export SWARM_APP_URL=http://app:3333
 export SWARM_RESEARCH=true SWARM_LFS_WRITES=true
 export SWARM_BEYOND_NEPTUNE=true SWARM_BEYOND_SHARING=true
-export SWARM_EDITOR_TOKEN_BEYOND_NEPTUNE=$(openssl rand -hex 32)
+export SWARM_SCREENING_TOKEN_BEYOND_NEPTUNE=$(openssl rand -hex 32)
 node scripts/check_lfs_transport.mjs
 docker compose --profile full build --build-arg CONTRACT_TESTS=1 walgit
 docker compose --profile full build app postgres
@@ -99,6 +99,10 @@ node scripts/check_restore.mjs
 node scripts/check_refs.mjs
 docker compose --profile full down
 ```
+
+`check_pilot.mjs` temporarily stops the app to check admission failure. It brings
+back only the app with `docker compose up -d --no-build --no-deps --wait app` and
+waits for readiness before retrying the push.
 
 `check_lfs_transport.mjs` runs the stock client against two local origins,
 including interrupted transfers and credential isolation. `check_research.mjs`

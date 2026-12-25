@@ -202,7 +202,9 @@ export default class BeyondNeptuneService implements MissionService {
         prior.evidence !== target ||
         prior.finding.item !== finding.item ||
         other.owner === p.owner ||
-        !['challenges', 'rules-out'].includes(prior.finding.outcome)
+        !(finding.outcome === 'rules-out'
+          ? prior.finding.outcome === 'supports'
+          : ['challenges', 'rules-out'].includes(prior.finding.outcome))
       )
         throw new SwarmException('invalid_resolution', 422)
     }

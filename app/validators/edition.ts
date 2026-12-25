@@ -2,16 +2,24 @@ import SwarmException from '#exceptions/swarm_exception'
 import { tasks } from '../values/editorial.js'
 import { isDeepStrictEqual } from 'node:util'
 import vine from '@vinejs/vine'
-import { drawingLimits, drawingValidator } from '#validators/editor_drawing'
+import EditorDrawing from '../editorial/editor_drawing.js'
 import { secretPattern } from '#lib/protocol'
 
 const limits = { headline: 170, title: 56, description: 160, items: 4 }
 
 export const taskSlots: Record<(typeof tasks)[number], readonly string[]> = {
-  update: [],
-  methods: ['method1', 'method2', 'method3'],
-  lessons: ['lesson1', 'lesson2', 'lesson3'],
-  questions: ['question1', 'question2', 'question3'],
+  journal: [],
+  highlights: [
+    'method1',
+    'method2',
+    'method3',
+    'lesson1',
+    'lesson2',
+    'lesson3',
+    'question1',
+    'question2',
+    'question3',
+  ],
 }
 const slots = Object.values(taskSlots).flat()
 
@@ -21,7 +29,7 @@ const schema = vine.create({
     .array(
       vine.object({
         slot: vine.enum(slots),
-        svg: vine.string().minLength(1).maxLength(drawingLimits.bytes),
+        svg: vine.string().minLength(1).maxLength(EditorDrawing.cardLimits.bytes),
         title: line(limits.title),
         description: line(limits.description),
         sources: vine
@@ -31,9 +39,10 @@ const schema = vine.create({
           .distinct(),
       })
     )
-    .maxLength(3)
+    .maxLength(slots.length)
     .distinct('slot'),
   retire: vine.array(vine.enum(slots)).maxLength(slots.length).distinct(),
+  cover: vine.string().minLength(1).maxLength(EditorDrawing.coverLimits.bytes).nullable(),
   headline: line(limits.headline).nullable(),
   items: vine
     .array(
@@ -54,8 +63,12 @@ export const editionValidator = {
     return {
       type: 'object',
       additionalProperties: false,
-      required: ['headline', 'items', 'highlights', 'retire'],
+      required: ['cover', 'headline', 'items', 'highlights', 'retire'],
       properties: {
+        cover: {
+          type: allowed.length ? 'null' : ['string', 'null'],
+          maxLength: EditorDrawing.coverLimits.bytes,
+        },
         retire: {
           type: 'array',
           maxItems: allowed.length,
@@ -70,7 +83,7 @@ export const editionValidator = {
             required: ['slot', 'svg', 'title', 'description', 'sources'],
             properties: {
               slot: { type: 'string', enum: allowed.length ? allowed : slots },
-              svg: { type: 'string', maxLength: drawingLimits.bytes },
+              svg: { type: 'string', maxLength: EditorDrawing.cardLimits.bytes },
               title: { type: 'string', maxLength: limits.title },
               description: { type: 'string', maxLength: limits.description },
               sources: { type: 'array', minItems: 1, maxItems: 3, items: { type: 'string' } },
@@ -103,7 +116,8 @@ export const editionValidator = {
 
   async validate(raw: unknown) {
     const edition = await schema.validate(raw)
-    const { headline, items, highlights, retire } = edition
+    const { cover, ...content } = edition
+    const { headline, items, highlights, retire } = content
     const text = items.flatMap(({ title, description }) => [title, description])
     const parts = headline?.split('\n') ?? []
     if (parts.length > 2 || parts.some((part) => !part.trim() || part !== part.trim()))
@@ -127,11 +141,22 @@ export const editionValidator = {
       )
     )
       throw new SwarmException('invalid_edition_text', 422)
+    if (Boolean(headline) !== Boolean(cover))
+      throw new SwarmException('headline_requires_cover', 422)
+    let drawing = null
+    if (cover) {
+      try {
+        drawing = new EditorDrawing(cover).asCover()
+      } catch {
+        throw new SwarmException('invalid_illustration', 422, { slot: 'cover' })
+      }
+    }
     return {
-      ...edition,
+      ...content,
+      drawing,
       highlights: highlights.map(({ svg, ...card }) => {
         try {
-          return { ...card, drawing: drawingValidator.validate(svg) }
+          return { ...card, drawing: new EditorDrawing(svg).asCard() }
         } catch {
           throw new SwarmException('invalid_illustration', 422, { slot: card.slot })
         }

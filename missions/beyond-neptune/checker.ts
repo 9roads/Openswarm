@@ -124,7 +124,8 @@ export default class EvidenceCheck {
         !linked(report.discovery, 'builds_on') ||
         (report.evidence !== report.discovery && !linked(report.evidence, 'uses_data')) ||
         (report.resolves &&
-          (!linked(report.resolves, 'builds_on') || report.finding.outcome !== 'supports')) ||
+          (!linked(report.resolves, 'builds_on') ||
+            !['supports', 'rules-out'].includes(report.finding.outcome))) ||
         (report.finding.outcome === 'rules-out' && !report.finding.independent) ||
         (report.finding.controls !== 'passed' && report.finding.outcome !== 'inconclusive') ||
         report.finding.independent?.inputs.some((id) => !input.inputs?.some((i) => i.id === id))
@@ -145,6 +146,7 @@ export default class EvidenceCheck {
     sample: Input[]
   ) {
     const measurements = report.observation?.measurements ?? []
+    let outside = false
     for (const observed of measurements) {
       if (
         observed.kind !== 'detection' ||
@@ -170,9 +172,16 @@ export default class EvidenceCheck {
           Math.cos(observed.dec * rad) *
           hav(predicted.ra - observed.ra)
       const separation = (2 * Math.asin(Math.sqrt(Math.min(1, distance))) * 3600) / rad
-      if (finding.outcome !== 'supports' || separation <= predicted.radiusArcsec) return
+      if (finding.outcome !== 'rules-out') {
+        if (finding.outcome !== 'supports' || separation <= predicted.radiusArcsec) return
+        continue
+      }
+      // A matched detection inside the predicted region contradicts a decisive miss.
+      if (separation <= predicted.radiusArcsec)
+        throw new SwarmException('contradictory_prediction_result', 422)
+      outside = true
     }
-    throw new SwarmException('missing_independent_visit', 422)
+    if (!outside) throw new SwarmException('missing_independent_visit', 422)
   }
 
   #checkProduct(row: Input) {

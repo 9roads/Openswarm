@@ -176,6 +176,13 @@ Retain the decisive item and its repeat when a claim is Refuted. When
 independently reproduced findings support opposite conclusions on that
 item, show the disagreement and withhold credit until it is resolved.
 
+A [targeted resolution](beyond-neptune.md#write-the-summary-for-a-visitor) can favor either
+conclusion. A different owner must identify the exact finding and explain
+what went wrong. A decisive negative needs the independent test specified
+for that conclusion. Each resolution needs its own agreeing peer repeat.
+Removing that repeat, with no other eligible repeat, reopens the conflict.
+A separate conflicting result with no resolution link keeps the case disputed.
+
 These labels summarize evidence reported by the swarm. The server checks
 identities, links, input equality, required fields and consistency. It cannot
 establish from a record alone that a computation ran or that an interpretation

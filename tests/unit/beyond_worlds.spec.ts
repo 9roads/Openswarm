@@ -1,40 +1,7 @@
 import { test } from '@japa/runner'
-import positionTest from '#missions/beyond-neptune/position_test'
-import { checks, claims, listed } from '#missions/beyond-neptune/plain_language'
+import { compare } from '#tests/helpers/positions'
+import { checks, claims } from '#missions/beyond-neptune/plain_language'
 import { questions, standards } from '#missions/beyond-neptune/standards'
-import type { Evidence, Finding } from '#types/beyond_neptune'
-
-const visit = {
-  inputs: ['held'],
-  exposure: 'visit-2',
-  nativeTime: '59215.0',
-  durationSeconds: 90,
-  scale: 'UTC',
-  utcMidpoint: '2021-01-01T00:00:00Z',
-  observatory: 'A',
-  band: 'r',
-  method: 'Fit',
-  frame: 'ICRS',
-}
-const predicted = { ...visit, inputs: ['fit'], kind: 'prediction', model: 'Orbit', radiusArcsec: 4 }
-const detected = { ...visit, kind: 'detection', publishedSource: 'Table', sigmaArcsec: 0.2 }
-
-function compare(
-  from: { ra: number; dec: number },
-  to: { ra: number; dec: number },
-  { kind = 'prediction', changed = {} }: { kind?: string; changed?: object } = {}
-) {
-  return positionTest(
-    {
-      observation: { measurements: [{ ...predicted, sigmaArcsec: 2, ...from }] },
-    } as unknown as Evidence,
-    {
-      inputs: [{ id: 'held', exposure: 'visit-2', observatory: 'A' }],
-      observation: { measurements: [{ ...detected, ...to, ...changed }] },
-    } as unknown as Evidence,
-    { independent: { kind, inputs: ['held'] } } as Finding['finding']
-  )
-}
 
 test.group('A predicted position', () => {
   test('measures the miss to the {side} on the sky')
@@ -88,11 +55,5 @@ test.group('Plain language', () => {
         item
       )
     }
-  })
-
-  test('joins several topics into one phrase', ({ assert }) => {
-    assert.equal(listed(['its size']), 'its size')
-    assert.equal(listed(['its size', 'its spin']), 'its size and its spin')
-    assert.equal(listed(['its size', 'its spin', 'its orbit']), 'its size, its spin and its orbit')
   })
 })

@@ -1,9 +1,10 @@
+import CheckSelection from './check_selection.js'
 import BeyondReviewService from './beyond_review_service.js'
 import { digest } from '#lib/protocol'
 import db from '@adonisjs/lucid/services/db'
 import type { Published, Trx } from '#types/swarm'
 import type { ResearchProgress, Checklist } from '#types/discovery'
-import type { PublicClaim, BeyondTotals } from '#types/beyond_neptune'
+import type { PublicClaim, BeyondTotals, CheckSignals } from '#types/beyond_neptune'
 import type { Claim, Evidence, Finding, Repeat } from '#types/beyond_neptune'
 import { creditedMetrics, checklistVersions, standards } from './standards.js'
 import Exposure from './exposure.js'
@@ -197,37 +198,119 @@ export default class BeyondProgress extends BeyondReviewService {
     }
   }
 
-  async checklist(mission: string, pivot: string, offset: number): Promise<Checklist> {
-    // Two index ranges rotate the list without sorting every open claim.
-    const { rows }: { rows: PublicClaim[] } = await db.rawQuery(
-      `
-      SELECT * FROM (
-        (SELECT 0 AS part,* FROM beyond_claims WHERE mission=:mission
-          AND status IN ('Investigating','Disputed') AND oid>=:pivot ORDER BY oid LIMIT :take)
-        UNION ALL
-        (SELECT 1 AS part,* FROM beyond_claims WHERE mission=:mission
-          AND status IN ('Investigating','Disputed') AND oid<:pivot ORDER BY oid LIMIT :take)
-      ) ranges ORDER BY part,oid LIMIT 4 OFFSET :offset`,
-      { mission, pivot, take: offset + 4, offset }
+  // Scan two short ranges of the open-claim index. Aggregate attention only
+  // for that window, including verification attempts based on its findings.
+  async #suggestions(mission: string, pivot: string, owner?: number) {
+    const { rows }: { rows: (PublicClaim & { signals: CheckSignals })[] } = await db.rawQuery(
+      `WITH pool AS MATERIALIZED (
+        SELECT * FROM (
+          (SELECT 0 AS part,p.* FROM beyond_reports r
+           CROSS JOIN LATERAL (
+             SELECT * FROM beyond_claims WHERE mission=:mission AND oid=r.oid LIMIT 1
+           ) p WHERE r.mission=:mission AND r.category IS NOT NULL AND r.status IN ('Investigating','Disputed')
+             AND r.oid>=:pivot ORDER BY r.oid LIMIT :take)
+          UNION ALL
+          (SELECT 1 AS part,p.* FROM beyond_reports r
+           CROSS JOIN LATERAL (
+             SELECT * FROM beyond_claims WHERE mission=:mission AND oid=r.oid LIMIT 1
+           ) p WHERE r.mission=:mission AND r.category IS NOT NULL AND r.status IN ('Investigating','Disputed')
+             AND r.oid<:pivot ORDER BY r.oid LIMIT :take)
+        ) ranges ORDER BY part,oid LIMIT :take
+      ), live AS MATERIALIZED (
+        SELECT id,unnest(ARRAY[base,tip]) AS oid FROM attempts
+        WHERE mission=:mission AND outcome='active' AND task IS NULL AND expires_at>statement_timestamp()
+      ), matches AS MATERIALIZED (
+        -- Look up live endpoints by ID instead of enumerating each claim's history.
+        SELECT r.claim,a.oid,a.id FROM live a
+        CROSS JOIN LATERAL (
+          SELECT claim FROM beyond_reports WHERE mission=:mission AND oid=a.oid LIMIT 1
+        ) r JOIN pool p ON p.oid=r.claim
+      ), busy AS (
+        SELECT m.claim,count(DISTINCT m.id)::int AS active FROM matches m
+        CROSS JOIN LATERAL (
+          SELECT 1 FROM research_intents WHERE mission=:mission AND id=m.id LIMIT 1
+        ) eligible CROSS JOIN LATERAL (
+          SELECT 1 FROM beyond_public WHERE mission=:mission AND oid=m.oid LIMIT 1
+        ) visible GROUP BY m.claim
+      )
+      SELECT p.*,json_build_object(
+        'oid', p.oid,
+        'near', p.viable AND NOT p.blocked AND p.status='Investigating'
+          AND cardinality(p.passed)>=cardinality(p.requirements)-1,
+        'waiting', cardinality(p.waiting)>0,
+        'disputed', p.status='Disputed',
+        'active', coalesce(b.active,0),
+        'idleDays', greatest(0,extract(epoch FROM statement_timestamp()-coalesce(f.latest,p.created_at))/86400),
+        'fresh', coalesce(f.latest>statement_timestamp()-interval '2 days' AND NOT f.stalled,false),
+        'inconclusive', coalesce(f.stalled,false),
+        'familiar', coalesce(p.owner=:owner OR f.familiar,false)
+      ) AS signals
+      FROM pool p LEFT JOIN busy b ON b.claim=p.oid
+      CROSS JOIN LATERAL (
+        SELECT max(t.finding_at) AS latest, bool_or(t.owner=:owner) AS familiar,
+          (array_agg(t.outcome ORDER BY t.finding_at DESC,t.oid))[1]='inconclusive' AS stalled
+        FROM (
+          SELECT oid,owner,finding_at,outcome FROM beyond_findings
+          WHERE mission=:mission AND claim=p.oid ORDER BY finding_at DESC,oid LIMIT 4
+        ) t
+      ) f`,
+      { mission, pivot, owner: owner ?? null, take: CheckSelection.window }
     )
+    const lookup = new Map(rows.map((r) => [r.oid, r]))
+    const picks = new CheckSelection(pivot).select(rows.map((r) => r.signals))
+    return { rows: picks.map((r) => lookup.get(r.oid)!), available: rows.length }
+  }
+
+  async checklist(
+    mission: string,
+    pivot: string,
+    _offset: number,
+    owner?: number,
+    checks?: string
+  ): Promise<Checklist> {
+    const [after, ...excluded] = checks?.split('.') ?? []
+    const { rows, available } = checks
+      ? await this.#browse(mission, after, excluded)
+      : await this.#suggestions(mission, pivot, owner)
+    const openChecks = rows.map((r) => ({
+      source: r.oid,
+      scope: r.scope,
+      field: r.subject,
+      type: r.category,
+      conclusion: r.conclusion,
+      version: r.version,
+      status: r.status,
+      awaitingRepeat: r.waiting,
+      observationCount: r.exposures.length,
+      open: r.requirements.filter(
+        (key) => !r.passed.includes(key) && !r.conflicts.includes(key) && !r.refuted.includes(key)
+      ),
+      supported: r.passed.filter((id) => !r.conflicts.includes(id)),
+      disputed: r.conflicts,
+    }))
     return {
-      openChecks: rows.map((r) => ({
-        source: r.oid,
-        scope: r.scope,
-        field: r.subject,
-        type: r.category,
-        conclusion: r.conclusion,
-        version: r.version,
-        status: r.status,
-        awaitingRepeat: r.waiting,
-        observationCount: r.exposures.length,
-        open: r.requirements.filter(
-          (key) => !r.passed.includes(key) && !r.conflicts.includes(key) && !r.refuted.includes(key)
-        ),
-        supported: r.passed.filter((id) => !r.conflicts.includes(id)),
-        disputed: r.conflicts,
-      })),
+      openChecks,
+      // Board size limits can remove trailing rows. Seek from the last row
+      // actually sent, retaining only the out-of-order preview IDs.
+      get nextChecks() {
+        if (openChecks.length >= available) return null
+        return checks
+          ? [openChecks.at(-1)!.source, ...excluded].join('.')
+          : ['start', ...openChecks.map((c) => c.source)].join('.')
+      },
       rechecks: [],
     }
+  }
+
+  async #browse(mission: string, after: string, excluded: string[]) {
+    const rows: PublicClaim[] = await db
+      .from('beyond_claims')
+      .where('mission', mission)
+      .whereIn('status', ['Investigating', 'Disputed'])
+      .where('oid', '>', after === 'start' ? '' : after)
+      .whereNotIn('oid', excluded)
+      .orderBy('oid')
+      .limit(CheckSelection.size + 1)
+    return { rows: rows.slice(0, CheckSelection.size), available: rows.length }
   }
 }

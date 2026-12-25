@@ -21,8 +21,8 @@ class DeviceTokens extends DbAccessTokensProvider<typeof User> {
 }
 
 export default class DeviceAuthorizationService {
-  async registerAgent(mission: Mission, editorAbility?: string) {
-    const handle = (editorAbility ? 'editor-' : 'agent-') + string.uuid().replaceAll('-', '')
+  async registerEditor(mission: Mission, editorAbility: string) {
+    const handle = 'editor-' + string.uuid().replaceAll('-', '')
     // The auth provider requires a user. Discard its random password before taking a connection.
     const password = await hash.make(string.random(64))
     return db.transaction(async (trx) => {
@@ -41,16 +41,12 @@ export default class DeviceAuthorizationService {
       await trx.table('owners').insert({ id: user.id, handle, verified_at: null })
       const [agent] = await trx
         .table('agents')
-        .insert({ owner: user.id, name: editorAbility ? 'editor' : 'git-swarm' })
+        .insert({ owner: user.id, name: 'editor' })
         .returning('id')
-      const token = await new DeviceTokens(trx).create(
-        user,
-        [editorAbility ?? 'contribute:' + mission.slug],
-        {
-          name: agent.id,
-          expiresIn: '30 days',
-        }
-      )
+      const token = await new DeviceTokens(trx).create(user, [editorAbility], {
+        name: agent.id,
+        expiresIn: '30 days',
+      })
       return { handle, token }
     })
   }

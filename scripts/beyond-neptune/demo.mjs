@@ -17,7 +17,7 @@ if (!Number.isInteger(port) || port < 0 || port > 65535)
 const host = '127.0.0.1'
 const home = '/m/beyond-neptune'
 
-// The read-only demo cannot handle device logins. Target the pilot in the agent prompt.
+// The demo prompt targets the live pilot for downloads and device approval.
 const pilot =
   process.env.APP_URL ?? parseEnv(readFileSync(new URL('.env.example', root), 'utf8')).APP_URL
 
@@ -50,6 +50,7 @@ const ignitor = new Ignitor(root, { importer }).tap((app) => {
     await import('#start/env')
   })
   app.ready(async () => {
+    const { default: participant } = await import('#config/participant')
     const { default: MissionMiddleware } = await import('#middleware/mission_middleware')
     const { default: Journal } = await import('#missions/beyond-neptune/beyond_journal_service')
     const { default: data } = await import('./demo_data.mjs')
@@ -57,7 +58,10 @@ const ignitor = new Ignitor(root, { importer }).tap((app) => {
     app.container.swap(MissionMiddleware, () => ({
       async handle(ctx, next, options) {
         if (options?.slug !== 'beyond-neptune') return ctx.response.notFound()
-        ctx.inertia.share({ beyondDemo: true })
+        ctx.inertia.share({
+          beyondDemo: true,
+          swarmRelease: ctx.inertia.always(participant.release),
+        })
         return next()
       },
     }))

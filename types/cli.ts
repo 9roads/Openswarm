@@ -33,3 +33,11 @@ export type TransferStatus = {
   missing: string[]
 }
 export type Session = { id: string; url: string; offset?: number; uploaded?: boolean }
+
+export type WorkspaceRecord = Connection & {
+  root: string
+  repository: string
+  attempt?: string
+  metadata?: string
+  handoff?: string
+}

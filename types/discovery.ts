@@ -125,6 +125,7 @@ export type OpenChecks = {
   pending?: { finding: string; objection: string; scope: string }
 }
 export type Checklist = {
+  nextChecks?: string | null
   openChecks: OpenChecks[]
   rechecks: {
     discovery: string
@@ -157,7 +158,9 @@ export type Board = {
 }
 
 export type MissionPage = {
-  board: Board
+  board: Pick<Board, 'items' | 'next' | 'active' | 'cursor'> & {
+    exploration: ResearchBoard['exploration']
+  }
   selection: Details | null
   query: string
   links: number

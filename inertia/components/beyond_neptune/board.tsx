@@ -1,7 +1,7 @@
 import { Link } from '@adonisjs/inertia/react'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { goal, scopes } from './goals'
-import type { Activity, Report } from './types'
+import type { Activity, Report, Catalogue } from './types'
 
 const columns = {
   explore: { title: 'Explore', line: 'Looking through images for something new.' },
@@ -46,23 +46,22 @@ function Column({
 // messages are cards. The dots count everybody, however many there are.
 export default function Board({
   activity,
+  objective,
   finished,
   more,
 }: {
   activity: Activity
+  objective: Catalogue['objective']
   finished: Report[]
   more: boolean
 }) {
-  const [only, choose] = useState<string | null>(null)
   const [all, showAll] = useState(false)
   const limit = all ? Infinity : 8
-  const shows = (scope: string | null) => !only || scope === only
-  const results = finished.filter((r) => shows(r.scope))
   const messages = activity.phases.map((phase) => ({
     ...phase,
-    cards: activity.items.filter((i) => i.phase === phase.phase && shows(i.scope)),
+    cards: activity.items.filter((i) => i.phase === phase.phase),
   }))
-  const hidden = [results, ...messages.map((m) => m.cards)].some((list) => list.length > limit)
+  const hidden = [finished, ...messages.map((m) => m.cards)].some((list) => list.length > limit)
   return (
     <>
       <div className="bn-boardtop">
@@ -73,34 +72,40 @@ export default function Board({
           </p>
         </div>
         <div className="bn-only" role="group" aria-label="Show one goal">
-          <button type="button" aria-pressed={!only} onClick={() => choose(null)}>
+          <Link
+            route="beyond.research"
+            as="button"
+            type="button"
+            preserveScroll
+            preserveState
+            aria-pressed={!objective}
+          >
             All goals
-          </button>
+          </Link>
           {scopes.map((scope) => (
-            <button
+            <Link
               key={scope}
+              route="beyond.research"
+              qs={{ objective: scope }}
+              as="button"
+              preserveScroll
+              preserveState
               type="button"
-              aria-pressed={only === scope}
-              onClick={() => choose(scope)}
+              aria-pressed={objective === scope}
             >
               <Hue scope={scope} />
-            </button>
+            </Link>
           ))}
         </div>
       </div>
       <div className="bn-columns">
-        {messages.map(({ phase, goals, cards: found }) => {
-          const jobs = goals.filter((g) => shows(g.scope))
-          const total = jobs.reduce((sum, g) => sum + g.count, 0)
+        {messages.map(({ phase, count, goals, cards: found }) => {
+          const total = goals.reduce((sum, g) => sum + g.count, 0)
           const cards = found.slice(0, limit)
           return (
-            <Column
-              key={phase}
-              {...columns[phase]}
-              count={total.toLocaleString('en-US') + (activity.partial && total ? '+' : '')}
-            >
+            <Column key={phase} {...columns[phase]} count={count}>
               <div className="bn-dots" aria-hidden="true">
-                {jobs.flatMap((g) =>
+                {goals.flatMap((g) =>
                   Array.from({ length: g.count }, (_, i) => (
                     <i key={g.scope + '-' + i} style={{ background: goal(g.scope)?.hue }} />
                   ))
@@ -132,7 +137,7 @@ export default function Board({
         })}
         <Column title="Just finished" line="The newest results, whatever the answer was.">
           <ul>
-            {results.slice(0, limit).map((r) => (
+            {finished.slice(0, limit).map((r) => (
               <li key={r.oid} className="bn-card">
                 <p>
                   <Link route="beyond.evidence" routeParams={{ oid: r.oid }}>
@@ -147,9 +152,13 @@ export default function Board({
               </li>
             ))}
           </ul>
-          {!results.length && <p className="bn-quiet">Nothing finished yet.</p>}
-          {more && !hidden && !only && (
-            <Link route="beyond.research" qs={{ offset: finished.length }} className="bn-link">
+          {!finished.length && <p className="bn-quiet">Nothing finished yet.</p>}
+          {more && !hidden && (
+            <Link
+              route="beyond.research"
+              qs={{ scope: objective, offset: finished.length }}
+              className="bn-link"
+            >
               Older results
             </Link>
           )}

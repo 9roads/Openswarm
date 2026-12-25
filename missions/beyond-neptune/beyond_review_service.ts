@@ -166,7 +166,8 @@ export default class BeyondReviewService {
         WHERE f.mission=:mission
       ), active AS (
         SELECT f.* FROM findings f WHERE NOT EXISTS (
-          SELECT 1 FROM findings x WHERE x.resolves=f.oid AND x.outcome='supports'
+          SELECT 1 FROM findings x WHERE x.resolves=f.oid
+            AND (x.outcome='supports' OR (x.outcome='rules-out' AND x.independent))
             AND x.repeated AND NOT x.contested)
       ), checks AS (
         SELECT claim,item,

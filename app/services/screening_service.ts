@@ -275,12 +275,6 @@ export default class ScreeningService {
     })
   }
 
-  async reserved(m: Mission, id: string) {
-    return Boolean(
-      await db.from('screenings').where({ mission: m.slug, lease: id }).select('id').first()
-    )
-  }
-
   async decide(m: Mission, actor: Actor, lease: string, decision?: ScreeningDecision) {
     const mission = m.slug
     return db.transaction(async (trx) => {

@@ -9,12 +9,12 @@ import { editionValidator } from '#validators/edition'
 export default class EditorialSubmissionsController {
   @inject()
   async store(
-    { mission, actor, request, params }: HttpContext,
+    { mission, actor, editorScope, request, params }: HttpContext,
     editor: EditorialService,
     screening: ScreeningService,
     promotion: PromotionService
   ) {
-    if (await screening.reserved(mission, params.id)) {
+    if (editorScope === 'screening') {
       const decision = await request.validateUsing(decisionValidator)
       const result = await screening.decide(mission, actor, params.id, decision)
       if (result?.outcome === 'approved') await promotion.promote(mission, result.id)

@@ -1,3 +1,4 @@
+import EditorArt from './editor_art'
 import { Link } from '@adonisjs/inertia/react'
 import { ArrowRight, ChevronDown } from 'lucide-react'
 import type { View } from './types'
@@ -7,28 +8,7 @@ type Cards = NonNullable<View<'research'>['board']>['highlights']
 function Highlight({ card }: { card: Cards[number] }) {
   return (
     <article>
-      <svg
-        className="bn-sketch"
-        aria-hidden="true"
-        viewBox="0 0 180 120"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        {card.drawing.shapes.map((shape, i) => {
-          const style = {
-            stroke: shape.stroke,
-            fill: shape.fill,
-            strokeWidth: shape.strokeWidth,
-            opacity: shape.opacity,
-            strokeDasharray: shape.dash || undefined,
-          }
-          return shape.kind === 'circle' ? (
-            <circle key={i} cx={shape.cx} cy={shape.cy} r={shape.r} {...style} />
-          ) : (
-            <path key={i} d={shape.d} {...style} />
-          )
-        })}
-      </svg>
+      <EditorArt drawing={card.drawing} />
       <div>
         <h3>{card.title}</h3>
         <p>{card.description}</p>

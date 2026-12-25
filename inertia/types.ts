@@ -12,7 +12,8 @@ export type InertiaProps<T extends JSONDataTypes = {}> = PropsWithChildren<Data.
  */
 declare module '@inertiajs/core' {
   interface InertiaConfig {
-    sharedPageProps: Data.SharedProps
+    // The standalone, read-only Beyond Neptune demo shares this flag at boot.
+    sharedPageProps: Data.SharedProps & { beyondDemo?: boolean }
     flashDataType: Data.FlashMessages
   }
 }

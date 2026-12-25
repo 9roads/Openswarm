@@ -8,7 +8,7 @@ export default class MissionTransformer extends BaseTransformer<MissionPage> {
   toObject() {
     const { board, selection, query, offset, seed, slug } = this.resource
     return {
-      research: this.research(board.research),
+      research: this.research(board.exploration),
       slug,
       seed,
       query,
@@ -53,8 +53,7 @@ export default class MissionTransformer extends BaseTransformer<MissionPage> {
     }
   }
 
-  private research(research: MissionPage['board']['research']) {
-    const { exploration } = research
+  private research(exploration: MissionPage['board']['exploration']) {
     const { probability, baseProbability, sample, branches } = exploration
     const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 })
     const chance = probability === null ? null : percent.format(probability)

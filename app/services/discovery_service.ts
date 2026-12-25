@@ -3,7 +3,7 @@ import db from '@adonisjs/lucid/services/db'
 import PeerService from '#services/peer_service'
 import ResearchDiscoveryService from '#services/research_discovery_service'
 import SearchService from '#services/search_service'
-import { researchProjection, sources } from '../values/discovery_projection.js'
+import { researchProjection, sources, summaryProjection } from '../values/discovery_projection.js'
 import BoundPage from '#lib/bound_page'
 import type Mission from '#models/mission'
 import type { PageInput } from '#validators/discovery'
@@ -23,23 +23,40 @@ export default class DiscoveryService {
     return this.searchIndex.search(m, q, offset)
   }
 
-  async explore(m: Mission, offset = 0, reader = 'public', owner?: number): Promise<Board> {
+  async explore(
+    m: Mission,
+    offset = 0,
+    reader = 'public',
+    owner?: number,
+    checks?: string
+  ): Promise<Board> {
     const service = await m.service()
-    return this.research.board(m, service, offset, reader, owner)
+    return this.research.board(m, service, offset, reader, owner, checks)
   }
 
-  async inspect(m: Mission, oid: string, offset = 0, links = 0, files = 0): Promise<Details> {
+  async inspect(
+    m: Mission,
+    oid: string,
+    offset = 0,
+    links = 0,
+    files = 0,
+    replicated?: number
+  ): Promise<Details> {
     const mission = m.slug
+    // Reuse only the page's independent-check count. Visibility, hypothesis
+    // text, moderation and evaluation must still come from the detail read.
+    const projection = replicated === undefined ? researchProjection : summaryProjection
     const {
       rows: [row],
     } = await db.rawQuery(
-      `SELECT ${researchProjection},c.extension,
+      `SELECT ${projection},c.extension,
       e.dataset,e.checker,e.evidence,e.evidence_digest AS "evidenceDigest",e.input_digest AS "inputDigest"
       ${sources} AND c.oid=?`,
       [mission, oid]
     )
     if (!row) throw new SwarmException('unknown_contribution', 404)
     const { extension, ...summary } = row
+    if (replicated !== undefined) summary.replicated = replicated
     const incoming: Link[] = await db
       .from('edges as l')
       .join('contributions as c', (j) => j.on('l.mission', 'c.mission').on('l.source', 'c.oid'))
@@ -123,10 +140,13 @@ export default class DiscoveryService {
     { oid, q, offset = 0, links = 0, backlinks = 0, files = 0 }: PageInput,
     reader = 'public'
   ) {
-    const board = await this.explore(m, q ? 0 : offset, reader)
-    if (q) Object.assign(board, await this.search(m, q, offset))
-    const target = oid ?? board.items[0]?.oid
-    const selection = target ? await this.inspect(m, target, backlinks, links, files) : null
+    const matches = q ? await this.search(m, q, offset) : undefined
+    const board = await this.research.page(m, offset, reader, matches)
+    const item = oid ? board.items.find((entry) => entry.oid === oid) : board.items[0]
+    const target = oid ?? item?.oid
+    const selection = target
+      ? await this.inspect(m, target, backlinks, links, files, item?.replicated)
+      : null
     return {
       selection,
       board,

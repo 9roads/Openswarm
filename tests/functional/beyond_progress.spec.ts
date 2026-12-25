@@ -77,6 +77,21 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.deepEqual(ids(goals[2].rows), [sighting])
   })
 
+  test('Planet Nine counts only visible reports for that goal while searching', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const author = await f.user()
+    const mod = await f.user('moderator', true)
+    const oid = await f.submit(author.token, { scope: 'planet-nine' })
+    await f.submit(author.token, { scope: 'icy-bodies' })
+    const visible = await f.page()
+    assert.include(visible.goals[2].text, '1 investigation so far.')
+    await f.moderate(mod.token, 'restrict', { oid })
+    const restricted = await f.page()
+    assert.include(restricted.goals[2].text, '0 investigations so far.')
+  })
+
   test('the board counts every open investigation by activity and goal', async ({
     beyond: f,
     assert,
@@ -97,6 +112,9 @@ test.group('Beyond Neptune public progress', (group) => {
     ])
     assert.equal(build.count, '0')
     assert.equal(verify.count, '0')
+    const selected = await f.page('/research?objective=planet-nine')
+    assert.equal(selected.activity.phases[0].count, '3')
+    assert.lengthOf(selected.activity.items, 3)
     const home = await f.page()
     assert.lengthOf(home.activity.items, 8)
     const archive = await f.page('/research?scope=icy-bodies')
@@ -533,9 +551,12 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.lengthOf(editor.prompts, 1)
     const first = await f.page('/updates')
     assert.lengthOf(first.editions, 1)
+    const idle = await editor.run()
+    idle.assertStatus(409)
     await f.submit(token)
     await editor.due()
-    await editor.run()
+    const duplicate = await editor.run()
+    duplicate.assertBodyContains({ outcome: 'skipped' })
     assert.lengthOf(editor.prompts, 1)
     const row = await db.from('editor_state').where({ mission }).first()
     assert.isAbove(row.due_at.getTime() - Date.now(), 23.9 * 3600000)
@@ -682,7 +703,7 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.equal(both.editions[0]?.headline, headline)
     assert.deepEqual(await editor.inputs(combined.editions[0].id), [unaffected])
     const peer = await f.user('peer')
-    await f.verify(
+    const repeated = await f.verify(
       peer.token,
       oid,
       {},
@@ -702,6 +723,7 @@ test.group('Beyond Neptune public progress', (group) => {
     const correction = edition()
     correction.headline = 'A repeat disagrees with the first analysis'
     correction.items[0].description = 'The measurements differ after a second analysis.'
+    editor.sources = [repeated, oid]
     editor.output = correction
     await editor.run()
     const { facts } = JSON.parse(editor.prompts.at(-1)!)

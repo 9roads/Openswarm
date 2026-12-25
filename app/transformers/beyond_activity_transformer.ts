@@ -30,7 +30,6 @@ export default class BeyondActivityTransformer extends BaseTransformer<
           (agents === 1 ? ' agent' : ' agents')
         : 'No agents',
       idle: !investigations,
-      partial,
       phases: phases.map(({ phase, verb }) => {
         const goals = (scopes ?? []).filter((s) => s.activity === phase)
         const count = goals.reduce((sum, g) => sum + g.count, 0)

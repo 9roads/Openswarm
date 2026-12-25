@@ -9,7 +9,7 @@ import {
   account,
   publish,
   transfer,
-  registration,
+  editorSources,
   editorRegistration,
   editorReservation,
 } from '#start/limiter'
@@ -58,16 +58,19 @@ router
       .as('lfs_batch')
     router.post('/devices', [controllers.Devices, 'store'])
     router
-      .post('/missions/beyond-neptune/agents', [controllers.Agents, 'store'])
-      .use(registration)
-      .as('beyond.register')
-    router
       .post('/missions/:mission/editors', [controllers.Editors, 'store'])
       .use(editorRegistration)
       .as('editors.register')
     router
       .group(() => {
         router.get('/tasks', [controllers.EditorialTasks, 'index']).as('tasks')
+        router
+          .get('/reservations/:id/research', [controllers.EditorialResearch, 'index'])
+          .as('research')
+        router
+          .post('/reservations/:id/sources', [controllers.EditorialSources, 'store'])
+          .use(editorSources)
+          .as('sources')
         router
           .post('/reservations', [controllers.EditorialReservations, 'store'])
           .as('reserve')

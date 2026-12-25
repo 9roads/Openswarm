@@ -318,7 +318,8 @@ class Contract {
       assert.equal(unavailable.ok, false)
       assert.match(unavailable.report, /publication uncertain/)
     } finally {
-      compose('start', '--wait', 'app')
+      // Older Compose versions support --wait on up only. Leave storage running.
+      compose('up', '-d', '--no-build', '--no-deps', '--wait', 'app')
     }
     const before = git(this.path, ['ls-remote', url])
     for (const tip of rejected) assert.ok(!before.includes(tip), 'A rejected ref escaped')
@@ -666,11 +667,21 @@ try {
   )
   show('Oversized local experiment preserved, only the replacement was authorized')
   const contract = new Contract(dana, checker.path, root.seed, tipB)
+  let checked = false
   try {
     await contract.check()
+    checked = true
   } finally {
     for (const attempt of Object.values(contract.attempts ?? {})) {
-      await dana.request('/attempts/' + attempt.id + '/release', { generation: attempt.generation })
+      try {
+        await dana.request('/attempts/' + attempt.id + '/release', {
+          generation: attempt.generation,
+        })
+      } catch (error) {
+        if (checked) throw error
+        // A failed app restart can also make cleanup unreachable. Keep the original error.
+        console.warn('Could not release the contract attempt', attempt.id, error)
+      }
     }
   }
   for (const mission of ['tracklets', 'mosaic']) {

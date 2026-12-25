@@ -43,6 +43,18 @@ export type BeyondTotals = {
   orbitTests: number
 }
 export type Item = keyof typeof questions
+export type CheckSignals = {
+  oid: string
+  near: boolean
+  waiting: boolean
+  disputed: boolean
+  idleDays: number
+  fresh: boolean
+  inconclusive: boolean
+  active: number
+  familiar: boolean
+}
+
 export type PublicClaim = {
   oid: string
   claim: string

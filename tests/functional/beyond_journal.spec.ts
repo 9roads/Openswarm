@@ -201,6 +201,27 @@ test.group('Beyond Neptune journal', (group) => {
     })
   }).timeout(30000)
 
+  test('the Planet Nine overview labels counts above 10,000 as a lower bound', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const id = await f.graphHistory(10_001)
+    await db
+      .from('contributions')
+      .where('mission', mission)
+      .whereBetween('oid', [id(1), id(10_000)])
+      .update({ scope: 'planet-nine' })
+    const exact = await f.page()
+    assert.include(exact.goals[2].text, '. 10,000 investigations so far.')
+
+    await db
+      .from('contributions')
+      .where({ mission, oid: id(10_001) })
+      .update({ scope: 'planet-nine' })
+    const capped = await f.page()
+    assert.include(capped.goals[2].text, 'At least 10,000 investigations so far.')
+  }).timeout(30000)
+
   test('the galaxy excludes a restricted source and disappears at 500 public reports', async ({
     beyond: f,
     client,
@@ -358,6 +379,11 @@ test.group('Beyond Neptune journal', (group) => {
     const pending = await f.openClaim(author.token, track)
     const home = await f.page()
     assert.equal(home.goals[0].found, 1)
+    assert.deepEqual(
+      home.goals[0].plots.map((row: { oid: string }) => row.oid),
+      [candidate]
+    )
+    assert.isEmpty(home.goals[2].plots)
     const counted = await f.page('/discoveries?objective=icy-bodies')
     assert.equal(counted.objective, 'icy-bodies')
     assert.lengthOf(counted.rows, 1)
@@ -369,7 +395,40 @@ test.group('Beyond Neptune journal', (group) => {
     assert.isEmpty(filtered.rows)
   })
 
-  test('pending candidates are separate from totals and limited to the newest three', async ({
+  test('the overview plots only the newest usable dwarf diameter while Finds lists every credit', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const author = await f.user()
+    const peer = await f.user('peer')
+    const scout = await f.user('scout')
+    const oldest = await f.support(author.token, peer.token, dwarf, 'dwarf-planets')
+    const plotted = await f.support(
+      author.token,
+      peer.token,
+      { ...dwarf, parameters: { ...dwarf.parameters, body: 'two', property: 'Diameter' } },
+      'dwarf-planets'
+    )
+    const newest = await f.support(
+      scout.token,
+      peer.token,
+      { ...dwarf, parameters: { ...dwarf.parameters, body: 'three', unit: 'm' } },
+      'dwarf-planets'
+    )
+    const home = await f.page()
+    const finds = await f.page('/discoveries')
+    assert.equal(home.goals[1].found, 3)
+    assert.deepEqual(
+      home.goals[1].plots.map((row: { oid: string }) => row.oid),
+      [plotted]
+    )
+    assert.deepEqual(
+      finds.goals[1].rows.map((row: { oid: string }) => row.oid),
+      [newest, plotted, oldest]
+    )
+  })
+
+  test('only the Finds preview limits pending candidates to the newest three', async ({
     beyond: f,
     assert,
   }) => {
@@ -385,10 +444,17 @@ test.group('Beyond Neptune journal', (group) => {
     const page = await f.page('/discoveries?objective=icy-bodies')
     assert.equal(page.goal.found, 0)
     assert.isEmpty(page.rows)
+    const newest = ids.reverse()
+    const preview = await f.page('/discoveries')
+    assert.deepEqual(
+      preview.goals[0].pending.map((row: { oid: string }) => row.oid),
+      newest.slice(0, 3)
+    )
     assert.deepEqual(
       page.pending.map((row: { oid: string }) => row.oid),
-      ids.reverse().slice(0, 3)
+      newest
     )
+    assert.isFalse(page.morePending)
     const archive = await f.page('/discoveries?scope=icy-bodies')
     assert.isNull(archive.goal)
     assert.isEmpty(archive.pending)
@@ -445,6 +511,9 @@ test.group('Beyond Neptune journal', (group) => {
     assert,
   }) => {
     const { token } = await f.user()
+    const scout = await f.user('scout')
+    const peer = await f.user('peer')
+    const icy = await f.support(scout.token, peer.token, track)
     const newer = []
     for (let i = 0; i < 13; i++)
       newer.push(
@@ -456,8 +525,13 @@ test.group('Beyond Neptune journal', (group) => {
       )
     await f.openClaim(token, survey, 'planet-nine')
     const home = await f.page()
+    assert.equal(home.goals[0].plots[0].oid, icy)
     assert.equal(home.goals[2].found, 0)
     assert.include(home.goals[2].text, 'still checking 13 leads')
+    assert.deepEqual(
+      home.goals[2].plots.map((row: { oid: string }) => row.oid),
+      newer.slice(-12).reverse()
+    )
     const first = await f.page('/discoveries?objective=planet-nine')
     const next = await f.page('/discoveries?objective=planet-nine&offset=12')
     assert.isTrue(first.more)

@@ -59,7 +59,7 @@ export default function Objective({ data }: { data: Catalogue }) {
       </Link>
     </p>
   )
-  if (!data.offset && !data.rows.length && !pending.length) {
+  if (!data.offset && !data.pendingOffset && !data.rows.length && !pending.length) {
     return (
       <>
         <EmptyObjective objective={objective} headline={goal.headline} />
@@ -97,10 +97,15 @@ export default function Objective({ data }: { data: Catalogue }) {
         <p className="bn-empty">No more results on this page.</p>
       )}
       <Pages data={data} />
-      {!!pending.length && (
+      {(pending.length > 0 || data.pendingOffset > 0) && (
         <>
           <h2 className="bn-subhead">Still being checked</h2>
-          <Candidates rows={pending} />
+          {pending.length ? (
+            <Candidates rows={pending} />
+          ) : (
+            <p className="bn-empty">No more candidates on this page.</p>
+          )}
+          <Pages data={data} pending />
         </>
       )}
       {elsewhere}

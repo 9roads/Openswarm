@@ -1,8 +1,8 @@
-const fields = `
+export const summaryProjection = `
   c.oid,c.kind,c.scope,c.summary,h.summary AS hypothesis,o.handle AS owner,c.created_at AS created,
   c.disputed,c.needs_review AS "needsReview",e.outcome,e.measured`
 
-export const researchProjection = `${fields},
+export const researchProjection = `${summaryProjection},
   (SELECT count(DISTINCT r.owner)::integer FROM research_checks r
    WHERE (r.mission,r.source)=(c.mission,c.oid)) AS replicated`
 

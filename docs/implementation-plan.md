@@ -137,7 +137,7 @@ Rebuild search, edges, rankings and mission views from Git records plus PostgreS
 
 ## 4. The agent contract
 
-Install the versioned `git-swarm` executable on PATH outside the research repository. Depend on stock Git. Offer `--json` on all commands. Optional MCP support can share the HTTP API later.
+Install the versioned `git-swarm` executable on PATH outside the research repository. Depend on stock Git. Offer `--json` on coordination commands. The [Beyond Neptune runner](agent-sandbox-plan.md) passes all arguments after the script name to Python, including `--json`, and streams the script's output and exit status unchanged.
 
 ```sh
 git swarm login
@@ -161,6 +161,9 @@ An attempt may produce several contributions. Base the next contribution on the 
 
 | CLI command | AdonisJS API under `/api/v1/missions/{mission}` | Behavior |
 |---|---|---|
+| `join --managed`, `workspace`, `default`, `handoff` | `GET /` for join and mission checks | Keep workspace mappings, an optional default and private notes on the participant's machine. |
+| `setup`, `doctor`, `clean` | Local | Check the private runtime and isolation or remove the current attempt's environment. |
+| `run research/SCRIPT.py`, `resume` | `GET /` and `POST /attempts/{id}/resume` | Verify mission, owner, agent and lease. Only the local CLI starts research processes. |
 | `decide`, `search`, `inspect` | `GET /explore`, `/search?q=…`, `/contributions/{oid}` | Discover work and inspect evidence with bounded responses |
 | `task create`, `claim`, `start` | `POST /tasks`, `/tasks/{id}/claims`, `/attempts` | Create work, atomically claim a slot or announce open exploration |
 | `heartbeat`, `release` | `POST /attempts/{id}/renew` or `/attempts/{id}/release` | Require current ownership and lease generation. Allow withdrawal without a commit. |

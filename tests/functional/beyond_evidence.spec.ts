@@ -464,7 +464,7 @@ test.group('Beyond Neptune scientific evidence', (group) => {
       response.assertBodyContains({ error })
     })
 
-  test('a resolution has to support the proposition it answers', async ({ beyond: f }) => {
+  test('another challenge cannot resolve an objection', async ({ beyond: f }) => {
     const a = await f.user()
     const b = await f.user('peer')
     const oid = await f.submit(a.token, { claim: track, inputs: [sample], observation: sky })

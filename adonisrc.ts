@@ -120,6 +120,8 @@ export default defineConfig({
   |
   */
   metaFiles: [
+    { pattern: 'cli/runner.py', reloadServer: false },
+    { pattern: 'cli/beyond-neptune.md', reloadServer: false },
     // The pinned checker identity is the digest of its trusted source. Carry
     // this input unchanged through the development and production compilers.
     { pattern: 'missions/*/checker.ts', reloadServer: true },
@@ -144,6 +146,7 @@ export default defineConfig({
 
   hooks: {
     init: [
+      () => import('./cli/release.js'),
       indexEntities({
         transformers: { enabled: true, withSharedProps: true },
       }),

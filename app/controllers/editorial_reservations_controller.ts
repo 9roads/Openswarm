@@ -12,17 +12,17 @@ export default class EditorialReservationsController {
     private screening: ScreeningService
   ) {}
 
-  async store({ mission, actor, request, response }: HttpContext) {
+  async store({ mission, actor, editorScope, request, response }: HttpContext) {
     const { task } = await request.validateUsing(reservationValidator)
+    const required = task === 'screening' ? 'screening' : 'editorial'
+    if (editorScope !== required) throw new SwarmException('missing_ability', 403)
     if (task === 'screening') return response.created(await this.screening.reserve(mission, actor))
-    const priority = await this.screening.task(mission, actor)
-    if (priority && priority.status !== 'idle') throw new SwarmException('screening_first')
     const work = await this.editor.reserve(mission, actor, task)
     return work ? response.created(work) : response.noContent()
   }
 
-  async destroy({ mission, actor, params, response }: HttpContext) {
-    if (await this.screening.reserved(mission, params.id)) {
+  async destroy({ mission, actor, editorScope, params, response }: HttpContext) {
+    if (editorScope === 'screening') {
       await this.screening.decide(mission, actor, params.id)
       return response.noContent()
     }

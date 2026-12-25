@@ -1,19 +1,10 @@
 import { randomInt, randomUUID } from 'node:crypto'
-import {
-  existsSync,
-  linkSync,
-  writeFileSync,
-  unlinkSync,
-  mkdtempSync,
-  readdirSync,
-  renameSync,
-  rmdirSync,
-} from 'node:fs'
+import { existsSync, linkSync, writeFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { activities, digest } from '../lib/protocol.js'
 import type { ExplorationDecision } from '../types/protocol.js'
 import type { Board } from '../types/discovery.js'
-import { read } from './git.js'
+import Workspace, { read } from './workspace.js'
 import type { Client } from './client.js'
 
 export default class Investigation {
@@ -46,13 +37,13 @@ export default class Investigation {
 
   // Refresh the board on every read. Only the original draw and its inputs
   // are pinned to this investigation, even when two readers race.
-  async decide(key: string = randomUUID(), offset?: string) {
+  async decide(key: string = randomUUID(), offset?: string, checks?: string) {
     const file = this.#file(key)
-    if (offset !== undefined && !existsSync(file))
+    if ((offset !== undefined || checks !== undefined) && !existsSync(file))
       throw new Error('To read another page, pass the original --key from git swarm decide')
-    const board = await this.api.request<Board>(
-      this.mission + '/explore?offset=' + encodeURIComponent(offset ?? '0')
-    )
+    const query = new URLSearchParams({ offset: offset ?? '0' })
+    if (checks !== undefined) query.set('checks', checks)
+    const board = await this.api.request<Board>(this.mission + '/explore?' + query)
     if (!existsSync(file)) {
       const { probability, sample } = board.research.exploration
       const draw = probability === null ? null : randomInt(1000000) / 1000000
@@ -79,40 +70,6 @@ export default class Investigation {
     }
   }
 
-  // Claim the key before asking for the lease. A concurrent replay must
-  // never release an attempt another process is still checking out.
-  #checkout(key: string) {
-    const path = join(this.common, 'swarm-checkout-' + digest(key))
-    const token = process.pid + '-' + randomUUID()
-    const draft = mkdtempSync(path + '.')
-    writeFileSync(join(draft, token), '', { mode: 0o600 })
-    const clear = (dir: string, file: string) => {
-      // Only remove the unique marker we observed. If a new holder won
-      // the race, its nonempty directory cannot be replaced or removed.
-      try {
-        unlinkSync(join(dir, file))
-        rmdirSync(dir)
-      } catch {}
-    }
-    try {
-      if (existsSync(path)) {
-        const owner = readdirSync(path)[0]
-        if (owner && /^[1-9][0-9]*-[0-9a-f-]{36}$/.test(owner)) {
-          try {
-            process.kill(Number.parseInt(owner, 10), 0)
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === 'ESRCH') clear(path, owner)
-          }
-        }
-      }
-      renameSync(draft, path)
-    } catch {
-      clear(draft, token)
-      throw new Error('Investigation checkout in progress. Retry this start after it finishes.')
-    }
-    return () => clear(path, token)
-  }
-
   start({ key, activity, reason }: { key?: string; activity?: string; reason?: string }) {
     if (!key || !existsSync(this.#file(key)))
       throw new Error('Run git swarm decide first and pass its key with --key')
@@ -123,7 +80,9 @@ export default class Investigation {
       key,
       decision: { ...decision, reason },
       activity: activity ?? (this.#explore(decision) ? 'explore' : 'develop'),
-      unlock: this.#checkout(key),
+      // Claim the decision before asking for the lease. A concurrent replay
+      // must not release an attempt another process is still checking out.
+      unlock: Workspace.lockCheckout(join(this.common, 'swarm-checkout-' + digest(key))),
     }
   }
 }

@@ -14,7 +14,8 @@ import { pipeline } from 'node:stream/promises'
 import type { MissionInfo, ArtifactPointer } from '../lib/protocol.js'
 import { type Client, createTrustedUrl, RequestError } from './client.js'
 import type { Session, AttemptState } from '../types/cli.js'
-import { type Git, save, read } from './git.js'
+import type { Git } from './git.js'
+import { save, read } from './workspace.js'
 
 export class ArtifactClient {
   private async hash(path: string) {

@@ -33,7 +33,7 @@ export default async function checkBeyond({
     return response.json()
   }
   const editor = screening
-    ? (await post('/editors', process.env.SWARM_EDITOR_TOKEN_BEYOND_NEPTUNE, {})).token
+    ? (await post('/editors', process.env.SWARM_SCREENING_TOKEN_BEYOND_NEPTUNE, {})).token
     : null
   const approve = async (actor, dir, queued) => {
     if (!screening) return queued

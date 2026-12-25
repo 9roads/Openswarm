@@ -18,17 +18,61 @@ export default class ResearchDiscoveryService {
     service: MissionService,
     offset: number,
     reader: string,
-    owner?: number
+    owner?: number,
+    checks?: string
   ): Promise<Board> {
     const mission = m.slug
     const policy = service.research
-    const exploration = await this.#exploration(mission, policy.adaptive)
+    const { exploration, active, cursor } = await this.#overview(m, service)
     const progress = (await service.progress?.read(mission)) ?? {
       confirmed: null,
       candidates: null,
       objects: [],
     }
+    const { rows, pivot } = await this.#ranked(m, offset, reader)
+    const checklist = await service.checklist?.(mission, pivot, offset, owner, checks)
+    const meta = {
+      policy: 'research' as const,
+      // Keep the mission's cursor getter live while reducing the response to fit.
+      research: Object.assign(checklist ?? {}, policy, { progress, exploration }),
+      active,
+      cursor,
+    }
+    // Leave room for the first result even when both summaries are long.
+    const available = 12100 - (rows.length ? Buffer.byteLength(JSON.stringify(rows[0])) + 1 : 0)
+    // Optional rechecks yield space to outstanding questions and active work.
+    if (checklist && Buffer.byteLength(JSON.stringify(meta)) > available) checklist.rechecks.pop()
+    const openChecks = checklist?.openChecks
+    while (
+      openChecks &&
+      openChecks.length > 1 &&
+      Buffer.byteLength(JSON.stringify(meta)) > available
+    )
+      openChecks.pop()
+    while (meta.active.length && Buffer.byteLength(JSON.stringify(meta)) > available)
+      meta.active.pop()
+    return {
+      ...meta,
+      ...BoundPage.take(rows, offset, 12100 - Buffer.byteLength(JSON.stringify(meta))),
+    }
+  }
+
+  async page(m: Mission, offset: number, reader: string, matches?: Pick<Board, 'items' | 'next'>) {
+    const overview = await this.#overview(m, await m.service())
+    if (matches) return { ...overview, ...matches }
+
+    const { rows } = await this.#ranked(m, offset, reader)
+    return { ...overview, ...BoundPage.take(rows, offset, 12000) }
+  }
+
+  async #overview(m: Mission, service: MissionService) {
+    const exploration = await this.#exploration(m.slug, service.research.adaptive)
     const active = await this.peers.active(m, 0, 4)
+    return { exploration, active: active.items, cursor: String(m.nextSeq) }
+  }
+
+  async #ranked(m: Mission, offset: number, reader: string) {
+    const mission = m.slug
     // Rotate a bounded sample of older hypotheses alongside recent evidence.
     // The chronological tail still makes every other visible record reachable.
     const rotation = reader + ':' + m.nextSeq
@@ -107,30 +151,7 @@ export default class ResearchDiscoveryService {
         mission,
       ]
     )
-    const checklist = await service.checklist?.(mission, pivot, offset, owner)
-    const meta = {
-      policy: 'research' as const,
-      research: { ...policy, progress, exploration, ...checklist },
-      active: active.items,
-      cursor: String(m.nextSeq),
-    }
-    // Leave room for the first result even when both summaries are long.
-    const available = 12100 - (rows.length ? Buffer.byteLength(JSON.stringify(rows[0])) + 1 : 0)
-    // Optional rechecks yield space to outstanding questions and active work.
-    if (checklist && Buffer.byteLength(JSON.stringify(meta)) > available) checklist.rechecks.pop()
-    const openChecks = checklist?.openChecks
-    while (
-      openChecks &&
-      openChecks.length > 1 &&
-      Buffer.byteLength(JSON.stringify(meta)) > available
-    )
-      openChecks.pop()
-    while (meta.active.length && Buffer.byteLength(JSON.stringify(meta)) > available)
-      meta.active.pop()
-    return {
-      ...meta,
-      ...BoundPage.take(rows, offset, 12100 - Buffer.byteLength(JSON.stringify(meta))),
-    }
+    return { rows, pivot }
   }
 
   async #exploration(mission: string, adaptive: boolean) {

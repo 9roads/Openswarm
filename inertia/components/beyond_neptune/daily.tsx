@@ -1,6 +1,6 @@
 import { Link } from '@adonisjs/inertia/react'
 import Story from './story'
-import StoryArt from './story_art'
+import EditorArt from './editor_art'
 import type { Edition } from './types'
 
 export default function Daily({ editions: [today, ...earlier] }: { editions: Edition[] }) {
@@ -16,9 +16,9 @@ export default function Daily({ editions: [today, ...earlier] }: { editions: Edi
       <Story edition={today} key={today.id} folded />
       {!!earlier.length && (
         <div className="bn-earlier">
-          {earlier.map(({ id, date, headline }) => (
+          {earlier.map(({ id, date, headline, drawing }) => (
             <article key={id} className="bn-box">
-              <StoryArt id={id} />
+              <EditorArt cover drawing={drawing} />
               <div>
                 <p className="bn-date">{date}</p>
                 <h3>

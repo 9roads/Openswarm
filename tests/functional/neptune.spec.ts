@@ -10,6 +10,76 @@ test.group('Neptune survey', (group) => {
     return context.research.setup()
   })
 
+  test('search on the research tab keeps live work and exploration while selecting only matches', async ({
+    research: f,
+    client,
+    route,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const hypothesis = await f.propose(token)
+    const result = await f.contribute(token, root, { summary: 'Parallax separates sources.' })
+    await f.start(token, hypothesis)
+    const page = await client.get(route('neptune')).qs({ view: 'research' }).withInertia()
+    page.assertStatus(200)
+    const { data } = page.body().props
+    assert.lengthOf(data.items, 2)
+    assert.equal(data.active[0].tip, hypothesis)
+    assert.include(data.research.coverage, '1 recent Develop investigation')
+
+    const search = await client.get(route('neptune')).qs({ q: 'parallax' }).withInertia()
+    search.assertStatus(200)
+    const matches = search.body().props.data
+    assert.lengthOf(matches.items, 1)
+    assert.equal(matches.items[0].oid.raw, result)
+    assert.equal(matches.selection.oid.raw, result)
+    assert.deepEqual(matches.research, data.research)
+    assert.deepEqual(matches.active, data.active)
+    assert.equal(matches.cursor, data.cursor)
+  })
+
+  test('selected evidence and independent checks agree on and off the results page', async ({
+    research: f,
+    client,
+    route,
+    assert,
+  }) => {
+    const { source } = await f.setupConfirmedMatch()
+    const page = await client.get(route('neptune')).qs({ oid: source }).withInertia()
+    page.assertStatus(200)
+    const { data } = page.body().props
+    assert.include(
+      data.items.map((item: { oid: { raw: string } }) => item.oid.raw),
+      source
+    )
+    assert.equal(data.selection.replicationLabel, '1 independent replication')
+    assert.equal(data.selection.research.checks, '1 independent check')
+    assert.equal(data.selection.research.object, bright.id)
+
+    const search = await client
+      .get(route('neptune'))
+      .qs({ oid: source, q: 'unmatched' })
+      .withInertia()
+    search.assertStatus(200)
+    const results = search.body().props.data
+    assert.isEmpty(results.items)
+    assert.deepEqual(results.selection, data.selection)
+  })
+
+  test('the research tab refuses a hidden selection even with an explicit commit ID', async ({
+    research: f,
+    client,
+    route,
+  }) => {
+    const author = await f.user()
+    const source = await f.contribute(author.token, root)
+    const moderator = await f.user('moderator', true)
+    await f.moderate(moderator.token, 'restrict', { oid: source })
+    const hidden = await client.get(route('neptune')).qs({ oid: source }).withInertia()
+    hidden.assertStatus(404)
+    hidden.assertBodyContains({ error: 'unknown_contribution' })
+  })
+
   test('live activity counts devices separately from investigations and publishes no private IDs', async ({
     research: f,
     client,

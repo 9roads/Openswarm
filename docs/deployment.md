@@ -329,6 +329,13 @@ before registering a private deployment. Local use requires no cloud account.
 
 ### Beyond Neptune release gates
 
+- Build the [participant release](agent-sandbox-plan.md) from the root lockfile.
+  Serve the same versioned `/openswarm/` assets on every instance behind the public
+  HTTPS `APP_URL`. Check the prompt and both file digests from a clean participant
+  home, then verify device login, local isolation, cancellation and recovery.
+  Retain the previous assets during rollout. Set `SWARM_AGENT_SANDBOX=false` on
+  all instances and restart to pause new launches through the CLI. This preserves
+  worktrees and receipt access. It cannot stop a running local process.
 - Keep survey products at their source. Review provider permissions, rates,
   transfer limits and attribution for each adapter. Restrict sharing to
   redistributable slices. Keep `SWARM_BEYOND_SHARING` off until operators have
@@ -346,15 +353,17 @@ before registering a private deployment. Local use requires no cloud account.
 - Drain previous application instances before migrating editor reservations.
   The upgrade keeps the daily archive, expires pending server runs and changes
   the lease key. Rollback refuses to discard agent history once a task has run.
-- Enable [editor agents](mission-editor-plan.md) with a dedicated managed secret
-  for `SWARM_EDITOR_TOKEN_BEYOND_NEPTUNE`. Share it only with trusted editors.
-  Test rotation, expired leases, validation, corrections and withdrawal.
+- Enable [editor agents](mission-editor-plan.md) with separate managed secrets.
+  Give `SWARM_SCREENING_TOKEN_BEYOND_NEPTUNE` only to submission reviewers and
+  `SWARM_EDITORIAL_TOKEN_BEYOND_NEPTUNE` only to website editors. Replace the old
+  shared invitation and re-register agents on upgrade. Test independent rotation,
+  concurrent screening and editorial work, expired leases, corrections and withdrawal.
   Keep `SWARM_SCREENING_BEYOND_NEPTUNE=true` on all instances. Drain existing
   Git tickets and upgrade the CLI before accepting screened pushes. Confirm
   that an unreviewed submission stays out of Git and that an editor can publish
   it after the researcher disconnects. Check that the scheduler retries a
   failed publication and expires unreviewed work after seven days. Monitor
-  queue age and held publications. Keep editors polling between daily tasks.
+  queue age and held publications. Keep screening agents polling between daily tasks.
 - Back up the entire database, including moderation history, research receipts
   and the `editor_*` and `screenings` tables. Backups can contain private code
   and review reasons. Restore in isolation with editor access and scheduled

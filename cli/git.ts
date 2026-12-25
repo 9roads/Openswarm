@@ -5,7 +5,8 @@ import {
   mkdirSync,
   readFileSync,
   writeFileSync,
-  renameSync,
+  realpathSync,
+  appendFileSync,
   lstatSync,
   mkdtempSync,
   rmSync,
@@ -15,23 +16,8 @@ import { tmpdir } from 'node:os'
 import { limits, oidPattern, reference, secretPattern, type MissionInfo } from '../lib/protocol.js'
 import ResearchTree, { attributes, researchLimits } from '../lib/research_tree.js'
 import { apiOrigin, createTrustedUrl } from './client.js'
-
-import type { Attempt, AttemptState, Connection } from '../types/cli.js'
-
-class StateFile {
-  static save(path: string, value: unknown) {
-    const temp = path + '.' + randomUUID()
-    writeFileSync(temp, JSON.stringify(value) + '\n', { mode: 0o600, flag: 'wx' })
-    renameSync(temp, path)
-  }
-
-  static read<T>(path: string): T {
-    if (!existsSync(path) || !lstatSync(path).isFile())
-      throw new Error('Run this inside a joined repository or active worktree')
-    return JSON.parse(readFileSync(path, 'utf8'))
-  }
-}
-export const { read, save } = StateFile
+import type { Attempt, AttemptState, Connection, WorkspaceRecord } from '../types/cli.js'
+import Workspace, { read, save } from './workspace.js'
 
 export class Git {
   constructor(readonly cwd = process.cwd()) {}
@@ -114,12 +100,46 @@ export class Git {
     return c
   }
 
+  // Both the host registration and Git's independent records must agree.
+  workspace() {
+    const record = new Workspace(this.cwd).record
+    if (
+      !record ||
+      record.root !== this.root ||
+      record.root !== realpathSync(this.root) ||
+      this.common !== join(record.repository, '.git') ||
+      realpathSync(this.common) !== this.common
+    )
+      throw new Error('Use the registered workspace root')
+    const connection = this.connection()
+    if (
+      connection.api !== record.api ||
+      connection.slug !== record.slug ||
+      connection.seed !== record.seed ||
+      connection.url !== record.url ||
+      this.run(['config', '--local', '--get', 'remote.origin.url']).trim() !== record.url
+    )
+      throw new Error('Workspace mapping changed')
+    if (
+      record.attempt &&
+      (!lstatSync(join(this.root, '.git')).isFile() ||
+        this.path !== record.metadata ||
+        realpathSync(this.path) !== this.path ||
+        dirname(dirname(this.path)) !== join(this.common, 'worktrees') ||
+        read<AttemptState>(this.path).id !== record.attempt ||
+        this.run(['rev-parse', '--abbrev-ref', 'HEAD']).trim() !== 'HEAD')
+    )
+      throw new Error('Investigation worktree changed')
+    return record
+  }
+
   join(info: MissionInfo, dir: string, pseudonym?: string) {
     const url = createTrustedUrl(info.url)
     if (url.pathname !== '/' + info.repo + '.git') throw new Error('Unexpected repository path')
     if (existsSync(dir)) throw new Error('Destination already exists')
+    if (info.filePolicy) dir = new Workspace().checkDestination(resolve(dir))
     this.run(['init', '--template=', '-q', '-b', 'main', '--', dir])
-    const git = new Git(resolve(dir))
+    const git = new Git(realpathSync(dir))
     git.run(['config', '--local', 'user.name', pseudonym ?? 'Swarm researcher'])
     git.run(['config', '--local', 'user.email', 'anonymous@example.invalid'])
     git.run(['config', '--local', 'core.hooksPath', '/dev/null'])
@@ -134,17 +154,53 @@ export class Git {
       if (trusted !== attributes) throw new Error('Untrusted seed attributes')
       writeFileSync(join(git.cwd, '.gitattributes'), attributes, { flag: 'wx' })
     }
-    save(join(git.common, 'swarm-mission'), {
+    const connection = {
       api: apiOrigin,
       url: info.url,
       seed: info.seed,
       slug: info.slug,
-    })
+    }
+    save(join(git.common, 'swarm-mission'), connection)
+    if (info.filePolicy) {
+      mkdirSync(join(git.common, 'info'), { recursive: true })
+      appendFileSync(join(git.common, 'info', 'exclude'), '\n/scratch/\n__pycache__/\n')
+      git.installInstructions(info.slug)
+      new Workspace(git.cwd).register({ ...connection, root: git.cwd, repository: git.cwd })
+    }
     return {
       path: git.cwd,
       seed: info.seed,
       mission: info.slug,
       notice: 'Git author metadata is public. This workspace uses a pseudonym.',
+    }
+  }
+
+  // Git shares info/exclude between worktrees, but each root needs its own
+  // instructions from the verified CLI release, outside the research tree.
+  installInstructions(slug: string) {
+    if (slug !== 'beyond-neptune') return
+    const info = join(this.common, 'info')
+    const exclude = join(info, 'exclude')
+    const stat = lstatSync(exclude, { throwIfNoEntry: false })
+    if (!lstatSync(info).isDirectory() || (stat && (!stat.isFile() || stat.nlink !== 1)))
+      throw new Error('Unsafe Git exclude file')
+    const rules = stat ? readFileSync(exclude, 'utf8').split(/\r?\n/) : []
+    const files = {
+      'AGENTS.md': readFileSync(join(import.meta.dirname, 'beyond-neptune.md'), 'utf8'),
+      'CLAUDE.md': '@AGENTS.md\n',
+    }
+    const missing = Object.keys(files)
+      .map((name) => '/' + name)
+      .filter((rule) => !rules.includes(rule))
+    if (missing.length) appendFileSync(exclude, '\n' + missing.join('\n') + '\n')
+    for (const [name, content] of Object.entries(files)) {
+      const file = join(this.cwd, name)
+      const local = lstatSync(file, { throwIfNoEntry: false })
+      if (!local) writeFileSync(file, content, { flag: 'wx' })
+      else if (!local.isFile() || local.nlink !== 1 || readFileSync(file, 'utf8') !== content)
+        throw new Error(
+          `Conflicting instructions at ${file}. Review and move the file before retrying.`
+        )
     }
   }
 
@@ -197,7 +253,18 @@ export class Git {
 
   worktree(info: MissionInfo, attempt: Attempt, dir?: string) {
     if (attempt.outcome !== 'active') throw new Error('Attempt already closed')
-    const path = resolve(
+    const registered = info.filePolicy ? this.workspace() : undefined
+    const unlock = registered && new Workspace(this.cwd).lockAttempt(registered, attempt.id)
+    try {
+      return this.#checkout(info, attempt, dir, registered)
+    } finally {
+      unlock?.()
+    }
+  }
+
+  #checkout(info: MissionInfo, attempt: Attempt, dir?: string, registered?: WorkspaceRecord) {
+    if (registered) this.installInstructions(registered.slug)
+    let path = resolve(
       dir ?? join(dirname(this.root), basename(this.root) + '-' + attempt.id.slice(0, 8))
     )
     if (existsSync(path)) {
@@ -210,15 +277,34 @@ export class Git {
         current.root === path &&
         current.common === this.common &&
         existsSync(current.path) &&
-        read<AttemptState>(current.path).id === attempt.id
-      )
+        read<AttemptState>(current.path).id === attempt.id &&
+        (!registered || current.workspace().attempt === attempt.id)
+      ) {
+        if (registered) current.installInstructions(registered.slug)
         return { ...attempt, path }
+      }
       throw new Error('Worktree destination already exists')
+    }
+    if (registered) {
+      const workspace = new Workspace()
+      if (
+        workspace
+          .list()
+          .workspaces.some(
+            (w) =>
+              w.api === registered.api &&
+              w.slug === registered.slug &&
+              w.attempt === attempt.id &&
+              w.present
+          )
+      )
+        throw new Error('This investigation already has a worktree. Check git swarm workspace.')
+      path = workspace.checkDestination(path)
     }
     this.fetch(info, attempt.base)
     const files = attempt.base === info.seed ? {} : this.files(info, attempt.base)
     this.run(['worktree', 'add', '--detach', '--no-checkout', '--', path, attempt.base])
-    const git = new Git(path)
+    const git = new Git(realpathSync(path))
     if (info.filePolicy) {
       if (attempt.base === info.seed) files['.gitattributes'] = attributes
       git.materialize(info, attempt.base, files)
@@ -264,7 +350,20 @@ export class Git {
     }
     save(join(path, 'swarm.json'), draft)
     save(git.path, attempt)
-    return { ...attempt, path }
+    if (registered) {
+      const { api, slug, url, seed, repository } = registered
+      new Workspace(git.cwd).register({
+        api,
+        slug,
+        url,
+        seed,
+        repository,
+        root: git.cwd,
+        attempt: attempt.id,
+        metadata: git.path,
+      })
+    }
+    return { ...attempt, path: git.cwd }
   }
 
   materialize(info: MissionInfo, tip: string, files: Record<string, string>) {
@@ -282,13 +381,14 @@ export class Git {
       }
       writeFileSync(join(this.cwd, name), text, { flag: 'wx', mode: 0o644 })
     }
+    this.installInstructions(info.slug)
   }
 
   checkout(info: MissionInfo, tip: string, dir: string) {
     if (!info.filePolicy || tip === info.seed)
       throw new Error('Select a published research contribution')
-    const path = resolve(dir)
-    if (existsSync(path)) throw new Error('Destination already exists')
+    if (existsSync(dir)) throw new Error('Destination already exists')
+    const path = new Workspace().checkDestination(resolve(dir))
     this.fetch(info, tip)
     const files = this.files(info, tip)
     this.run(['worktree', 'add', '--detach', '--no-checkout', '--', path, tip])
@@ -307,6 +407,11 @@ export class Git {
       const match = /^(040000 tree|100644 blob) ([a-f0-9]{40})\t([^\0]+)$/.exec(line)
       if (!match) throw new Error('Only directories and non-executable regular files are supported')
       const [, mode, id, path] = match
+      if (
+        info.slug === 'beyond-neptune' &&
+        /(^|\/)(AGENTS(\.override)?|CLAUDE(\.local)?)\.md$/i.test(path)
+      )
+        throw new Error('Research cannot supply agent instructions')
       if (mode === '040000 tree') {
         directories.push(path)
         continue

@@ -1,3 +1,5 @@
+import { journalExamples } from '#missions/beyond-neptune/journal_examples'
+import EditorDrawing from '../../app/editorial/editor_drawing.js'
 import { demoDrawing } from './demo_drawings.mjs'
 import {
   distantChecks,
@@ -9,7 +11,7 @@ import {
 } from './demo_checks.mjs'
 import { cutout, near, shift, track } from './demo_sky.mjs'
 import { createHash } from 'node:crypto'
-import positionTest from '#missions/beyond-neptune/position_test'
+import PositionTest from '#missions/beyond-neptune/position_test'
 import { questions, standards } from '#missions/beyond-neptune/standards'
 // Stable, fictional Git IDs keep links shareable across demo restarts.
 const key = (id) => createHash('sha1').update(id).digest('hex')
@@ -675,7 +677,7 @@ function publish(claimed, item, row, { visit, target, result, peer } = {}) {
     dissent: false,
     others: 0,
     repeats,
-    position: positionTest(claimed.input, test.input, test.finding),
+    position: new PositionTest(claimed.input).compare(test.input, test.finding),
   })
 }
 primary.repeaters.M7 = [repeat.handle]
@@ -883,6 +885,7 @@ const card = (r) => ({ ...r, ...r.details, discovery: r.input.discovery })
 const editions = [
   {
     id: '00000000-0000-4000-8000-000000000003',
+    drawing: new EditorDrawing(journalExamples[0]).asCover(),
     published: limit.created_at,
     headline:
       'A test with simulated planets revealed blind spots in the winter images.\nA slow-moving world could still be hiding among the stars.',
@@ -905,6 +908,7 @@ const editions = [
   },
   {
     id: '00000000-0000-4000-8000-000000000002',
+    drawing: new EditorDrawing(journalExamples[1]).asCover(),
     published: large.created_at,
     headline:
       'A possible dwarf planet is taking shape.\nA second faint object has two possible paths.',
@@ -923,6 +927,7 @@ const editions = [
   },
   {
     id: '00000000-0000-4000-8000-000000000001',
+    drawing: new EditorDrawing(journalExamples[2]).asCover(),
     published: orbit.created_at,
     headline: 'Where telescopes looked may explain a curious pattern in distant orbits.',
     items: [
@@ -1005,16 +1010,17 @@ const scopes = Object.keys(jobs).flatMap((activity) =>
     count: work.filter((w) => w.activity === activity && w.scope === scope).length,
   }))
 )
-const doing = (activity) => work.filter((w) => w.activity === activity)
-function live(items) {
+function live(objective, board = false) {
+  const active = work.filter((w) => !objective || w.scope === objective)
+  const doing = (activity) => active.filter((w) => w.activity === activity)
   return {
-    agents: work.length,
-    investigations: work.length,
+    agents: active.length,
+    investigations: active.length,
     exploring: doing('explore').length,
     developing: doing('develop').length,
     verifying: doing('verify').length,
-    scopes,
-    items,
+    scopes: scopes.filter((s) => !objective || s.scope === objective),
+    items: board ? Object.keys(jobs).flatMap((a) => doing(a).slice(0, 25)) : active.slice(0, 8),
   }
 }
 function graphWindow(limit) {
@@ -1040,7 +1046,8 @@ const goals = [icy, dwarf, nine].map((scope) => ({ scope, rows: counted(scope).m
 const verification = claims.flatMap((r) => r.verification)
 const progress = {
   sync,
-  activity: live(work.slice(0, 8)),
+  activity: live(),
+  investigations: { count: sorted.filter((r) => r.scope === nine).length, capped: false },
   goals,
   view: 'progress',
   totals: {
@@ -1148,7 +1155,13 @@ const board = {
   ],
 }
 
-function list(view, { scope, kind, objective, type, q, offset = 0 }) {
+function list(
+  view,
+  { scope: filter, kind, objective: goal, type, q, offset = 0, pendingOffset = 0 }
+) {
+  const open = view === 'research' && !kind && !filter && !offset && !q
+  const objective = view === 'discoveries' ? goal : undefined
+  const scope = view === 'research' ? (filter ?? goal) : filter
   const focus = objective && !scope && !q && !type
   const rows = (view === 'research' ? sorted : claims).filter(
     (e) =>
@@ -1164,23 +1177,33 @@ function list(view, { scope, kind, objective, type, q, offset = 0 }) {
           .includes(q.trim().toLowerCase()))
   )
   const page = rows.slice(offset, offset + 12)
-  const open = view === 'research' && !kind && !scope && !offset && !q
   return {
     view,
     kind,
-    board: open ? board : null,
+    board: open
+      ? {
+          ...board,
+          objective: goal,
+          graphRevision: 'demo',
+          moreReports: true,
+          recent: overview.recent,
+          links: overview.links,
+        }
+      : null,
     sync,
     scope,
     objective,
     type,
     q,
     offset,
-    activity: open ? live(Object.keys(jobs).flatMap((a) => doing(a).slice(0, 25))) : null,
+    activity: open ? live(goal, true) : null,
     more: rows.length > offset + 12,
     hasResearch: Boolean(focus),
     totals: focus ? progress.totals : null,
     verification,
-    pending: focus && objective === icy && !offset ? [card(pending)] : [],
+    pending: focus && objective === icy && !pendingOffset ? [card(pending)] : [],
+    pendingOffset: focus && objective !== nine ? pendingOffset : 0,
+    morePending: false,
     rows: view === 'research' ? page : page.map(card),
   }
 }

@@ -496,6 +496,7 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
     }
     const complete = await f.page()
     assert.equal(complete.goals[2].found, 1)
+    assert.notInclude(complete.goals[2].text, 'investigation')
   }).timeout(30000)
 
   test('a mass study must cite the exact candidate and remains a separate assessment', async ({
@@ -781,6 +782,75 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
     const restoredCounts = await f.page()
     assert.equal(restoredCounts.numbers.ruledOut.raw, 1)
   })
+
+  test('a decisive negative can overturn the named supporting test after a repeat', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const a = await f.user()
+    const b = await f.user('peer')
+    const c = await f.user('challenger')
+    const d = await f.user('reviewer')
+    const mod = await f.user('moderator', true)
+    const oid = await f.support(a.token, b.token, track)
+    const original = await f.check(oid, 'M7')
+    const prior = original.outcome!.oid
+    const work = f.finding(oid, track, 'M7', 'rules-out')
+    work.metadata = { ...work.metadata, resolves: prior }
+    work.links!.push({
+      relation: 'builds_on',
+      target: prior,
+      why: 'Check the original prediction.',
+    })
+    const inside = await f.admit(await f.grantResearch(c.token, work))
+    inside.assertStatus(422)
+    inside.assertBodyContains({ error: 'contradictory_prediction_result' })
+    Object.assign(work.observation!.measurements[0], { ra: 43.01 })
+    const negative = await f.submit(c.token, work)
+    const read = async () => {
+      const page = await f.page('/research/' + oid)
+      return page.entry
+    }
+    const pending = await read()
+    assert.equal(pending.details.status, 'Disputed')
+    const repeatId = await f.verify(d.token, negative, work)
+    const final = await read()
+    assert.equal(final.details.status, 'Refuted')
+    const decisive = await f.check(oid, 'M7')
+    assert.equal(decisive.outcome?.oid, negative)
+    assert.isFalse(decisive.outcome?.position?.inside)
+    assert.includeMembers(
+      final.findings.map((row: { oid: string }) => row.oid),
+      [prior, negative]
+    )
+    const board = await f.board(b.token)
+    assert.isEmpty(board.research.openChecks)
+    assert.include(board.research.progress.objectives, { icyBodies: 0, ruledOut: 1 })
+    await f.moderate(mod.token, 'restrict', { oid: repeatId })
+    const reopened = await read()
+    assert.equal(reopened.details.status, 'Disputed')
+    await f.moderate(mod.token, 'restore', { oid: repeatId })
+    const restored = await read()
+    assert.equal(restored.details.status, 'Refuted')
+  })
+
+  test('a negative resolution cannot target {priorFinding}')
+    .with([
+      { priorFinding: 'support from the same owner', outcome: 'supports', sameOwner: true },
+      { priorFinding: 'another negative finding', outcome: 'rules-out', sameOwner: false },
+    ] as const)
+    .run(async ({ beyond: f }, { outcome, sameOwner }) => {
+      const a = await f.user()
+      const { token } = sameOwner ? a : await f.user('peer')
+      const oid = await f.openClaim(a.token, pattern)
+      const prior = await f.submit(a.token, f.finding(oid, pattern, 'H2', outcome))
+      const work = f.finding(oid, pattern, 'H2', 'rules-out')
+      work.metadata = { ...work.metadata, resolves: prior }
+      work.links!.push({ relation: 'builds_on', target: prior, why: 'Recheck the pattern.' })
+      const rejected = await f.admit(await f.grantResearch(token, work))
+      rejected.assertStatus(422)
+      rejected.assertBodyContains({ error: 'invalid_resolution' })
+    })
 
   test('opposite repeated findings dispute the same item instead of settling the claim', async ({
     beyond: f,

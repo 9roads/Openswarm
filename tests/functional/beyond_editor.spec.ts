@@ -1,3 +1,4 @@
+import { editorExamples } from '#missions/beyond-neptune/editor_examples'
 import { Secret } from '@adonisjs/core/helpers'
 import { test } from '@japa/runner'
 import db from '@adonisjs/lucid/services/db'
@@ -8,6 +9,7 @@ import TestEditor, {
   headline,
   skip,
   invitation,
+  screeningInvitation,
   reservations,
 } from '#tests/helpers/editor'
 
@@ -32,6 +34,20 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
 
   const queue = api + '/editor/tasks'
 
+  test('editor registration without JSON returns {status} for {slug}')
+    .with([
+      { slug: 'unknown', status: 404 },
+      { slug: mission, status: 422 },
+    ])
+    .run(async ({ client }, { slug, status }) => {
+      const response = await client
+        .post('/api/v1/missions/' + slug + '/editors')
+        .header('accept', 'application/json')
+        .bearerToken(invitation)
+        .form({ scope: 'editorial' })
+      response.assertStatus(status)
+    })
+
   test('only an enabled mission invitation issues editor credentials', async ({
     client,
     assert,
@@ -48,7 +64,11 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     const token = await editor.join()
     assert.notEqual(token, invitation)
     const rotated = 'rotated-'.repeat(6)
-    config.invites.set(mission, new Secret(rotated))
+    const reviewer = await editor.join('screening')
+    config.invites.get(mission)!.editorial = new Secret(rotated)
+    const unaffected = await f.request(queue, reviewer)
+    unaffected.assertStatus(200)
+    unaffected.assertBody({ tasks: [] })
     const previous = await f.request(queue, token)
     previous.assertStatus(403)
     const reused = await f.request(url, invitation, {})
@@ -58,6 +78,36 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     config.invites.clear()
     const disabled = await f.request(url, rotated, {})
     disabled.assertStatus(403)
+  })
+
+  test('the invitation determines the scope even if the caller asks for other tasks', async ({
+    beyond: f,
+    editor,
+  }) => {
+    const token = await editor.join('screening', {
+      scope: 'editorial',
+      tasks: ['journal', 'highlights'],
+    })
+    const denied = await f.request(reservations, token, { task: 'highlights' })
+    denied.assertStatus(403)
+  })
+
+  test('duplicate invitations fail closed and removing one scope leaves the other available', async ({
+    beyond: f,
+    editor,
+  }) => {
+    const editorial = await editor.join()
+    const secrets = config.invites.get(mission)!
+    secrets.screening = new Secret(invitation)
+    const ambiguous = await f.request(api + '/editors', invitation, {})
+    ambiguous.assertStatus(403)
+    const disabled = await f.request(queue, editorial)
+    disabled.assertStatus(403)
+    secrets.screening = undefined
+    const enabled = await f.request(queue, editorial)
+    enabled.assertStatus(200)
+    const unavailable = await f.request(api + '/editors', screeningInvitation, {})
+    unavailable.assertStatus(403)
   })
 
   test('editors can inspect research only in their mission, while researchers and moderators cannot edit', async ({
@@ -81,7 +131,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     for (const other of [author.token, mod.token]) {
       const denied = await f.request(queue, other)
       denied.assertStatus(403)
-      const reservation = await f.request(reservations, other, { task: 'update' })
+      const reservation = await f.request(reservations, other, { task: 'journal' })
       reservation.assertStatus(403)
     }
   })
@@ -99,7 +149,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     const author = await f.user()
     await f.submit(author.token)
     const results = await Promise.all(
-      tokens.map((token) => f.request(reservations, token, { task: 'update' }))
+      tokens.map((token) => f.request(reservations, token, { task: 'journal' }))
     )
     assert.sameMembers(
       results.map((r) => r.status()),
@@ -109,7 +159,8 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     const [owner, other] = [tokens[winner], tokens[1 - winner]]
     const { id, expiresAt, input, schema } = results[winner].body()
     assert.isAbove(Date.parse(expiresAt), Date.now() + 14 * 60000)
-    assert.lengthOf(input.facts, 1)
+    assert.notProperty(input, 'facts')
+    assert.isAtMost(Date.parse(input.from), Date.parse(input.until))
     assert.equal(schema.properties.headline.type[0], 'string')
     const visible = await f.request(queue, other)
     assert.notInclude(JSON.stringify(visible.body()), id)
@@ -122,7 +173,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     stolen.assertStatus(409)
     const released = await client.delete(path).bearerToken(owner)
     released.assertStatus(204)
-    const next = await f.request(reservations, other, { task: 'update' })
+    const next = await f.request(reservations, other, { task: 'journal' })
     next.assertStatus(201)
     assert.notEqual(next.body().id, id)
     const stale = await f.request(path + '/submissions', owner, edition())
@@ -131,6 +182,20 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     done.assertBodyContains({ outcome: 'skipped' })
     const archive = await f.page('/updates')
     assert.isEmpty(archive.editions)
+  })
+
+  test('a highlights reservation includes all six card examples', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    await f.submit(token)
+    const editorToken = await editor.join()
+    const cards = await f.request(reservations, editorToken, { task: 'highlights' })
+    cards.assertStatus(201)
+    const examples = editorExamples.filter((svg) => cards.body().instructions.includes(svg))
+    assert.lengthOf(examples, 6)
   })
 
   test('each task has its own schedule, scope and evidence even as the graph grows', async ({
@@ -145,42 +210,54 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     listed.assertHeader('cache-control', 'no-store')
     assert.sameMembers(
       listed.body().tasks.map((t: { task: string }) => t.task),
-      ['update', 'methods', 'lessons', 'questions']
+      ['journal', 'highlights']
     )
-    const [daily, methods, lessons, questions] = await Promise.all(
-      ['update', 'methods', 'lessons', 'questions'].map((task, i) =>
-        f.request(reservations, i % 2 ? b : a, { task })
-      )
-    )
-    for (const r of [daily, methods, lessons, questions]) r.assertStatus(201)
-    assert.deepEqual(methods.body().slots, ['method1', 'method2', 'method3'])
-    assert.include(methods.body().instructions, 'Featured methods')
+    const [daily, cards] = await Promise.all([
+      f.request(reservations, a, { task: 'journal' }),
+      f.request(reservations, b, { task: 'highlights' }),
+    ])
+    daily.assertStatus(201)
+    cards.assertStatus(201)
+    assert.lengthOf(cards.body().slots, 9)
+    assert.include(cards.body().instructions, 'Featured methods')
     const post = (id: string, token: string, body: object) =>
       f.request(reservations + '/' + id + '/submissions', token, body)
-    const invalid = await post(methods.body().id, b, edition())
+    const select = (id: string, token: string, oids: string[]) =>
+      f.request(reservations + '/' + id + '/sources', token, { oids })
+    const invalid = await post(cards.body().id, b, edition())
     invalid.assertStatus(422)
-    const mix = await post(questions.body().id, b, { ...skip, highlights: [method] })
-    mix.assertStatus(422)
+    const missing = await post(daily.body().id, a, edition())
+    missing.assertStatus(422)
     const added = await f.submit(author.token, { summary: 'Another independent run.' })
+    const wrongOwner = await select(daily.body().id, b, [first])
+    wrongOwner.assertStatus(409)
+    const tooNew = await select(daily.body().id, a, [added])
+    tooNew.assertStatus(422)
+    const chosen = await select(daily.body().id, a, [first])
+    chosen.assertStatus(200)
+    const sameSelection = await select(daily.body().id, a, [first])
+    sameSelection.assertStatus(200)
+    const anotherSelection = await select(daily.body().id, a, [added])
+    anotherSelection.assertBodyContains({ error: 'sources_already_selected' })
+    const cardsSelection = await select(cards.body().id, b, [first])
+    cardsSelection.assertStatus(200)
     const update = await post(daily.body().id, a, edition())
     update.assertStatus(200)
     assert.deepEqual(await editor.inputs(update.body().id), [first])
     const replay = await post(daily.body().id, a, edition())
     replay.assertStatus(409)
-    const featured = await post(methods.body().id, b, { ...skip, highlights: [method] })
-    featured.assertStatus(200)
-    const lesson = await post(lessons.body().id, a, {
+    const featured = await post(cards.body().id, b, {
       ...skip,
-      highlights: [{ ...method, slot: 'lesson1', title: 'Testing a new technique' }],
+      highlights: [
+        method,
+        { ...method, slot: 'lesson1', title: 'Testing a new technique' },
+        { ...method, slot: 'question1', title: 'Could we spot a fainter object?' },
+      ],
     })
-    lesson.assertStatus(200)
-    const retire = await post(questions.body().id, b, { ...skip, retire: ['method1'] })
-    retire.assertStatus(422)
-    const skipped = await post(questions.body().id, b, skip)
-    skipped.assertStatus(200)
+    featured.assertStatus(200)
     const research = await f.page('/research')
     const history = await f.page('/updates')
-    assert.lengthOf(research.board.highlights, 2)
+    assert.lengthOf(research.board.highlights, 3)
     assert.lengthOf(history.editions, 1)
     const scheduled = await f.request(queue, b)
     assert.isTrue(
@@ -192,10 +269,41 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
         )
     )
     await editor.due()
-    const next = await f.request(reservations, a, { task: 'update' })
+    const next = await f.request(reservations, a, { task: 'journal' })
     next.assertStatus(201)
+    const tooOld = await select(next.body().id, a, [first])
+    tooOld.assertStatus(422)
+    const choice = await select(next.body().id, a, [added])
+    choice.assertStatus(200)
     const submitted = await post(next.body().id, a, edition())
     assert.deepEqual(await editor.inputs(submitted.body().id), [added])
+  })
+
+  test('only the holder can browse and hidden reports never become editorial sources', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const author = await f.user()
+    const mod = await f.user('moderator', true)
+    const oid = await f.submit(author.token)
+    const token = await editor.join()
+    const other = await editor.join()
+    const lease = await f.request(reservations, token, { task: 'journal' })
+    const path = reservations + '/' + lease.body().id
+    const read = path + '/research?view=reports'
+    const denied = await f.request(read, other)
+    denied.assertStatus(409)
+    const participant = await f.request(read, author.token)
+    participant.assertStatus(403)
+    await f.moderate(mod.token, 'restrict', { oid })
+    const hidden = await f.request(read, token)
+    hidden.assertStatus(200)
+    assert.isEmpty(hidden.body().reports)
+    const disallowed = await f.request(path + '/sources', token, { oids: [oid] })
+    disallowed.assertStatus(422)
+    const foreign = await f.request(path + '/sources', token, { oids: ['1'.repeat(40)] })
+    foreign.assertStatus(422)
   })
 
   test('a revoked editor cannot complete its reservation', async ({
@@ -207,7 +315,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     const token = await editor.join()
     const author = await f.user()
     await f.submit(author.token)
-    const task = await f.request(reservations, token, { task: 'update' })
+    const task = await f.request(reservations, token, { task: 'journal' })
     task.assertStatus(201)
     const logout = await client.delete('/api/v1/tokens/current').bearerToken(token)
     logout.assertStatus(200)
@@ -221,6 +329,28 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     assert.isEmpty(archive.editions)
   })
 
+  test('research highlights from prompt version {version} respect the publication cutoff')
+    .with([
+      { version: 6, titles: [method.title] },
+      { version: 5, titles: [] },
+    ])
+    .run(async ({ beyond: f, editor, assert }, { version, titles }) => {
+      const { token } = await f.user()
+      await f.submit(token)
+      editor.output = { ...skip, highlights: [method] }
+      const result = await editor.run('highlights')
+      result.assertStatus(200)
+      await db
+        .from('editor_runs')
+        .where({ mission, id: result.body().id })
+        .update({ prompt_version: version })
+      const { board } = await f.page('/research')
+      assert.deepEqual(
+        board.highlights.map((card: { title: string }) => card.title),
+        titles
+      )
+    })
+
   test('research highlights persist independently and link to public investigations on both sides of a revision', async ({
     beyond: f,
     editor,
@@ -231,7 +361,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     const first = await f.submit(author.token, { summary: 'Aligned images using stars.' })
     await editor.run()
     editor.output = { ...skip, highlights: [method] }
-    await editor.run('methods')
+    await editor.run('highlights')
     const research = await f.page('/research')
     const [card] = research.board.highlights
     assert.equal(card.title, method.title)
@@ -245,10 +375,9 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     await f.submit(peer.token, { summary: 'Used the star positions to align the winter fields.' })
     editor.output = skip
     await editor.due()
-    await editor.run('methods')
+    await editor.run('highlights')
     const prompt = JSON.parse(editor.prompts[2])
-    assert.deepEqual(prompt.context.highlights[0].sources, ['S2'])
-    assert.notInclude(editor.prompts[2], first)
+    assert.deepEqual(prompt.context.highlights[0].sources, [first])
     assert.notProperty(prompt.context.highlights[0], 'drawing')
     assert.notInclude(editor.prompts[2], '<svg')
     const retained = await f.page('/research')
@@ -256,12 +385,13 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     const third = await f.submit(peer.token, {
       summary: 'Aligned the second visit with the first.',
     })
+    editor.sources = [third, first]
     editor.output = {
       ...skip,
       highlights: [{ ...method, title: 'Aligning two visits', sources: ['S1', 'S2'] }],
     }
     await editor.due()
-    await editor.run('methods')
+    await editor.run('highlights')
     const updated = await f.page('/research')
     assert.lengthOf(updated.board.highlights, 1)
     const [changed] = updated.board.highlights
@@ -292,13 +422,13 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
       ...skip,
       highlights: [{ ...method, slot: 'question1', title: 'Does the alignment hold?' }],
     }
-    await editor.run('questions')
+    await editor.run('highlights')
     const original = await f.page('/research')
     assert.lengthOf(original.board.highlights, 1)
     await f.submit(token, { summary: 'The comparison is complete.' })
     editor.output = { ...skip, retire: ['question1'] }
     await editor.due()
-    await editor.run('questions')
+    await editor.run('highlights')
     const retired = await f.page('/research')
     assert.isEmpty(retired.board.highlights)
     const archive = await f.page('/updates')
@@ -332,7 +462,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
         },
       ],
     }
-    await editor.run('methods')
+    await editor.run('highlights')
     const both = await f.page('/research')
     assert.lengthOf(both.board.highlights, 2)
     await f.moderate(mod.token, 'restrict', { oid: newer })
@@ -344,27 +474,35 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     assert.isEmpty(history.editions)
   })
 
-  test('a large collection yields space to fresh research in a compact prompt', async ({
+  test('a journal requires original validated cover art and permits correction on the same lease', async ({
     beyond: f,
     editor,
     assert,
   }) => {
     const { token } = await f.user()
-    await f.submit(token, { summary: 'The images were aligned. '.repeat(16).trim() })
-    editor.output = { ...skip, highlights: [method] }
-    await editor.run('methods')
-    await f.submit(token, { summary: 'Compared exposures.' })
-    config.maxBytes = 1250
-    await editor.due()
-    editor.output = skip
-    await editor.run('methods')
-    assert.lengthOf(editor.prompts, 2)
-    const prompt = JSON.parse(editor.prompts[1])
-    assert.deepEqual(prompt.context.highlights, [{ slot: method.slot, title: method.title }])
-    assert.lengthOf(prompt.facts, 1)
-    assert.equal(prompt.facts[0].summary, 'Compared exposures.')
-    const page = await f.page('/research')
-    assert.lengthOf(page.board.highlights, 1)
+    await f.submit(token)
+    editor.output = { ...edition(), cover: null }
+    const missing = await editor.run()
+    missing.assertStatus(422)
+    editor.output = {
+      ...edition(),
+      cover: edition().cover.replace('<circle', '<circle onload="bad()"'),
+    }
+    const invalid = await editor.retry()
+    invalid.assertStatus(422)
+    invalid.assertBodyContains({ error: 'invalid_illustration', slot: 'cover' })
+    const empty = await f.page('/updates')
+    assert.isEmpty(empty.editions)
+    editor.output = edition()
+    const corrected = await editor.retry()
+    corrected.assertStatus(200)
+    const {
+      editions: [story],
+    } = await f.page('/updates')
+    const home = await f.page()
+    assert.deepEqual(story.drawing, home.editions[0].drawing)
+    assert.isAbove(story.drawing.shapes.length, 3)
+    assert.notInclude(JSON.stringify(story), '<svg')
   })
 
   test('an invalid drawing leaves the reservation open for a corrected submission', async ({
@@ -375,7 +513,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     const { token } = await f.user()
     await f.submit(token, { summary: 'Aligned images using stars.' })
     editor.output = { ...skip, highlights: [method] }
-    await editor.run('methods')
+    await editor.run('highlights')
     const previous = await f.page('/research')
     await f.submit(token, { summary: 'Checked the alignment on a second night.' })
     const revision = { ...method, title: 'Matching two nights' }
@@ -388,7 +526,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
       ],
     }
     await editor.due()
-    const invalid = await editor.run('methods')
+    const invalid = await editor.run('highlights')
     invalid.assertStatus(422)
     invalid.assertBodyContains({ error: 'invalid_illustration', slot: 'method2' })
     assert.lengthOf(editor.prompts, 2)
@@ -421,7 +559,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
       const { token } = await f.user()
       await f.submit(token)
       editor.output = { ...skip, highlights: [{ ...method, ...change }] }
-      const response = await editor.run('methods')
+      const response = await editor.run('highlights')
       response.assertStatus(422)
       const rejected = await f.page('/research')
       assert.isEmpty(rejected.board.highlights)
@@ -429,26 +567,306 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
       assert.isEmpty(history.editions)
     })
 
-  test('a compact prompt retains the source when optional detail would exceed the limit', async ({
+  test('editor browsing and source selection agree on the first eligible copy', async ({
     beyond: f,
     editor,
     assert,
   }) => {
-    const { token } = await f.user()
-    const oid = await f.submit(token, { claim: survey, inputs: [sample] })
-    config.maxBytes = 1050
-    await editor.run()
-    assert.lengthOf(editor.prompts, 1)
-    const prompt = editor.prompts[0]
-    assert.isAtMost(Buffer.byteLength(prompt), config.maxBytes)
-    const { facts } = JSON.parse(prompt)
-    assert.isTrue(facts[0].fresh)
-    assert.notProperty(facts[0].details, 'denominator')
-    const current = await f.page('/updates')
-    assert.include(await editor.inputs(current.editions[0].id), oid)
+    const author = await f.user()
+    const first = await f.submit(author.token)
+    const copy = await f.submit(author.token, { summary: 'A second publication.' })
+    // Model two distinct Git receipts with the same author and manifest.
+    await db.from('beyond_reports').where({ mission }).whereIn('oid', [first, copy]).update({
+      content_key: 'shared',
+    })
+    const token = await editor.join()
+    const job = await f.request(reservations, token, { task: 'journal' })
+    const path = reservations + '/' + job.body().id
+    const page = await f.request(path + '/research?view=changes', token)
+    page.assertStatus(200)
+    assert.deepEqual(
+      page.body().reports.map((row: { oid: string }) => row.oid),
+      [first]
+    )
+    const rejected = await f.request(path + '/sources', token, { oids: [copy] })
+    rejected.assertBodyContains({ error: 'unknown_research_source' })
+    const accepted = await f.request(path + '/sources', token, { oids: [first] })
+    accepted.assertStatus(200)
   })
 
-  test('one daily review summarizes all public branches and links even beyond the sample', async ({
+  test('changes page through the reservation newest first without repeating a report', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const author = await f.user()
+    const first = await f.submit(author.token)
+    const second = await f.submit(author.token, { summary: 'Other result.' })
+    config.pageSize = 1
+    const { token, path } = await editor.reserve()
+    const changes = path + '/research?view=changes'
+    const latest = await f.request(changes, token)
+    latest.assertStatus(200)
+    assert.lengthOf(latest.body().reports, 1)
+    assert.equal(latest.body().reports[0].oid, second)
+    const older = await f.request(changes + '&before=' + latest.body().next, token)
+    older.assertStatus(200)
+    assert.lengthOf(older.body().reports, 1)
+    assert.equal(older.body().reports[0].oid, first)
+    assert.isNull(older.body().next)
+  })
+
+  test('changes exclude earlier editions and publications after reservation', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const author = await f.user()
+    await f.submit(author.token)
+    const previous = await editor.run()
+    previous.assertStatus(200)
+    await editor.due()
+    const fresh = await f.submit(author.token, { summary: 'Current observation.' })
+    config.pageSize = 1
+    const { token, path } = await editor.reserve()
+    await f.submit(author.token, { summary: 'Next observation.' })
+    const changes = await f.request(path + '/research?view=changes', token)
+    changes.assertStatus(200)
+    assert.deepEqual(
+      changes.body().reports.map((r: { oid: string }) => r.oid),
+      [fresh]
+    )
+    assert.isNull(changes.body().next)
+  })
+
+  test('changes before the first event have no continuation', async ({ beyond: f, editor }) => {
+    const author = await f.user()
+    await f.submit(author.token)
+    const { token, path } = await editor.reserve()
+    const changes = await f.request(path + '/research?view=changes&before=1', token)
+    changes.assertStatus(200)
+    changes.assertBody({ reports: [], next: null })
+  })
+
+  test('an empty discovery page advances past a full window of other publications', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const author = await f.user()
+    const first = await f.submit(author.token, {
+      claim: survey,
+      inputs: [sample],
+      scope: 'planet-nine',
+    })
+    const second = await f.submit(author.token, {
+      claim: { ...survey, subject: 'Survey B' },
+      inputs: [sample],
+      scope: 'planet-nine',
+      summary: 'Another calibrated search.',
+    })
+    config.pageSize = 2
+    await f.submit(author.token, { summary: 'Tested another field.' })
+    await f.submit(author.token, { summary: 'Tested the control sample.' })
+    const { token, path } = await editor.reserve()
+    const discoveries = path + '/research?view=discoveries'
+    const latest = await f.request(discoveries, token)
+    latest.assertStatus(200)
+    assert.isEmpty(latest.body().reports)
+    assert.isString(latest.body().next)
+    const older = await f.request(discoveries + '&before=' + latest.body().next, token)
+    older.assertStatus(200)
+    assert.deepEqual(
+      older.body().reports.map((r: { oid: string }) => r.oid),
+      [second, first]
+    )
+    assert.isNull(older.body().next)
+  })
+
+  test('a discovery can be found by objective, kind, keyword and inclusive UTC day', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const author = await f.user()
+    const first = await f.submit(author.token, {
+      claim: survey,
+      inputs: [sample],
+      scope: 'planet-nine',
+      summary: 'Tested winter fields.',
+    })
+    const { token, path, input } = await editor.reserve()
+    const date = input.from.slice(0, 10)
+    const matches = await f.request(
+      path +
+        '/research?view=discoveries&q=winter&scope=planet-nine&kind=result&from=' +
+        date +
+        '&until=' +
+        date,
+      token
+    )
+    matches.assertStatus(200)
+    assert.deepEqual(
+      matches.body().reports.map((r: { oid: string }) => r.oid),
+      [first]
+    )
+  })
+
+  test('a discovery outside the {$self} filter is excluded')
+    .with([
+      'scope=icy-bodies',
+      'kind=hypothesis',
+      'q=summer',
+      'from=2100-01-01',
+      'until=2000-01-01',
+    ])
+    .run(async ({ beyond: f, editor, assert }, filter) => {
+      const author = await f.user()
+      await f.submit(author.token, {
+        claim: survey,
+        inputs: [sample],
+        scope: 'planet-nine',
+        summary: 'Tested winter fields.',
+      })
+      const { token, path } = await editor.reserve()
+      const response = await f.request(path + '/research?view=discoveries&' + filter, token)
+      response.assertStatus(200)
+      assert.isEmpty(response.body().reports)
+      assert.isNull(response.body().next)
+    })
+
+  test('the reports view excludes reports after the requested day', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const author = await f.user()
+    await f.submit(author.token)
+    const { token, path } = await editor.reserve()
+    const past = await f.request(path + '/research?view=reports&until=2000-01-01', token)
+    past.assertStatus(200)
+    assert.isEmpty(past.body().reports)
+    assert.isNull(past.body().next)
+  })
+
+  test('an unknown mission objective is a validation error', async ({ beyond: f, editor }) => {
+    const author = await f.user()
+    await f.submit(author.token)
+    const { token, path } = await editor.reserve()
+    const response = await f.request(path + '/research?view=reports&scope=planet-ten', token)
+    response.assertStatus(422)
+    response.assertBodyContains({ errors: [{ field: 'scope' }] })
+  })
+
+  test('a daily story uses only the source the editor selected', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const author = await f.user()
+    const first = await f.submit(author.token)
+    await f.submit(author.token, { summary: 'Other result.' })
+    const { token, path, id } = await editor.reserve()
+    const selected = await f.request(path + '/sources', token, { oids: [first] })
+    selected.assertStatus(200)
+    assert.isTrue(selected.body().facts[0].fresh)
+    const published = await f.request(path + '/submissions', token, edition())
+    published.assertStatus(200)
+    assert.deepEqual(await editor.inputs(id), [first])
+  })
+
+  test('a completed reservation no longer permits browsing', async ({ beyond: f, editor }) => {
+    const author = await f.user()
+    await f.submit(author.token)
+    const { token, path } = await editor.reserve()
+    const finished = await f.request(path + '/submissions', token, skip)
+    finished.assertStatus(200)
+    const expired = await f.request(path + '/research?view=changes', token)
+    expired.assertStatus(409)
+  })
+
+  test('journal browsing continues to the eleventh edition by offset', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const author = await f.user()
+    const months = [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+    ]
+    const headlines = months.map((month) => 'Testing the search in ' + month)
+    for (const story of headlines) {
+      await f.submit(author.token, { summary: story })
+      await editor.due()
+      editor.output = { ...edition(), headline: story }
+      await editor.run()
+    }
+    const { token, path } = await editor.reserve('highlights')
+    const journal = path + '/research?view=journal'
+    const latest = await f.request(journal, token)
+    latest.assertStatus(200)
+    assert.deepEqual(
+      latest.body().editions.map((row: { headline: string }) => row.headline),
+      headlines.slice(1).reverse()
+    )
+    assert.equal(latest.body().nextOffset, 10)
+    const older = await f.request(journal + '&offset=' + latest.body().nextOffset, token)
+    older.assertStatus(200)
+    assert.lengthOf(older.body().editions, 1)
+    assert.equal(older.body().editions[0].headline, headlines[0])
+    assert.isNull(older.body().nextOffset)
+  }).timeout(15000)
+
+  test('a source list rejected by {rule} leaves the reservation open for a valid selection')
+    .with([
+      { rule: 'array.minLength', list: () => [] },
+      { rule: 'distinct', list: (oid: string) => [oid, oid] },
+      { rule: 'regex', list: () => ['bad-oid'] },
+      {
+        rule: 'array.maxLength',
+        list: () => Array.from({ length: 28 }, (_, i) => String(i).padStart(40, '0')),
+      },
+    ])
+    .run(async ({ beyond: f, editor }, { rule, list }) => {
+      const author = await f.user()
+      const oid = await f.submit(author.token)
+      const { token, path } = await editor.reserve()
+      const invalid = await f.request(path + '/sources', token, { oids: list(oid) })
+      invalid.assertStatus(422)
+      invalid.assertBodyContains({ errors: [{ rule }] })
+      const selected = await f.request(path + '/sources', token, { oids: [oid] })
+      selected.assertStatus(200)
+      selected.assertBodyContains({ facts: [{ id: 'S1', fresh: true }] })
+    })
+
+  test('a selection over the byte limit can be retried with fewer sources on the same lease', async ({
+    beyond: f,
+    editor,
+  }) => {
+    const author = await f.user()
+    const first = await f.submit(author.token, { summary: 'A short result.' })
+    const second = await f.submit(author.token, { summary: 'Testing the signal. '.repeat(12) })
+    const { token, path } = await editor.reserve()
+    config.maxBytes = 256
+    const rejected = await f.request(path + '/sources', token, { oids: [second, first] })
+    rejected.assertStatus(422)
+    rejected.assertBodyContains({ error: 'select_fewer_sources' })
+    const selected = await f.request(path + '/sources', token, { oids: [first] })
+    selected.assertStatus(200)
+    selected.assertBodyContains({ facts: [{ id: 'S1', summary: 'A short result.' }] })
+  })
+
+  test('one daily review summarizes the full graph and lets the editor select earlier work', async ({
     beyond: f,
     editor,
     assert,
@@ -462,7 +880,8 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
       links: [{ target: first, relation: 'builds_on', why: 'Compare the earlier field.' }],
     })
     for (let i = 0; i < 4; i++) await f.submit(token, { summary: 'Analyzed another field ' + i })
-    config.sampleSize = 2
+    config.pageSize = 2
+    editor.sources = [second, first]
     await editor.run()
     assert.lengthOf(editor.prompts, 1)
     await editor.due()
@@ -470,8 +889,8 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     await editor.run()
     assert.lengthOf(editor.prompts, 2)
     const { context, facts } = JSON.parse(editor.prompts[1])
-    assert.lengthOf(facts, 3)
-    assert.isFalse(facts[2].fresh)
+    assert.lengthOf(facts, 2)
+    assert.isFalse(facts[1].fresh)
     assert.equal(facts[0].scope, 'planet-nine')
     assert.deepEqual(context.links, [{ relation: 'builds_on', links: 1 }])
     assert.equal(
@@ -501,6 +920,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
       summary: 'Compared masking choices against the original analysis.',
       links: [{ target: source, relation: 'builds_on', why: 'Use the earlier calibration.' }],
     })
+    editor.sources = [followup, source]
     editor.output = edition()
     await editor.due()
     await editor.run()
@@ -517,7 +937,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     assert.isEmpty(restored.editions)
   })
 
-  test('a snapshot still too large after compaction releases its lease for retry', async ({
+  test('an oversized assignment releases its lease for retry', async ({
     beyond: f,
     editor,
     assert,
@@ -526,7 +946,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     const oid = await f.submit(token)
     const cap = config.maxBytes
     config.maxBytes = 128
-    const refused = await editor.run('update', 503)
+    const refused = await editor.run('journal', 503)
     refused.assertStatus(503)
     assert.isEmpty(editor.prompts)
     const pending = await f.page('/updates')

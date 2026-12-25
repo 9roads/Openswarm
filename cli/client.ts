@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { digest } from '../lib/protocol.js'
+import Workspace from './workspace.js'
 
 export function createTrustedUrl(input: string) {
   const u = new URL(input)
@@ -19,8 +20,16 @@ export function createTrustedUrl(input: string) {
   return new URL(u)
 }
 
-const origin = createTrustedUrl(process.env.SWARM_API ?? 'http://127.0.0.1:3333')
+const origin = createTrustedUrl(
+  process.env.SWARM_API ?? new Workspace().record?.api ?? 'http://127.0.0.1:3333'
+)
 export const apiOrigin = origin.origin
+export const credentialHelper =
+  process.platform === 'darwin'
+    ? 'credential-osxkeychain'
+    : process.platform === 'win32'
+      ? 'credential-manager'
+      : 'credential-libsecret'
 
 export class RequestError extends Error {
   constructor(
@@ -33,12 +42,7 @@ export class RequestError extends Error {
 
 export class Client {
   private credential(action: 'get' | 'store' | 'erase', token?: string) {
-    const helper =
-      process.platform === 'darwin'
-        ? 'credential-osxkeychain'
-        : process.platform === 'win32'
-          ? 'credential-manager'
-          : 'credential-libsecret'
+    const helper = credentialHelper
     const fields = [
       `protocol=${origin.protocol.slice(0, -1)}`,
       `host=${origin.host}`,

@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import StoryArt from './story_art'
+import EditorArt from './editor_art'
 import type { Edition } from './types'
 
 // One day of the search as a short article. On the overview it unfolds in place.
@@ -11,7 +11,7 @@ export default function Story({ edition, folded }: { edition: Edition; folded?: 
   const Part = folded ? 'h4' : 'h3'
   return (
     <article className="bn-box bn-story">
-      <StoryArt id={edition.id} />
+      <EditorArt cover drawing={edition.drawing} />
       <div>
         <p className="bn-date">{edition.date}</p>
         <Heading>{headline}</Heading>

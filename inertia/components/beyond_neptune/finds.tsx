@@ -38,7 +38,7 @@ export default function Finds({ data }: { data: View<'finds'> }) {
               <p>{text}</p>
             )}
             <Link route="beyond.discoveries" qs={{ objective: scope }} className="bn-link">
-              {rows.length ? 'More about ' : 'How we look for '}
+              {rows.length || pending.length ? 'More about ' : 'How we look for '}
               {scope === 'planet-nine' ? names[scope] : names[scope].toLowerCase()}
             </Link>
           </div>

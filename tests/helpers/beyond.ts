@@ -1,3 +1,4 @@
+import type { Page } from 'playwright'
 import editorConfig from '#config/editor'
 import { randomUUID } from 'node:crypto'
 import { getActiveTestOrFail } from '@japa/runner'
@@ -10,8 +11,13 @@ import type { ResearchRecord } from '#lib/protocol'
 import type { Admission } from '#validators/publication'
 import { standards } from '#missions/beyond-neptune/standards'
 import type { Claim, Finding, Repeat, Input, Observation } from '#types/beyond_neptune'
-import type { BeyondWork as Work } from '#tests/helpers/types'
+import type { BeyondCheck, BeyondWork as Work } from '#tests/helpers/types'
 import type { Item } from '#types/beyond_neptune'
+
+export function openGoal(page: Page, name: string) {
+  const heading = page.getByRole('heading', { name, exact: true })
+  return page.getByRole('article').filter({ has: heading }).getByRole('link').click()
+}
 
 export const mission = 'beyond-neptune'
 export const api = '/api/v1/missions/' + mission
@@ -407,6 +413,11 @@ export default class BeyondPilot extends Pilot {
     response.assertHeader('cache-control', 'no-store')
     const { page, activity } = response.body().props.data
     return { ...page, activity }
+  }
+
+  async check(oid: string, item: Item): Promise<BeyondCheck> {
+    const { entry } = await this.page('/research/' + oid)
+    return entry.details.checks.find((c: BeyondCheck) => c.id === item)
   }
 
   async board(token: string) {

@@ -1,3 +1,4 @@
+import { journalExamples } from '#missions/beyond-neptune/journal_examples'
 import { getActiveTestOrFail } from '@japa/runner'
 import app from '@adonisjs/core/services/app'
 import { Secret } from '@adonisjs/core/helpers'
@@ -5,16 +6,17 @@ import db from '@adonisjs/lucid/services/db'
 import config from '#config/editor'
 import type BeyondPilot from '#tests/helpers/beyond'
 import { mission, api } from '#tests/helpers/beyond'
-import type { EditorialTask } from '#types/editor'
+import type { EditorialTask, EditorScope } from '#types/editor'
 
 export const invitation = 'editor-fixture-'.repeat(3)
+export const screeningInvitation = 'screening-fixture-'.repeat(3)
 export const reservations = api + '/editor/reservations'
 export const headline = 'A new analysis puts the search method to the test'
 export const title = 'A check on the measurements'
 export const description = 'Can a second analysis reproduce the result?'
-export const skip = { headline: null, items: [], highlights: [], retire: [] }
+export const skip = { cover: null, headline: null, items: [], highlights: [], retire: [] }
 export function edition() {
-  return { ...skip, headline, items: [{ title, description }] }
+  return { ...skip, cover: journalExamples[1], headline, items: [{ title, description }] }
 }
 
 export default class TestEditor {
@@ -29,13 +31,15 @@ export default class TestEditor {
   setup() {
     if (!app.inTest) throw new Error('Tests only')
     const original = { ...config }
-    config.invites = new Map([[mission, new Secret(invitation)]])
+    config.invites = new Map([
+      [mission, { editorial: new Secret(invitation), screening: new Secret(screeningInvitation) }],
+    ])
     return () => {
       Object.assign(config, original)
     }
   }
 
-  async join() {
+  async join(scope: EditorScope = 'editorial', body = {}) {
     // Rollback protects real editor history and unverified owners. Remove
     // disposable identities even when a filtered run ends with this test.
     if (!this.joined) {
@@ -44,7 +48,9 @@ export default class TestEditor {
         await db.rawQuery('TRUNCATE users,missions CASCADE')
       })
     }
-    const response = await this.pilot.request(api + '/editors', invitation, {})
+    const secret = scope === 'screening' ? screeningInvitation : invitation
+    const response = await this.pilot.request(api + '/editors', secret, body)
+    response.assertBodyContains({ scope })
     response.assertStatus(201)
     response.assertHeader('cache-control', 'no-store')
     return response.body().token as string
@@ -66,7 +72,16 @@ export default class TestEditor {
     return rows.map((row) => row.oid)
   }
 
-  async run(task: EditorialTask = 'update', expected = 201) {
+  async reserve(task: EditorialTask = 'journal') {
+    const token = await (this.token ??= this.join())
+    const job = await this.pilot.request(reservations, token, { task })
+    job.assertStatus(201)
+    const { id, input } = job.body()
+    return { token, id, input, path: reservations + '/' + id }
+  }
+
+  sources?: string[]
+  async run(task: EditorialTask = 'journal', expected = 201) {
     const token = await (this.token ??= this.join())
     const response = await this.pilot.request(reservations, token, { task })
     if ([204, 409].includes(response.status())) return response
@@ -74,7 +89,25 @@ export default class TestEditor {
     if (expected !== 201) return response
     const { id, input } = response.body()
     this.lease = id
-    this.prompts.push(JSON.stringify(input))
+    // This test editor chooses all new eligible reports unless a test specifies a selection.
+    const path = reservations + '/' + id
+    const reports: string[] = []
+    const collect = async (before?: string): Promise<void> => {
+      const page = await this.pilot.request(
+        path + '/research?view=changes' + (before ? '&before=' + before : ''),
+        token
+      )
+      page.assertStatus(200)
+      reports.push(...page.body().reports.map((r: { oid: string }) => r.oid))
+      if (page.body().next) await collect(page.body().next)
+    }
+    await collect()
+    const oids = this.sources ?? reports.reverse().slice(0, 27)
+    this.sources = undefined
+    if (!oids.length) return this.pilot.request(path + '/submissions', token, skip)
+    const chosen = await this.pilot.request(path + '/sources', token, { oids })
+    chosen.assertStatus(200)
+    this.prompts.push(JSON.stringify({ ...input, ...chosen.body() }))
     await this.beforeReturn?.()
     return this.submit(token, id)
   }

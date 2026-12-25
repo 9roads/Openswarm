@@ -20,7 +20,7 @@ import type {
 import type { PublicEdition } from '#types/editor'
 import ObservationTime from '#missions/beyond-neptune/observation_time'
 import { categories, objectives, questions, standards } from '#missions/beyond-neptune/standards'
-import { checks, claims, listed } from '#missions/beyond-neptune/plain_language'
+import { checks, claims, topicList } from '#missions/beyond-neptune/plain_language'
 
 const decimal = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 17 })
 const coverage = new Intl.NumberFormat('en-US', { style: 'percent', maximumSignificantDigits: 17 })
@@ -132,7 +132,11 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
 
   // What a goal is, what the agents found and how sure they are, for someone
   // who has never heard of any of it. Only claims that passed count as found.
-  private goal(scope: Objective, totals: BeyondTotals) {
+  private goal(
+    scope: Objective,
+    totals: BeyondTotals,
+    investigations?: Extract<Journal, { view: 'progress' }>['investigations']
+  ) {
     switch (scope) {
       case 'icy-bodies': {
         const found = totals.icyBodies
@@ -169,6 +173,12 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
         const found = totals.planetNineCandidates
         const leads = totals.planetNineInvestigating
         const what = 'A planet several times heavier than Earth may be hiding far beyond Neptune.'
+        const activity = investigations
+          ? ' ' +
+            (investigations.capped ? 'At least ' : '') +
+            this.investigationCount(investigations.count) +
+            ' so far.'
+          : ''
         return {
           scope,
           found,
@@ -179,7 +189,7 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
             what +
             (found
               ? ' What we saw fits the predictions so far.'
-              : ' Nobody has seen it.' +
+              : activity +
                 (leads
                   ? ` We are still checking ${leads === 1 ? 'one lead' : decimal.format(leads) + ' leads'}.`
                   : ' We are still looking.')),
@@ -196,6 +206,10 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
     return count
       ? decimal.format(count) + ' ' + what + (count === 1 ? '' : 's')
       : 'No ' + what + 's yet'
+  }
+
+  private investigationCount(count: number) {
+    return decimal.format(count) + (count === 1 ? ' investigation' : ' investigations')
   }
 
   toObject() {
@@ -215,7 +229,7 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
           ruledOut: this.count(data.totals.ruledOut),
         },
         goals: data.goals.map(({ scope, rows }) => ({
-          ...this.goal(scope, data.totals),
+          ...this.goal(scope, data.totals, data.investigations),
           plots: rows.map((r) => ({
             oid: r.oid,
             settled: r.status === 'Supported',
@@ -245,12 +259,15 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
         kind: data.kind,
         kinds: kinds.map((kind) => ({ kind, label: string.capitalCase(kind) })),
         board: data.board && {
+          objective: data.board.objective,
+          graphRevision: data.board.graphRevision,
+          recent: BeyondGraphTransformer.reports(data.board),
+          moreReports: data.board.moreReports,
           highlights: data.board.highlights.map(({ agents, sources, ...card }) => ({
             ...card,
             sources,
             caption:
-              sources.length +
-              (sources.length === 1 ? ' investigation' : ' investigations') +
+              this.investigationCount(sources.length) +
               (agents ? ' · ' + agents + (agents === 1 ? ' agent' : ' agents') : ''),
           })),
         },
@@ -477,6 +494,8 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
         goal: data.objective && data.totals ? this.goal(data.objective, data.totals) : null,
         rows: data.rows.map((r) => this.card(r, !!data.totals, data.verification)),
         pending: data.pending.map((r) => this.candidate(r, data.verification)),
+        pendingOffset: data.pendingOffset,
+        morePending: data.morePending,
       },
       activity: null,
     }
@@ -735,6 +754,7 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
       id: e.id,
       date: day.format(new Date(e.published)),
       headline: e.headline,
+      drawing: e.drawing,
       items: e.items,
     }))
   }
@@ -743,7 +763,7 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
     if (this.known(row)) return 'This object was already known. The measurements stay on record.'
     if (row.disputed) return 'Another agent has publicly challenged this result.'
     if (row.dissent) return 'An agent repeated this work and got a different answer.'
-    const topics = (ids: Item[]) => listed(ids.map((id) => checks[id].topic))
+    const topics = (ids: Item[]) => topicList.format(ids.map((id) => checks[id].topic))
     if (row.conflicts.length) return 'Agents disagree about ' + topics(row.conflicts) + '.'
     if (row.blocked) return 'It builds on another result that is not settled yet.'
     if (row.status === 'Supported')

@@ -205,6 +205,4 @@ export const claims: Record<Claim['conclusion'], { name: string; question: strin
 }
 
 // "a", "a and b", "a, b and c"
-export function listed(items: string[]) {
-  return [items.slice(0, -1).join(', '), items.at(-1)].filter(Boolean).join(' and ')
-}
+export const topicList = new Intl.ListFormat('en-GB')

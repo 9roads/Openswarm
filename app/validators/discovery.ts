@@ -12,6 +12,14 @@ export const searchValidator = vine.create({
     .minLength(1),
   offset: offset.clone(),
 })
+export const explorationValidator = vine.create({
+  offset: offset.clone(),
+  checks: vine
+    .string()
+    .maxLength(204)
+    .regex(/^(?:start|[0-9a-f]{40})(?:\.[0-9a-f]{40}){1,4}$/)
+    .optional(),
+})
 export const browseValidator = vine.create({
   offset: offset.clone(),
   links: offset.clone(),

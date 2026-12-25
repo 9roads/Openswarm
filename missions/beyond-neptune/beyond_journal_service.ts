@@ -22,7 +22,7 @@ import type {
 import type { ResearchFile } from '#types/protocol'
 import EditorialService from '#services/editorial_service'
 import BeyondNeptuneService from './beyond_neptune_service.js'
-import positionTest from './position_test.js'
+import PositionTest from './position_test.js'
 import { creditedMetrics, objectives } from './standards.js'
 
 const pageSize = 12
@@ -148,16 +148,34 @@ export default class BeyondJournalService {
     )
   }
 
+  async #map(m: Mission, trx: Trx) {
+    const graphRevision = await this.#graphRevision(m, trx)
+    return { graphRevision, ...(await this.#graphWindow(m, trx, 18)) }
+  }
+
+  async #planetInvestigations(mission: string, trx: Trx) {
+    const reports = trx
+      .from('beyond_public')
+      .where({ mission, scope: 'planet-nine' })
+      .select('oid')
+      .limit(earlierLimit + 1)
+    const row = await trx.from(reports.as('reports')).count('* as total').first()
+    const total = Number(row!.total)
+    return { count: Math.min(total, earlierLimit), capped: total > earlierLimit }
+  }
+
   async progress(m: Mission) {
     return db.transaction(
       async (trx) => {
         const sync = await m.progressSnapshot(trx)
         const totals = await this.mission.progress.totals(m.slug, trx)
-        const goals = await this.#goals(m.slug, trx)
+        const goals = await this.#goals(m.slug, trx, 'progress')
         const editions = await this.editor.editions(m, trx, this.mission.editorial, { limit: 3 })
         const activity = await m.activity(trx)
-        const graphRevision = await this.#graphRevision(m, trx)
-        const { recent, links, moreReports } = await this.#graphWindow(m, trx, 18)
+        const map = await this.#map(m, trx)
+        const investigations = totals.planetNineCandidates
+          ? null
+          : await this.#planetInvestigations(m.slug, trx)
         const corrections: Bulletin[] = await this.#reports(m.slug, trx)
           .whereNotNull('r.correction_at')
           .whereNotExists(
@@ -182,10 +200,8 @@ export default class BeyondJournalService {
           goals,
           editions,
           activity,
-          graphRevision,
-          moreReports,
-          recent,
-          links,
+          ...map,
+          investigations,
           corrections,
         }
       },
@@ -244,23 +260,51 @@ export default class BeyondJournalService {
       : claims.whereRaw('r.credits && ?::text[]', [[...creditedMetrics[objective]]])
   }
 
-  #pending(mission: string, trx: Trx, objective: Objective): Promise<CatalogClaim[]> {
+  #pending(mission: string, trx: Trx, objective: Objective) {
     return this.#claims(mission, trx)
       .where('r.status', 'Investigating')
       .where('r.conclusion', objective === 'icy-bodies' ? 'new-tno' : 'dwarf-candidate')
       .where('r.identified', false)
       .orderBy('r.created_at', 'desc')
       .orderBy('r.oid')
-      .limit(3)
   }
 
-  async #goals(mission: string, trx: Trx) {
-    const goals = []
-    for (const { scope } of objectives) {
-      const rows: CatalogClaim[] = await this.#counted(mission, trx, scope).limit(pageSize)
-      goals.push({ scope, rows })
-    }
-    return goals
+  async #goals(mission: string, trx: Trx, view: 'progress' | 'finds') {
+    // A claim can count toward a goal other than its original research scope.
+    const pages = objectives.flatMap(({ scope }) => {
+      const counted = this.#counted(mission, trx, scope)
+        .select(trx.raw('?::text AS goal, false AS preview', [scope]))
+        .limit(pageSize)
+      if (view === 'progress' && scope === 'dwarf-planets') {
+        // The size plot uses only the first usable diameter on the first page of Finds.
+        const size = trx
+          .from(counted.as('recent'))
+          .whereRaw("lower(discovery#>>'{parameters,property}') = 'diameter'")
+          .whereRaw("discovery#>>'{parameters,unit}' = 'km'")
+          .whereRaw("(discovery#>>'{parameters,value}')::numeric > 0")
+          .orderBy('created_at', 'desc')
+          .orderBy('oid')
+          .limit(1)
+        return [size]
+      }
+      if (view === 'progress' || scope === 'planet-nine') return [counted]
+      const pending = this.#pending(mission, trx, scope)
+        .select(trx.raw('?::text AS goal, true AS preview', [scope]))
+        .limit(3)
+      return [counted, pending]
+    })
+
+    // Each branch selects its own newest rows. Order the combined result too.
+    const claims: (CatalogClaim & { goal: Objective; preview: boolean })[] = await trx
+      .query()
+      .unionAll(pages, true)
+      .orderBy('created_at', 'desc')
+      .orderBy('oid')
+    return objectives.map(({ scope }) => ({
+      scope,
+      rows: claims.filter((r) => r.goal === scope && !r.preview),
+      pending: claims.filter((r) => r.goal === scope && r.preview),
+    }))
   }
 
   // Everything found so far, one goal after the other.
@@ -269,13 +313,7 @@ export default class BeyondJournalService {
       async (trx) => {
         const sync = await m.progressSnapshot(trx)
         const totals = await this.mission.progress.totals(m.slug, trx)
-        const goals = []
-        for (const goal of await this.#goals(m.slug, trx))
-          goals.push({
-            ...goal,
-            pending:
-              goal.scope === 'planet-nine' ? [] : await this.#pending(m.slug, trx, goal.scope),
-          })
+        const goals = await this.#goals(m.slug, trx, 'finds')
         const verification = await this.#verification(
           m.slug,
           trx,
@@ -315,7 +353,10 @@ export default class BeyondJournalService {
     return rows
   }
 
-  async discoveries(m: Mission, { objective, scope, type, q, offset = 0 }: JournalFilter) {
+  async discoveries(
+    m: Mission,
+    { objective, scope, type, q, offset = 0, pendingOffset = 0 }: JournalFilter
+  ) {
     return db.transaction(
       async (trx) => {
         const sync = await m.progressSnapshot(trx)
@@ -329,10 +370,13 @@ export default class BeyondJournalService {
         if (type) search.where('r.category', type)
         if (q) search.whereRaw("r.document @@ websearch_to_tsquery('english',?)", [q])
         const totals = focus ? await this.mission.progress.totals(m.slug, trx) : null
-        const pending =
-          focus && objective !== 'planet-nine' && offset === 0
+        const waiting: CatalogClaim[] =
+          focus && objective !== 'planet-nine'
             ? await this.#pending(m.slug, trx, objective)
+                .offset(pendingOffset)
+                .limit(pageSize + 1)
             : []
+        const pending = waiting.slice(0, pageSize)
         const rows: CatalogClaim[] = await search.offset(offset).limit(pageSize + 1)
         const page = rows.slice(0, pageSize)
         const verification = await this.#verification(
@@ -353,6 +397,8 @@ export default class BeyondJournalService {
           ),
           totals,
           pending,
+          pendingOffset: focus && objective !== 'planet-nine' ? pendingOffset : 0,
+          morePending: waiting.length > pageSize,
           sync,
           objective,
           scope,
@@ -392,29 +438,40 @@ export default class BeyondJournalService {
     }))
   }
 
-  async research(m: Mission, { scope, kind, q, offset = 0 }: JournalFilter) {
+  async research(m: Mission, { objective, scope, kind, q, offset = 0 }: JournalFilter) {
     return db.transaction(
       async (trx) => {
         const sync = await m.progressSnapshot(trx)
-        // The board shows people at work. A filtered or older page is an archive.
+        // The goal selector scopes the board columns. The archive has its own filters.
         const board =
-          !scope && !kind && !q && !offset ? { highlights: await this.#highlights(m, trx) } : null
+          !scope && !kind && !q && !offset
+            ? {
+                objective,
+                highlights: await this.#highlights(m, trx),
+                ...(await this.#map(m, trx)),
+              }
+            : null
+        const selected = scope ?? objective
         const search = this.#reports(m.slug, trx)
-        if (scope) search.where('r.scope', scope)
+        if (selected) search.where('r.scope', selected)
         if (kind) search.where('r.kind', kind)
         if (q) search.whereRaw("c.search @@ websearch_to_tsquery('english',?)", [q])
-        const rows: Bulletin[] = await search
-          .orderBy('r.created_at', 'desc')
-          .orderBy('r.oid')
-          .offset(offset)
-          .limit(pageSize + 1)
-        const activity = board && (await m.activity(trx, { limit: 25, each: true }))
+        const rows: Bulletin[] =
+          board && !selected
+            ? board.recent
+            : await search
+                .orderBy('r.created_at', 'desc')
+                .orderBy('r.oid')
+                .offset(offset)
+                .limit(pageSize + 1)
+        const activity =
+          board && (await m.activity(trx, { limit: 25, each: true, scope: selected }))
         return {
           view: 'research' as const,
           sync,
           activity,
           board,
-          scope,
+          scope: selected,
           kind,
           q,
           offset,
@@ -443,7 +500,8 @@ export default class BeyondJournalService {
             WHEN outcome='supports' AND repeated THEN 2
             WHEN outcome='supports' THEN 3 ELSE 4 END AS place
           FROM findings f WHERE NOT EXISTS (
-            SELECT 1 FROM findings x WHERE x.resolves=f.oid AND x.outcome='supports'
+            SELECT 1 FROM findings x WHERE x.resolves=f.oid
+            AND (x.outcome='supports' OR (x.outcome='rules-out' AND x.independent))
               AND x.repeated AND NOT x.contested)
         ), best AS (
           SELECT DISTINCT ON (item) *,(count(*) OVER (PARTITION BY item)-1)::int AS others
@@ -476,20 +534,24 @@ export default class BeyondJournalService {
       `,
       [rows.map((r) => r.oid), rows.map((r) => r.owner), mission]
     )
+    const positions = new PositionTest(input)
     return rows.map(({ input: report, owner: _, ...row }) => ({
       ...row,
       repeats: peers.filter((p) => p.target === row.oid).map(({ target: _t, ...peer }) => peer),
-      position: positionTest(input, report, row.finding),
+      position: positions.compare(report, row.finding),
     }))
   }
 
-  // Every visit behind a moving object. It does not depend on the page of
-  // findings, so the picture stays the same while someone reads the record.
-  async #visits(mission: string, trx: Trx, claim: string, sources: string[], outcomes: Outcome[]) {
+  // Only observations of this target from the claim, its declared evidence
+  // and its public findings. Git ancestry alone carries no measurements.
+  async #visits(mission: string, trx: Trx, claim: PublicClaim, outcomes: Outcome[]) {
+    if (!claim.body) return []
     const { rows }: { rows: Omit<Visit, 'test'>[] } = await trx.rawQuery(
       `
         WITH linked AS (
-          SELECT unnest(?::text[]) AS oid
+          SELECT ?::text AS oid
+          UNION
+          SELECT source FROM beyond_dependencies WHERE mission=? AND dependent=?
           UNION
           SELECT unnest(ARRAY[f.oid,f.evidence]) FROM (
             SELECT oid,evidence FROM beyond_findings WHERE mission=? AND claim=?
@@ -506,11 +568,13 @@ export default class BeyondJournalService {
           FROM linked l JOIN beyond_public r ON r.mission=? AND r.oid=l.oid
           JOIN contributions c ON (c.mission,c.oid)=(r.mission,r.oid)
           CROSS JOIN LATERAL jsonb_array_elements(c.extension#>'{input,observation,measurements}') m
-          WHERE r.kind<>'verification'
+          WHERE r.kind IN ('result','failure','correction')
+            AND c.extension#>>'{input,observation,target}'=?
+            AND (r.body IS NULL OR r.body=?)
         ) visits
         ORDER BY left(midpoint,19),rpad(substr(rtrim(midpoint,'Z'),21),9,'0'),exposure,observatory,oid LIMIT 64
       `,
-      [[claim, ...sources], mission, claim, mission]
+      [claim.oid, mission, claim.oid, mission, claim.oid, mission, claim.subject, claim.body]
     )
     const tests = outcomes.flatMap((o) => (o.position ? [{ oid: o.oid, ...o.position }] : []))
     // A few small cutouts tell the story. The reports keep the others.
@@ -663,13 +727,7 @@ export default class BeyondJournalService {
     const outcomes = details ? await this.#outcomes(mission, trx, oid, input) : []
     const timeline =
       details?.category === 'moving-object'
-        ? await this.#visits(
-            mission,
-            trx,
-            oid,
-            upstream.map((s) => s.oid),
-            outcomes
-          )
+        ? await this.#visits(mission, trx, details, outcomes)
         : []
     const files: ResearchFile[] = row.extension.files ?? []
     const visible = (id: string) => upstream.some((u) => u.oid === id)

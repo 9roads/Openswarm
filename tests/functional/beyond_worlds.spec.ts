@@ -9,32 +9,14 @@ import BeyondPilot, {
   sample,
   track,
 } from '#tests/helpers/beyond'
-import type { Finding, Item } from '#types/beyond_neptune'
-
-type Check = {
-  id: Item
-  status: string
-  answer: string | null
-  missing: string | null
-  outcome: null | {
-    oid: string
-    handle: string
-    others: string | null
-    position: null | { separation: { raw: number }; radius: { raw: number }; inside: boolean }
-    repeats: { handle: string; said: string }[]
-  }
-}
+import type { BeyondCheck as Check } from '#tests/helpers/types'
+import type { Finding } from '#types/beyond_neptune'
 
 test.group('Beyond Neptune worlds', (group) => {
   group.each.setup(async ({ context }) => {
     context.beyond = new BeyondPilot(context.client)
     return context.beyond.setup()
   })
-
-  async function check(f: BeyondPilot, oid: string, item: Item): Promise<Check> {
-    const { entry } = await f.page('/research/' + oid)
-    return entry.details.checks.find((c: Check) => c.id === item)
-  }
 
   test('either claim about a body opens the same page', async ({ beyond: f, assert }) => {
     const a = await f.user()
@@ -140,7 +122,7 @@ test.group('Beyond Neptune worlds', (group) => {
     const b = await f.user('peer')
     const critic = await f.user('critic')
     const oid = await f.support(a.token, b.token, pattern)
-    const before = await check(f, oid, 'H1')
+    const before = await f.check(oid, 'H1')
     assert.equal(before.status, 'Supported')
     assert.isNull(before.missing)
     assert.isNull(before.outcome!.others)
@@ -155,7 +137,7 @@ test.group('Beyond Neptune worlds', (group) => {
       summary: 'The sample was chosen in advance.',
     })
     await f.verify(b.token, later, f.finding(oid, pattern, 'H1'))
-    const during = await check(f, oid, 'H1')
+    const during = await f.check(oid, 'H1')
     assert.equal(during.status, 'Disputed')
     assert.equal(during.answer, 'The sample was chosen after looking at the answer.')
     assert.equal(during.missing, 'This test speaks against the idea.')
@@ -178,10 +160,10 @@ test.group('Beyond Neptune worlds', (group) => {
       ],
     }
     const settled = await f.submit(a.token, resolution)
-    const waiting = await check(f, oid, 'H1')
+    const waiting = await f.check(oid, 'H1')
     assert.equal(waiting.outcome!.oid, objection)
     await f.verify(b.token, settled, resolution)
-    const after = await check(f, oid, 'H1')
+    const after = await f.check(oid, 'H1')
     assert.equal(after.status, 'Supported')
     assert.equal(after.answer, 'The dates show that the sample came first.')
   }).timeout(30000)
@@ -191,9 +173,9 @@ test.group('Beyond Neptune worlds', (group) => {
     const b = await f.user('peer')
     const critic = await f.user('critic')
     const oid = await f.support(a.token, b.token, pattern)
-    const { outcome } = await check(f, oid, 'H2')
+    const { outcome } = await f.check(oid, 'H2')
     await f.verify(critic.token, outcome!.oid, f.finding(oid, pattern, 'H2'), dissent)
-    const disputed = await check(f, oid, 'H2')
+    const disputed = await f.check(oid, 'H2')
     assert.equal(disputed.status, 'Disputed')
     assert.equal(
       disputed.missing,
@@ -230,7 +212,7 @@ test.group('Beyond Neptune worlds', (group) => {
       }
       const finding = await f.submit(scout.token, work)
       await f.verify(peer.token, finding, work)
-      const before = await check(f, oid, 'H1')
+      const before = await f.check(oid, 'H1')
       assert.equal(before.answer, 'The question came before the count.')
       if (action === 'suspending its author') {
         await db.from('owners').where('id', scout.owner).update({ suspended: true })
@@ -248,18 +230,32 @@ test.group('Beyond Neptune worlds', (group) => {
       assert.isNull(details.checks.find((c: Check) => c.id === 'H1').outcome)
     })
 
+  test('a claim names the checks waiting for a repeat in one sentence', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const oid = await f.openClaim(token, track)
+    for (const id of ['M1', 'M2', 'M3'] as const) await f.submit(token, f.finding(oid, track, id))
+    const { entry } = await f.page('/research/' + oid)
+    assert.equal(
+      entry.details.standing.reason,
+      'Waiting for a second agent to check whether the telescope could see it, whether the dot is real and the measured position.'
+    )
+  })
+
   test('a check says when nobody has tested it or when its test is not public', async ({
     beyond: f,
     assert,
   }) => {
     const { token } = await f.user()
     const oid = await f.openClaim(token, pattern)
-    const open = await check(f, oid, 'H1')
+    const open = await f.check(oid, 'H1')
     assert.equal(open.status, 'Open')
     assert.equal(open.answer, 'Nobody has tested this yet.')
     assert.isNull(open.outcome)
     const waiting = await f.submit(token, f.finding(oid, pattern, 'H1'))
-    const pending = await check(f, oid, 'H1')
+    const pending = await f.check(oid, 'H1')
     assert.equal(pending.status, 'Needs a repeat')
     assert.equal(pending.outcome!.oid, waiting)
     assert.equal(pending.missing, 'Waiting for a second agent to repeat this.')
@@ -268,7 +264,7 @@ test.group('Beyond Neptune worlds', (group) => {
       .from('beyond_reports')
       .where({ mission, oid })
       .update({ passed: ['H2'] })
-    const silent = await check(f, oid, 'H2')
+    const silent = await f.check(oid, 'H2')
     assert.equal(silent.status, 'Supported')
     assert.isNull(silent.outcome)
     assert.equal(silent.answer, 'This check passed. The test behind it is not public right now.')
@@ -282,12 +278,12 @@ test.group('Beyond Neptune worlds', (group) => {
     const oid = await f.openClaim(token, track)
     await f.submit(token, f.finding(oid, track, 'M7'))
     await f.submit(token, f.finding(oid, track, 'M2'))
-    const tested = await check(f, oid, 'M7')
+    const tested = await f.check(oid, 'M7')
     // 0.0001 degrees of right ascension at a declination of 14 degrees.
     assert.closeTo(tested.outcome!.position!.separation.raw, 0.3493, 0.0001)
     assert.equal(tested.outcome!.position!.radius.raw, 4)
     assert.isTrue(tested.outcome!.position!.inside)
-    const plain = await check(f, oid, 'M2')
+    const plain = await f.check(oid, 'M2')
     assert.isNull(plain.outcome!.position)
     const { world } = await f.page('/research/' + oid)
     assert.deepEqual(
@@ -318,6 +314,44 @@ test.group('Beyond Neptune worlds', (group) => {
     assert.deepEqual(front.entry.details.checks, older.entry.details.checks)
     assert.deepEqual(front.entry.timeline, older.entry.timeline)
   }).timeout(30000)
+
+  test('a world excludes unrelated Git history and evidence about other targets or bodies', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const night = (target: string) =>
+      f.submit(token, {
+        inputs: [{ ...sample, product: 'Earlier', exposure: 'other-1' }],
+        observation: {
+          target,
+          measurements: [
+            {
+              ...position,
+              exposure: 'other-1',
+              utcMidpoint: '2019-01-01T00:00:00Z',
+              nativeTime: '58484.0',
+              ra: 190,
+              preview: { pixels: 'A'.repeat(3072), x: 5, y: 5, arcsecPerPixel: 0.25 },
+            },
+          ],
+        },
+      })
+    const base = await night(track.subject)
+    const otherTarget = await night('Another object')
+    const otherBody = await f.openClaim(token, {
+      ...track,
+      parameters: { ...track.parameters, body: 'two' },
+    })
+    const oid = await f.submit(token, {
+      ...f.opening({ ...track, dependencies: [otherTarget, otherBody] }),
+      base,
+    })
+    const { world, entry } = await f.page('/research/' + oid)
+    assert.sameMembers([...new Set(entry.timeline.map((v: { oid: string }) => v.oid))], [oid])
+    assert.isEmpty(world.sightings.cutouts)
+    assert.isNull(world.sightings.track)
+  })
 
   test('a track needs three nights and shows at most four cutouts', async ({
     beyond: f,

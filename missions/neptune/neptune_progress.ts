@@ -149,11 +149,20 @@ export default class NeptuneProgress {
     const { rows }: { rows: (CatalogueMatch & { positions: Marker[] | null })[] } =
       await db.rawQuery(
         `WITH probes AS MATERIALIZED (${shortlist}) ${checks}
+       , ranked AS (
+         -- Count both windows before selecting one proof. A full window of
+         -- withdrawn reports can hide a verification behind a visible candidate.
+         SELECT DISTINCT ON (object_id) mission,oid,object_id,source,eligible,
+                count(*) FILTER (WHERE preferred AND source IS NOT NULL) OVER target = ${windowSize} AS "fullReports",
+                count(*) FILTER (WHERE preferred AND source IS NULL) OVER target = ${windowSize} AS "fullObservations"
+         FROM assessed
+         WINDOW target AS (PARTITION BY object_id)
+         ORDER BY object_id,eligible DESC,(source IS NOT NULL) DESC,oid
+       )
        SELECT a.*,m.evidence->>'field' AS field,
               CASE WHEN ? AND a.eligible AND a.source IS NOT NULL
                    THEN m.evidence->'positions' END AS positions
-       FROM assessed a LEFT JOIN matches m ON (m.mission,m.oid)=(a.mission,a.oid)
-       ORDER BY a.oid`,
+       FROM ranked a LEFT JOIN matches m ON (m.mission,m.oid)=(a.mission,a.oid)`,
         [
           this.catalogue.map((o) => o.id),
           mission,
@@ -163,20 +172,17 @@ export default class NeptuneProgress {
           preview,
         ]
       )
+    const matches = new Map(rows.map((row) => [row.object_id, row]))
     let partial = false
     const objects = this.catalogue.flatMap(({ id, scopes }) => {
-      const proofs = rows.filter((r) => r.object_id === id)
-      const report = proofs.find((r) => r.source && r.eligible)
-      const proof = report ?? proofs.find((r) => !r.source && r.eligible)
-      if (
-        !report &&
-        (proofs.filter((r) => r.source && r.preferred).length >= windowSize ||
-          (!proof && proofs.filter((r) => !r.source && r.preferred).length >= windowSize))
-      )
+      const proof = matches.get(id)
+      if (!proof) return []
+      const verified = proof.eligible && proof.source !== null
+      if (!verified && (proof.fullReports || (!proof.eligible && proof.fullObservations)))
         partial = true
-      if (!proof?.field) return []
+      if (!proof.eligible || !proof.field) return []
       const source = proof.source ?? proof.oid
-      return [{ id, scopes, field: proof.field, source, verification: report?.oid ?? null }]
+      return [{ id, scopes, field: proof.field, source, verification: verified ? proof.oid : null }]
     })
     const confirmed = objects.filter((object) => object.verification).length
     const progress = {

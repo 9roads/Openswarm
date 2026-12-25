@@ -144,7 +144,7 @@ export default class Mission extends MissionSchema {
   // The items are the newest overall, or the newest of each activity.
   async activity(
     trx: Trx | typeof db = db,
-    { limit = 8, each = false }: { limit?: number; each?: boolean } = {}
+    { limit = 8, each = false, scope }: { limit?: number; each?: boolean; scope?: string } = {}
   ) {
     const {
       rows: [activity],
@@ -153,7 +153,8 @@ export default class Mission extends MissionSchema {
       WITH live AS MATERIALIZED (
         SELECT a.agent,i.id,i.handle,i.activity,i.scope,i.intent,i.progress,i.tip,i.created_at
         FROM research_intents i JOIN attempts a ON (a.mission,a.id)=(i.mission,i.id)
-        WHERE i.mission=? ORDER BY i.created_at DESC,i.id LIMIT 1001
+        WHERE i.mission=? AND (?::text IS NULL OR i.scope=?)
+        ORDER BY i.created_at DESC,i.id LIMIT 1001
       )
       SELECT count(DISTINCT agent)::int AS agents,count(*)::int AS investigations,
         count(*) FILTER(WHERE activity='explore')::int AS exploring,
@@ -171,7 +172,7 @@ export default class Mission extends MissionSchema {
           ) ranked WHERE place<=? ORDER BY created_at DESC,id
         ) work) AS items
       FROM live`,
-      [this.slug, each, limit]
+      [this.slug, scope ?? null, scope ?? null, each, limit]
     )
     return activity
   }

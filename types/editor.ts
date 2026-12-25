@@ -1,7 +1,12 @@
+import type EditorDrawing from '../app/editorial/editor_drawing.js'
 import type { tasks } from '../app/values/editorial.js'
 import type { Edition } from '#validators/edition'
 import type { Trx } from '#types/swarm'
 
+export type DrawingLimits = typeof EditorDrawing.cardLimits | typeof EditorDrawing.coverLimits
+export type DrawingBudget = DrawingLimits & { left: number }
+
+export type EditorScope = 'screening' | 'editorial'
 export type Fact = {
   oid: string
   scope: string
@@ -16,6 +21,7 @@ export type Fact = {
 export type EditorialBrief = {
   instructions: string
   diagramExamples: string
+  coverExamples: string
   eligibility: string
   check: (text: string, sources: Fact[]) => void
   facts: (mission: string, oids: string[], trx: Trx) => Promise<Fact[]>
@@ -24,6 +30,7 @@ export type EditorialBrief = {
 export type PublicEdition = {
   id: string
   published: string
+  drawing: Edition['drawing']
   headline: string
   items: { title: string; description: string }[]
 }
@@ -40,7 +47,3 @@ export type EditorialPass = {
   through: string
 }
 export type Highlight = Omit<Edition['highlights'][number], 'sources'> & { sources: Fact[] }
-export type EditorialSnapshot = {
-  prompt: string
-  facts: Fact[]
-}

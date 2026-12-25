@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import ResearchTree, { researchPolicy, attributes } from '#lib/research_tree'
 import type BeyondPilot from '#tests/helpers/beyond'
 import { api, seed } from '#tests/helpers/beyond'
+import type TestEditor from '#tests/helpers/editor'
 import { reservations } from '#tests/helpers/editor'
 
 export const submit = (id: string) => reservations + '/' + id + '/submissions'
@@ -63,4 +64,27 @@ export async function prepare(
   transfer.assertStatus(200)
   await f.finishTransfer(token, transfer.body().id)
   return { ...push, snapshot: { commit, files: snapshotFiles } }
+}
+
+export async function pendingAfterPublication(f: BeyondPilot, editor: TestEditor) {
+  const pushes = api + '/pushes'
+  const { token } = await f.user()
+  const sol = await editor.join('screening')
+  const astra = await editor.join()
+  const attempt = await f.start(token)
+  const first = await prepare(f, token, attempt.id)
+  const queued = await f.request(pushes, token, first)
+  queued.assertStatus(202)
+  const firstReview = await f.request(reservations, sol, { task: 'screening' })
+  firstReview.assertStatus(201)
+  f.repo.promote = async (repo, push) => {
+    f.repo.refs.set(repo + '/' + push.ref, push.oid)
+  }
+  const published = await f.request(submit(firstReview.body().id), sol, { decision: 'approve' })
+  published.assertStatus(200)
+  const second = await prepare(f, token, attempt.id, first.tip, true)
+  const waiting = await f.request(pushes, token, second)
+  waiting.assertBodyContains({ state: 'pending' })
+
+  return { sol, astra, tip: second.tip }
 }

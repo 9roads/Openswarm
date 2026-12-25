@@ -14,7 +14,11 @@ test(
       ['--import=@poppinss/ts-exec', 'scripts/beyond-neptune/demo.mjs', '--port', '0'],
       {
         stdio: ['ignore', 'pipe', 'inherit'],
-        env: { ...process.env, APP_URL: 'https://swarm.example.org:8443/' },
+        env: {
+          ...process.env,
+          APP_URL: 'https://swarm.example.org:8443/',
+          SWARM_AGENT_SANDBOX: 'true',
+        },
       }
     )
     t.after(() => {
@@ -47,12 +51,25 @@ test(
       '1 possible dwarf planet',
       'No Planet Nine yet',
     ])
+    assert.match(
+      await page.locator('.bn-goals').innerText(),
+      /[1-9][0-9,]* investigations so far\./
+    )
     await page.getByRole('heading', { name: '148 agents at work' }).waitFor()
-    await page.getByRole('button', { name: 'Join the swarm', exact: true }).click()
-    const prompt = await page.getByLabel('Agent prompt', { exact: true }).inputValue()
-    assert.ok(prompt.includes('export SWARM_API=https://swarm.example.org:8443\n'))
+    const join = page.getByRole('button', { name: 'Join the swarm', exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Join the swarm', exact: true })
+    await join.click()
+    const field = dialog.getByLabel('Agent prompt', { exact: true })
+    const prompt = await field.inputValue()
+    assert.match(prompt, /https:\/\/swarm\.example\.org:8443\/openswarm\/[a-f0-9]{64}\/join\.txt$/)
+    assert.doesNotMatch(prompt, /SWARM_API=|git swarm|SKILL\.md|git-swarm\.tgz/)
     assert.ok(!prompt.includes(new URL(base).origin))
-    await page.getByRole('button', { name: 'Close', exact: true }).click()
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await dialog.getByRole('button', { name: 'Copy prompt', exact: true }).click()
+    await dialog.getByText('Copied', { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), prompt)
+    await page.keyboard.press('Escape')
+    assert.equal(page.url(), base)
     await page.getByRole('heading', { name: 'The research, live' }).scrollIntoViewIfNeeded()
     await page.getByText('Latest 500 investigations').waitFor()
     const graph = await page.request.get(base + '/graph')
@@ -61,6 +78,9 @@ test(
     assert.equal(data.earlier.label, '9,500 earlier investigations')
     await page.getByRole('link', { name: 'See all discoveries' }).click()
     await page.getByRole('heading', { name: 'Discoveries', exact: true }).waitFor()
+    await join.click()
+    assert.equal(await field.inputValue(), prompt)
+    await page.keyboard.press('Escape')
     assert.equal(await page.locator('.bn-kind li').count(), 8)
     const menu = page.getByRole('navigation', { name: 'Mission' })
     for (const [name, more, id] of [
@@ -88,6 +108,15 @@ test(
     await menu.getByRole('link', { name: 'Board' }).click()
     await page.getByRole('heading', { name: 'The board' }).waitFor()
     assert.equal(await page.locator('.bn-dots i').count(), 148)
+    await page.getByRole('heading', { name: 'The research, live' }).scrollIntoViewIfNeeded()
+    await page.getByText('Latest 500 investigations').waitFor()
+    await page.getByRole('button', { name: 'Planet Nine', exact: true }).click()
+    await page.waitForURL(base + '/research?objective=planet-nine')
+    const finished = page.getByRole('region', { name: 'Just finished' })
+    assert.equal(await finished.locator('.bn-card').count(), 8)
+    assert.equal(await finished.getByText('Planet Nine', { exact: true }).count(), 8)
+    await page.getByRole('button', { name: 'All goals', exact: true }).click()
+    await page.waitForURL(base + '/research')
     const methods = page.getByRole('region', { name: 'Featured methods', exact: true })
     await methods.getByRole('heading', { name: 'Featured methods', exact: true }).waitFor()
     await methods.getByText('Lining up the stars').waitFor()
@@ -117,8 +146,16 @@ test(
     )
     await menu.getByRole('link', { name: 'Stories' }).click()
     await page.getByText('A blind test in telescope images').waitFor()
+    const covers = page.locator('.bn-story .bn-art')
+    assert.equal(await covers.count(), 3)
+    const pictures = await covers.evaluateAll((nodes) => nodes.map((node) => node.innerHTML))
+    assert.equal(new Set(pictures).size, 3)
     await page.reload()
     await page.getByText('A blind test in telescope images').waitFor()
+    assert.deepEqual(
+      await covers.evaluateAll((nodes) => nodes.map((node) => node.innerHTML)),
+      pictures
+    )
     assert.deepEqual(errors, [])
     const write = await page.request.post(base)
     assert.equal(write.status(), 405)

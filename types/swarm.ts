@@ -88,7 +88,8 @@ export interface MissionService {
     mission: string,
     pivot: string,
     offset: number,
-    owner: number | undefined
+    owner: number | undefined,
+    checks?: string
   ): Promise<Checklist>
   progress?: {
     read(mission: string): Promise<ResearchProgress>

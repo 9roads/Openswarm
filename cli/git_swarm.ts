@@ -1,11 +1,13 @@
 #!/usr/bin/env node
+import Editor from './editor.js'
 import { parseArgs } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
-import { Client, RequestError } from './client.js'
+import { apiOrigin, Client, RequestError } from './client.js'
 import type { Attempt, AttemptState } from '../types/cli.js'
-import { Git, read, save } from './git.js'
+import { Git } from './git.js'
+import Workspace, { read, save } from './workspace.js'
 import {
   activities,
   digest,
@@ -18,9 +20,12 @@ import LfsClient from './lfs.js'
 import Investigation from './investigation.js'
 import RecordMetadata from '../lib/record_metadata.js'
 import { ArtifactClient } from './artifacts.js'
+import ResearchSandbox from './sandbox.js'
+import ResearchRuntime from './runtime.js'
 
 const api = new Client()
 const git = new Git()
+const workspace = new Workspace()
 
 class SwarmCommand {
   private required(value: string | undefined, what: string) {
@@ -32,7 +37,51 @@ class SwarmCommand {
     return oid
   }
 
+  private async mission() {
+    const connection = git.connection()
+    const path = '/missions/' + connection.slug
+    const mission = await api.request<MissionInfo>(path)
+    if (
+      mission.seed !== connection.seed ||
+      mission.url !== connection.url ||
+      mission.slug !== connection.slug
+    )
+      throw new Error('Repository mapping changed')
+    return { path, mission }
+  }
+
+  private sandbox() {
+    if (!workspace.record?.attempt) throw new Error('Run this from an investigation worktree root')
+    const { api: origin, slug, attempt } = git.workspace()
+    return new ResearchSandbox(
+      git.cwd,
+      join(workspace.home, 'runs', digest(JSON.stringify([origin, slug, attempt])))
+    )
+  }
+
+  async research(script: string, args: string[]) {
+    const sandbox = this.sandbox()
+    sandbox.validate(script)
+    const { path, mission } = await this.mission()
+    if (!mission.sandbox) throw new Error('Sandbox runs are unavailable for this mission')
+    const state = read<AttemptState>(git.path)
+    if (!mission.filePolicy || state.outcome !== 'active' || state.closing || state.pending)
+      throw new Error('Check git swarm status before running research')
+    const active = await api.request<Attempt>(
+      path + '/attempts/' + encodeURIComponent(state.id) + '/resume',
+      {}
+    )
+    if (
+      active.id !== state.id ||
+      active.generation !== state.generation ||
+      active.outcome !== 'active'
+    )
+      throw new Error('Investigation lease changed')
+    return sandbox.execute(script, args, mission.files)
+  }
+
   async run(): Promise<unknown> {
+    if (process.argv[2] === 'editor') return new Editor(api).research(process.argv.slice(3))
     const {
       values: flags,
       positionals: [command, arg, other],
@@ -40,6 +89,7 @@ class SwarmCommand {
       allowPositionals: true,
       options: {
         help: { type: 'boolean' },
+        managed: { type: 'boolean' },
         json: { type: 'boolean' },
         complete: { type: 'boolean' },
         externalize: { type: 'boolean' },
@@ -52,6 +102,7 @@ class SwarmCommand {
         key: { type: 'string' },
         dir: { type: 'string' },
         offset: { type: 'string' },
+        checks: { type: 'string' },
         pseudonym: { type: 'string' },
         scope: { type: 'string' },
         output: { type: 'string' },
@@ -65,10 +116,18 @@ class SwarmCommand {
       return {
         activities,
         commands: [
+          'setup',
+          'doctor',
+          'workspace',
+          'default',
+          'handoff',
+          'run',
+          'clean',
           'login',
           'logout',
           'join',
           'decide',
+          'editor',
           'search',
           'inspect',
           'fetch',
@@ -85,32 +144,52 @@ class SwarmCommand {
           'artifact add',
           'artifact get',
         ],
+        research:
+          'git swarm run research/SCRIPT.py [ARG...] · Python with pinned inline dependencies. Run git swarm doctor to check isolation.',
         summary:
           'The summary in swarm.json is public. State the result in one plain sentence that a curious reader without training understands.',
       }
+    if (command === 'workspace') return workspace.list()
+    if (command === 'clean') return this.sandbox().clean()
+    if (command === 'setup' || command === 'doctor') {
+      const runtime = new ResearchRuntime()
+      if (command === 'setup') await runtime.provision()
+      return runtime.doctor()
+    }
     if (command === 'login') return api.login(Boolean(flags.json))
     if (command === 'logout') return api.logout()
     if (command === 'join') {
       const slug = required(arg, 'mission slug')
       if (!/^[a-z0-9-]+$/.test(slug)) throw new Error('Invalid slug')
-      return git.join(
-        await api.request<MissionInfo>('/missions/' + slug),
-        flags.dir ?? slug,
-        flags.pseudonym
+      const info = await api.request<MissionInfo>('/missions/' + slug)
+      if (info.slug !== slug) throw new Error('Unexpected mission')
+      if (!flags.managed) return git.join(info, flags.dir ?? slug, flags.pseudonym)
+      if (!info.filePolicy || flags.dir)
+        throw new Error('Use --managed for a research mission without --dir')
+      const dir = workspace.managed(apiOrigin, slug)
+      if (!existsSync(dir)) return git.join(info, dir, flags.pseudonym)
+      const existing = new Git(dir)
+      const saved = existing.workspace()
+      if (
+        saved.repository !== dir ||
+        saved.slug !== slug ||
+        saved.seed !== info.seed ||
+        saved.url !== info.url
       )
+        throw new Error('Existing workspace does not match this mission')
+      existing.installInstructions(slug)
+      return { path: dir, mission: slug, seed: info.seed, existing: true }
     }
 
-    const connection = git.connection()
-    const path = '/missions/' + connection.slug
-    const mission = await api.request<MissionInfo>(path)
-    if (
-      mission.seed !== connection.seed ||
-      mission.url !== connection.url ||
-      mission.slug !== connection.slug
-    )
-      throw new Error('Repository mapping changed')
+    const { path, mission } = await this.mission()
+    if (command === 'default' || command === 'handoff') {
+      git.workspace()
+      return command === 'default'
+        ? workspace.select()
+        : workspace.handoff(required(arg, 'handoff note'))
+    }
     if (command === 'decide') {
-      return new Investigation(git.common, api, path).decide(flags.key, flags.offset)
+      return new Investigation(git.common, api, path).decide(flags.key, flags.offset, flags.checks)
     }
     const artifacts = new ArtifactClient(api, path, git, mission)
     const offset = encodeURIComponent(flags.offset ?? '0')
@@ -458,7 +537,18 @@ class SwarmCommand {
   }
 }
 const json = process.argv.includes('--json')
-if (process.argv[2] === 'lfs-credentials') {
+if (process.argv[2] === 'run') {
+  // Everything following the script name belongs to the script, including --json.
+  new SwarmCommand()
+    .research(process.argv[3], process.argv.slice(4))
+    .then((status) => {
+      process.exitCode = status
+    })
+    .catch((error: Error) => {
+      process.stderr.write(error.message + '\n')
+      process.exitCode = 1
+    })
+} else if (process.argv[2] === 'lfs-credentials') {
   LfsClient.credential(process.argv[3]).catch(() => {
     process.stderr.write('OpenSwarm LFS credential unavailable. Run git swarm login.\n')
     process.exitCode = 1

@@ -44,8 +44,8 @@ jobs:
             sudo apt-get install -y --no-install-recommends git-lfs
           fi
           node scripts/check_lfs_transport.mjs
-      - name: Create a disposable editor invitation
-        run: echo "SWARM_EDITOR_TOKEN_BEYOND_NEPTUNE=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - name: Create a disposable screening invitation
+        run: echo "SWARM_SCREENING_TOKEN_BEYOND_NEPTUNE=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - name: Compile the overlay and test the upstream server
         run: |
           docker compose --profile full build --build-arg CONTRACT_TESTS=1 walgit

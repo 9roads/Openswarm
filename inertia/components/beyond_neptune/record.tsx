@@ -9,7 +9,7 @@ import type { EvidencePage } from './types'
 
 // Every technical detail of one report. Nothing on the page above replaces it.
 export default function Record({ data }: { data: EvidencePage }) {
-  const { beyondDemo } = usePage<{ beyondDemo?: boolean }>().props
+  const { beyondDemo } = usePage().props
   const e = data.entry
   const d = e.details
   const Heading = d ? 'h4' : 'h2'

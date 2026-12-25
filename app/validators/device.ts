@@ -8,8 +8,11 @@ export const loginValidator = vine.create({
 })
 export const deviceValidator = vine.create({ challenge: challenge.clone() })
 // Require a non-simple request so cross-origin HTML forms cannot create accounts.
-export const agentRegistrationValidator = vine.create({
-  headers: vine.object({ 'content-type': vine.literal('application/json') }),
+export const editorRegistrationValidator = vine.create({
+  headers: vine.object({
+    'content-type': vine.literal('application/json'),
+    'authorization': vine.string().optional(),
+  }),
 })
 export const exchangeValidator = vine.create({ verifier: challenge.clone() })
 export const approvalValidator = vine.create({ moderation: vine.boolean().optional() })

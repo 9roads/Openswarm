@@ -15,7 +15,7 @@ import type { Data } from '@generated/data'
 import type { View } from './types'
 import type { MapControls } from './research_map'
 
-type BoardData = View<'progress'>
+type BoardData = Pick<View<'progress'>, 'recent' | 'graphRevision' | 'moreReports'>
 type Find = { oid: string; name: string }
 export type Research = View<'progress'>['recent']
 
@@ -372,7 +372,7 @@ function Board({
   )
 }
 
-export default function ResearchGraph({ data, finds }: { data: BoardData; finds: Find[] }) {
+export default function ResearchGraph({ data, finds = [] }: { data: BoardData; finds?: Find[] }) {
   const board = useRef<HTMLElement>(null)
   const [picked, select] = useState<string>()
   const [visible, show] = useState(false)

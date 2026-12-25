@@ -1,4 +1,4 @@
-import { drawingValidator } from '#validators/editor_drawing'
+import EditorDrawing from '../../app/editorial/editor_drawing.js'
 
 // Fictional editor output follows the same validation path as a live illustration.
 const diagrams = {
@@ -98,5 +98,5 @@ const diagrams = {
 }
 
 export function demoDrawing(slot) {
-  return drawingValidator.validate(`<svg viewBox="0 0 180 120">${diagrams[slot]}</svg>`)
+  return new EditorDrawing(`<svg viewBox="0 0 180 120">${diagrams[slot]}</svg>`).asCard()
 }

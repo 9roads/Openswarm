@@ -9,7 +9,8 @@ import type { MissionInfo } from '../lib/protocol.js'
 import type { AttemptState, TransferStatus } from '../types/cli.js'
 import type { LfsObject } from '../types/protocol.js'
 import { Client, apiOrigin, RequestError } from './client.js'
-import { Git, save } from './git.js'
+import { Git } from './git.js'
+import { save } from './workspace.js'
 
 const exec = promisify(execFile)
 

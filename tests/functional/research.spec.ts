@@ -888,6 +888,31 @@ test.group('Open research', (group) => {
       assert.equal(detail.replicated, 0)
     })
 
+  test('the first eligible verification by commit ID wins for each survey object', async ({
+    research: f,
+    assert,
+  }) => {
+    const author = await f.user()
+    const first = await f.user('first')
+    const second = await f.user('second')
+    const source = await f.contribute(author.token, root, {}, match)
+    const verify = (token: string) =>
+      f.contribute(
+        token,
+        source,
+        {
+          kind: 'verification',
+          links: [{ target: source, relation: 'verifies', why: 'Same track.' }],
+        },
+        match
+      )
+    const reports = [await verify(first.token), await verify(second.token)].sort()
+    const board = await f.board(author.token)
+    assert.lengthOf(board.research.progress.objects, 1)
+    assert.equal(board.research.progress.objects[0].verification, reports[0])
+    assert.equal(board.research.progress.objects[0].source, source)
+  })
+
   test('a long suspended history loses credit immediately and reconciliation finds another author', async ({
     research: f,
     assert,

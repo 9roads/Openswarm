@@ -1,6 +1,8 @@
 import type { Finding } from '#types/beyond_neptune'
 import type { OpenChecks } from '#types/discovery'
 import { test } from '@japa/runner'
+import participant from '#config/participant'
+import { api as tracklets } from '#tests/helpers/pilot'
 import { randomUUID } from 'node:crypto'
 import BeyondPilot, {
   api,
@@ -16,11 +18,66 @@ import BeyondPilot, {
 } from '#tests/helpers/beyond'
 import { objectives } from '#missions/beyond-neptune/standards'
 import { pointer } from '#tests/helpers/lfs'
+import { challenger, checklist, incumbent } from '#tests/helpers/checklist'
 
 test.group('Beyond Neptune research', (group) => {
   group.each.setup(async ({ context }) => {
     context.beyond = new BeyondPilot(context.client)
     return context.beyond.setup()
+  })
+
+  test('joining requires a contributor login even when the dashboard is public', async ({
+    client,
+    beyond: f,
+  }) => {
+    const guest = await client.get(api).header('accept', 'application/json')
+    guest.assertStatus(401)
+    const account = await f.user()
+    const joined = await f.request(api, account.token)
+    joined.assertStatus(200)
+    joined.assertBodyContains({ slug: 'beyond-neptune', seed })
+  })
+
+  test('the CLI sees sandbox availability when enabled is {enabled}')
+    .with([{ enabled: true }, { enabled: false }])
+    .run(async ({ beyond: f, cleanup }, { enabled }) => {
+      const previous = participant.enabled
+      cleanup(() => {
+        participant.enabled = previous
+      })
+      participant.enabled = enabled
+      const account = await f.user()
+      const response = await f.request(api, account.token)
+      response.assertStatus(200)
+      response.assertBodyContains({ sandbox: enabled })
+    })
+
+  test('Tracklets does not advertise the Beyond Neptune sandbox', async ({ beyond: f, assert }) => {
+    const account = await f.user()
+    const response = await f.request(tracklets, account.token)
+    response.assertStatus(200)
+    assert.notProperty(response.body(), 'sandbox')
+  })
+
+  test('the former public registration endpoint cannot issue a credential', async ({ client }) => {
+    const response = await client
+      .post(api + '/agents')
+      .header('accept', 'application/json')
+      .json({})
+    response.assertStatus(404)
+  })
+
+  test('a former guest credential cannot join, read the board or start work', async ({
+    beyond: f,
+  }) => {
+    const account = await f.user()
+    const { token } = await f.token(account.owner, ['contribute:beyond-neptune'])
+    const join = await f.request(api, token)
+    join.assertStatus(403)
+    const board = await f.request(api + '/explore', token)
+    board.assertStatus(403)
+    const start = await f.request(api + '/attempts', token, {})
+    start.assertStatus(403)
   })
 
   test('a fresh board presents all objectives without prescribing a question', async ({
@@ -63,31 +120,111 @@ test.group('Beyond Neptune research', (group) => {
     assert.equal(result.research.progress.objectives.planetNine, 'Searching')
   })
 
-  test('an unchanged research board rotates through every open claim once across pages', async ({
+  test('the checklist weighs the claim according to reader ownership ({own})')
+    .with([{ own: false }, { own: true }])
+    .run(async ({ beyond: f, assert }, { own }) => {
+      const board = await checklist(f, own)
+      const picks = await board.preview()
+      assert.equal(picks.includes(incumbent), !own)
+      assert.equal(picks.includes(challenger), own)
+    })
+
+  test('the checklist uses the latest public finding for freshness and outcome', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const board = await checklist(f)
+    await board.finding(4, { days: 16 })
+    assert.include(await board.preview(), challenger)
+    await board.finding(3, { outcome: 'inconclusive' })
+    assert.notInclude(await board.preview(), challenger)
+    await board.finding(2, { visible: false })
+    assert.notInclude(await board.preview(), challenger)
+    await board.finding(1)
+    assert.include(await board.preview(), challenger)
+  })
+
+  test('the reader is familiar only while their finding is among the last four public findings', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const board = await checklist(f)
+    await board.finding(6, { own: true })
+    await board.finding(5)
+    await board.finding(4, { visible: false })
+    await board.finding(3)
+    await board.finding(2)
+    assert.notInclude(await board.preview(), challenger)
+    await board.finding(1)
+    assert.include(await board.preview(), challenger)
+  })
+
+  test('a live attempt on a finding lowers its claim in the preview until expiry', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const board = await checklist(f)
+    const finding = await board.finding(1)
+    assert.include(await board.preview(), challenger)
+    const expire = await board.lease(seed, finding)
+    assert.notInclude(await board.preview(), challenger)
+    await expire()
+    assert.include(await board.preview(), challenger)
+  })
+
+  test('an attempt with matching base and tip counts only once per claim', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const board = await checklist(f)
+    const claim = 'a'.repeat(40)
+    await board.lease(claim)
+    assert.include(await board.preview(), claim)
+    await board.lease(claim)
+    assert.notInclude(await board.preview(), claim)
+  })
+
+  test('checklist browsing is independent of report pages and retains its place after new work', async ({
     beyond: f,
     assert,
   }) => {
     const author = await f.user()
     const reader = await f.user('reader')
     const claims = []
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 11; i++)
       claims.push(
         await f.openClaim(author.token, { ...pattern, subject: 'Orbit sample ' + i }, 'planet-nine')
       )
-    }
-
     const first = await f.board(reader.token)
-    const next = await f.request(api + '/explore?offset=4', reader.token)
-    next.assertStatus(200)
-    const second = next.body()
-    assert.equal(first.cursor, second.cursor)
-    assert.lengthOf(first.research.openChecks, 4)
-    assert.lengthOf(second.research.openChecks, 3)
-    const combined: OpenChecks[] = [...first.research.openChecks, ...second.research.openChecks]
+    const page = async (query: string) => {
+      const result = await f.request(api + '/explore?' + query, reader.token)
+      result.assertStatus(200)
+      return result.body()
+    }
+    const reports = await page('offset=' + first.next)
+    assert.deepEqual(reports.research.openChecks, first.research.openChecks)
+    assert.deepEqual(reports.research.nextChecks, first.research.nextChecks)
+    const seen: OpenChecks[] = [...first.research.openChecks]
+    assert.lengthOf(seen, 4)
+    await f.submit(author.token)
+    let cursor = first.research.nextChecks
+    while (cursor && seen.length <= claims.length) {
+      const next = await page('checks=' + cursor)
+      seen.push(...next.research.openChecks)
+      cursor = next.research.nextChecks
+    }
+    assert.isNull(cursor)
+    assert.lengthOf(seen, claims.length)
     assert.sameMembers(
-      combined.map((item) => item.source),
+      seen.map((row) => row.source),
       claims
     )
+  })
+
+  test('a malformed checklist cursor is rejected', async ({ beyond: f }) => {
+    const { token } = await f.user()
+    const res = await f.request(api + '/explore?checks=start.' + '1'.repeat(41), token)
+    res.assertStatus(422)
   })
 
   test('a proposal and a measured null remain useful without a discovery', async ({

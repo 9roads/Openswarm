@@ -1,5 +1,6 @@
 import Board from './board'
 import Highlights from './highlights'
+import ResearchGraph from './research_graph'
 import Objective from './objective'
 import Standing from './standing'
 import type { BeyondPage } from '~/components/beyond_neptune/types'
@@ -28,8 +29,14 @@ export default function Collection({
     <>
       {board ? (
         <>
-          <Board activity={activity} finished={research.rows} more={research.more} />
+          <Board
+            objective={board.objective}
+            activity={activity}
+            finished={research.rows}
+            more={research.more}
+          />
           <Highlights cards={board.highlights} />
+          <ResearchGraph data={board} />
           <h2 id="investigations">Look something up</h2>
         </>
       ) : (
@@ -39,7 +46,7 @@ export default function Collection({
         data={data}
         key={[objective, data.scope, data.q, discoveries ? data.type : data.kind].join('|')}
       />
-      {selected && <h2 className="bn-subtitle">{names[selected]}</h2>}
+      {!board && selected && <h2 className="bn-subtitle">{names[selected]}</h2>}
       {board ? null : data.rows.length ? (
         discoveries ? (
           <ul className="bn-list">

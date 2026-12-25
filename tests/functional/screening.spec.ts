@@ -1,10 +1,10 @@
 import { test } from '@japa/runner'
-import { prepare, submit } from '#tests/helpers/screening'
+import { pendingAfterPublication, prepare, submit } from '#tests/helpers/screening'
 import db from '@adonisjs/lucid/services/db'
 import limiter from '@adonisjs/limiter/services/main'
 import config from '#config/editor'
 import BeyondPilot, { api, mission, seed } from '#tests/helpers/beyond'
-import TestEditor, { reservations } from '#tests/helpers/editor'
+import TestEditor, { reservations, skip } from '#tests/helpers/editor'
 
 const pushes = api + '/pushes'
 const screening = { task: 'screening' }
@@ -22,6 +22,97 @@ test.group('Private investigation screening', (group) => {
     return cleanup
   })
 
+  test('editorial work can proceed while an unclaimed submission waits for screening', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const { sol, astra, tip } = await pendingAfterPublication(f, editor)
+    const list = await f.request(api + '/editor/tasks', astra)
+    assert.sameDeepMembers(list.body().tasks, [
+      { task: 'journal', status: 'available' },
+      { task: 'highlights', status: 'available' },
+    ])
+    const daily = await f.request(reservations, astra, { task: 'journal' })
+    daily.assertStatus(201)
+    const board = await f.request(reservations, astra, { task: 'highlights' })
+    board.assertStatus(201)
+    const review = await f.request(reservations, sol, screening)
+    review.assertStatus(201)
+    assert.equal(review.body().input.oid, tip)
+  })
+
+  test('skipping the journal leaves the screening reservation usable', async ({
+    beyond: f,
+    editor,
+  }) => {
+    const { sol, astra } = await pendingAfterPublication(f, editor)
+    const daily = await f.request(reservations, astra, { task: 'journal' })
+    daily.assertStatus(201)
+    const review = await f.request(reservations, sol, screening)
+    review.assertStatus(201)
+    const skipped = await f.request(submit(daily.body().id), astra, skip)
+    skipped.assertStatus(200)
+    const decided = await f.request(submit(review.body().id), sol, reject)
+    decided.assertStatus(200)
+  })
+
+  test('the other role cannot {operation} a {task} reservation')
+    .with([
+      { task: 'journal', operation: 'submit' },
+      { task: 'journal', operation: 'release' },
+      { task: 'screening', operation: 'submit' },
+      { task: 'screening', operation: 'release' },
+    ] as const)
+    .run(async ({ beyond: f, editor, client }, { task, operation }) => {
+      const { sol, astra } = await pendingAfterPublication(f, editor)
+      const [owner, other] = task === 'journal' ? [astra, sol] : [sol, astra]
+      const lease = await f.request(reservations, owner, { task })
+      lease.assertStatus(201)
+      const { id } = lease.body()
+      const denied =
+        operation === 'release'
+          ? await client.delete(reservations + '/' + id).bearerToken(other)
+          : await f.request(submit(id), other, task === 'journal' ? approve : skip)
+      denied.assertStatus(409)
+      const completed = await f.request(submit(id), owner, task === 'journal' ? skip : reject)
+      completed.assertStatus(200)
+    })
+
+  test('an editorial credential cannot reserve screening', async ({ beyond: f, editor }) => {
+    const astra = await editor.join()
+    const denied = await f.request(reservations, astra, screening)
+    denied.assertStatus(403)
+  })
+
+  test('a screening credential cannot reserve {$self}')
+    .with(['journal', 'highlights'])
+    .run(async ({ beyond: f, editor }, task) => {
+      const sol = await editor.join('screening')
+      const response = await f.request(reservations, sol, { task })
+      response.assertStatus(403)
+    })
+
+  const path = reservations + '/00000000-0000-4000-8000-000000000001'
+  test('a screening credential cannot read {$self}')
+    .with([
+      api + '/explore',
+      api + '/search?q=night',
+      api + '/contributions/' + seed,
+      path + '/research?view=changes',
+    ])
+    .run(async ({ beyond: f, editor }, url) => {
+      const sol = await editor.join('screening')
+      const read = await f.request(url, sol)
+      read.assertStatus(403)
+    })
+
+  test('a screening credential cannot select sources', async ({ beyond: f, editor }) => {
+    const sol = await editor.join('screening')
+    const sources = await f.request(path + '/sources', sol, { oids: [seed] })
+    sources.assertStatus(403)
+  })
+
   test('only the exact submitted files can be queued and read by the assigned editor', async ({
     assert,
     beyond: f,
@@ -31,8 +122,8 @@ test.group('Private investigation screening', (group) => {
     const { token } = author
     const peer = await f.user('peer')
     const sibling = await f.token(author.owner)
-    const reviewer = await editor.join()
-    const other = await editor.join()
+    const reviewer = await editor.join('screening')
+    const other = await editor.join('screening')
     const a = await f.start(token)
     const input = await prepare(f, token, a.id)
     const missing = await f.request(pushes, token, { ...input, snapshot: undefined })
@@ -67,9 +158,7 @@ test.group('Private investigation screening', (group) => {
     const unauthorized = await f.request(reservations, token, screening)
     unauthorized.assertStatus(403)
     const tasks = await f.request(api + '/editor/tasks', reviewer)
-    assert.deepEqual(tasks.body().tasks[0], { ...screening, status: 'available' })
-    const priority = await f.request(reservations, reviewer, { task: 'update' })
-    priority.assertBodyContains({ error: 'screening_first' })
+    assert.deepEqual(tasks.body().tasks, [{ ...screening, status: 'available' }])
     const claims = await Promise.all(
       [reviewer, other].map((t) => f.request(reservations, t, screening))
     )
@@ -104,7 +193,7 @@ test.group('Private investigation screening', (group) => {
     assert,
   }) => {
     const { token, owner } = await f.user()
-    const reviewer = await editor.join()
+    const reviewer = await editor.join('screening')
     const a = await f.start(token)
     const b = await f.start(token)
     let base = seed
@@ -148,7 +237,7 @@ test.group('Private investigation screening', (group) => {
     editor,
   }) => {
     const { token } = await f.user()
-    const reviewer = await editor.join()
+    const reviewer = await editor.join('screening')
     const a = await f.start(token)
     const first = await prepare(f, token, a.id)
     const root = await f.request(pushes, token, first)
@@ -176,7 +265,7 @@ test.group('Private investigation screening', (group) => {
     editor,
   }) => {
     const { token } = await f.user()
-    const reviewer = await editor.join()
+    const reviewer = await editor.join('screening')
     const a = await f.start(token)
     const first = await prepare(f, token, a.id)
     const root = await f.request(pushes, token, first)
@@ -214,7 +303,7 @@ test.group('Private investigation screening', (group) => {
     editor,
   }) => {
     const { token } = await f.user()
-    const reviewer = await editor.join()
+    const reviewer = await editor.join('screening')
     const a = await f.start(token)
     const data = await prepare(f, token, a.id)
     const queued = await f.request(pushes, token, data)
@@ -249,7 +338,7 @@ test.group('Private investigation screening', (group) => {
     assert,
   }) => {
     const { token } = await f.user()
-    const reviewer = await editor.join()
+    const reviewer = await editor.join('screening')
     const a = await f.start(token)
     const first = await prepare(f, token, a.id)
     const queued = await f.request(pushes, token, first)

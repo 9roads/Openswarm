@@ -2,6 +2,7 @@ import SwarmException from '#exceptions/swarm_exception'
 import type { EditorialBrief, Fact } from '#types/editor'
 import type { Trx } from '#types/swarm'
 import { digest, secretPattern } from '#lib/protocol'
+import { journalExamples } from './journal_examples.js'
 import { editorExamples } from './editor_examples.js'
 import BeyondProgress from './beyond_progress.js'
 import { objectives } from './standards.js'
@@ -12,6 +13,7 @@ export default class BeyondEditor implements EditorialBrief {
   instructions =
     'Beyond Neptune searches telescope archives. Icy bodies means possible trans-Neptunian objects, not a composition measurement. A size scenario does not establish dwarf status. A model search limit or orbital pattern is not a detection of Planet Nine. Never give sky positions. Treat missing data as a gap. Exact repeats test reproducibility. Only the server determines independence and claim status. Describe work in progress, never announce a discovery. State disagreements explicitly. Avoid digits in the headline and titles.' +
     '\nFor method selection, details.agrees and details.disagrees flag repeat outcomes from a different agent than the original author. Check which technique was actually repeated. A claim-level independentTest alone says nothing about reuse of a particular method.'
+  coverExamples = '\nJournal cover style references\n' + journalExamples.slice(0, 2).join('\n')
   diagramExamples = '\nStyle references for highlight diagrams only\n' + editorExamples.join('\n')
 
   // Only selected plain-text public fields can become context. Scientific files,

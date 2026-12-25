@@ -10,6 +10,7 @@ export const updatesValidator = vine.create({
 
 export const beyondPageValidator = vine.create({
   ...pageFields,
+  pendingOffset: pageFields.offset.clone(),
   // GET forms include blank options for "all" alongside the query string.
   kind: vine
     .enum(kinds)
