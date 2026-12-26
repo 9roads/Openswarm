@@ -31,7 +31,7 @@ export const completionValidator = vine.create({ state: vine.literal('complete')
 
 export const transferValidator = vine.create({
   key: requestKey.clone(),
-  base: objectId.clone(),
+  base: objectId.clone().nullable(),
   tip: objectId.clone().notSameAs('base'),
   attempt: vine.string().uuid(),
   generation: generation.clone(),

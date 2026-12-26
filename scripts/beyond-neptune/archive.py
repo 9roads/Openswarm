@@ -12,6 +12,7 @@ import signal
 import sys
 import tempfile
 import time
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
@@ -109,13 +110,24 @@ def verify(path, product):
 
 
 @contextmanager
-def download(url, directory, bound, meter, deadline, *, exact=False):
+def download(url, directory, bound, meter, deadline, *, name, exact=False):
     if time.monotonic() >= deadline:
         raise TimeoutError("Transfer deadline exceeded")
     request = Request(url, headers={"Accept-Encoding": "identity",
                                     "User-Agent": "OpenSwarm/1 (bounded research reader)"})
     # One try. A throttled request ends the investigation's fetch. No retry loop.
-    with build_opener(LocalRedirects).open(request, timeout=min(45, deadline-time.monotonic())) as response:
+    # Report the reviewed destination and product, never a provider's response text or query.
+    source = f"{name} at {urlsplit(url).hostname}"
+    try:
+        stream = build_opener(LocalRedirects).open(request, timeout=min(45, deadline-time.monotonic()))
+    except HTTPError as exc:
+        exc.close()
+        raise OSError(f"{source} returned HTTP {exc.code}") from None
+    except (TimeoutError, URLError) as exc:
+        if isinstance(getattr(exc, "reason", exc), TimeoutError):
+            raise TimeoutError(f"{source} timed out") from None
+        raise OSError(f"{source} was unreachable") from None
+    with stream as response:
         length = response.getheader("Content-Length")
         if (response.status != 200 or response.getheader("Content-Encoding", "identity") != "identity"
                 or (length and (int(length) > bound or (exact and int(length) != bound)))):
@@ -127,7 +139,10 @@ def download(url, directory, bound, meter, deadline, *, exact=False):
                 while True:
                     if time.monotonic() >= deadline:
                         raise TimeoutError("Transfer deadline exceeded")
-                    block = response.read1(min(65536, bound + 1 - received))
+                    try:
+                        block = response.read1(min(65536, bound + 1 - received))
+                    except TimeoutError:
+                        raise TimeoutError(f"{source} timed out") from None
                     if not block:
                         break
                     received += len(block)
@@ -196,7 +211,7 @@ def read_products(directory, ids, fetch, investigation=None):
             for name, path in missing.items():
                 source, product = PRODUCTS[name]
                 with download(endpoint(source, product), directory, product["bytes"],
-                              meter, deadline, exact=True) as temp:
+                              meter, deadline, name=name, exact=True) as temp:
                     verify(temp, product)
                     os.replace(temp, path)
     return paths, meter

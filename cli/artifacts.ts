@@ -1,191 +1,255 @@
-import {
-  createReadStream,
-  createWriteStream,
-  existsSync,
-  lstatSync,
-  unlinkSync,
-  writeFileSync,
-  linkSync,
-} from 'node:fs'
-import { createHash, randomUUID } from 'node:crypto'
-import { join, resolve, dirname } from 'node:path'
-import { Readable } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
-import type { MissionInfo, ArtifactPointer } from '../lib/protocol.js'
-import { type Client, createTrustedUrl, RequestError } from './client.js'
+import { existsSync, unlinkSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { digest, limits, type MissionInfo, type ArtifactPointer } from '../lib/protocol.js'
+import { type Client, RequestError } from './client.js'
+import type { LfsObject } from '../types/protocol.js'
 import type { Session, AttemptState } from '../types/cli.js'
 import type { Git } from './git.js'
-import { save, read } from './workspace.js'
+import { State, uuid } from './workspace.js'
+import { GuestTransfer, StorageTarget } from './transfer.js'
 
 export class ArtifactClient {
-  private async hash(path: string) {
-    const hasher = createHash('sha256')
-    for await (const chunk of createReadStream(path)) hasher.update(chunk)
-    return hasher.digest('hex')
-  }
-
   constructor(
     private api: Client,
     private path: string,
     private git: Git,
-    private info: MissionInfo
+    private info: MissionInfo,
+    private mutate: (action: () => Promise<void>) => Promise<void>
   ) {}
 
-  private async upload(file: string): Promise<ArtifactPointer> {
-    if (!this.info.artifactPath) throw new Error('This mission does not accept artifacts')
-    const stats = lstatSync(file)
-    if (!stats.isFile() || stats.size < 1 || stats.size > 512 * 1024 * 1024)
-      throw new Error('Invalid artifact size')
-    const sha256 = await this.hash(file)
-    const size = stats.size
-    const mediaType = 'application/octet-stream'
-    const state = join(this.git.common, 'swarm-upload-' + sha256)
-    const endpoint = this.path + '/artifacts'
-    const resume = existsSync(state)
-    const session = resume
-      ? read<Session>(state)
-      : await this.api.request<Session>(endpoint, { sha256, size, mediaType })
-    save(state, session)
-    const url = new URL(session.url)
-    createTrustedUrl(url.origin)
-    // fake-gcs-server closes an upload on a zero-byte status probe. The
-    // local emulator resumes at the last acknowledged offset. GCS can also
-    // recover when an acknowledgement was lost.
-    let offset = session.uploaded ? size : (session.offset ?? 0)
-    if (resume && !session.uploaded && url.protocol === 'https:') {
+  get target() {
+    const name = this.info.artifactPath
+    if (
+      !name ||
+      name === 'swarm.json' ||
+      !/^[a-z]+\.json$/.test(name) ||
+      !this.info.files.includes(name)
+    )
+      throw new Error('This mission does not accept artifacts')
+    return new GuestTransfer(this.git.guest, name, 'record')
+  }
+
+  #acknowledged(response: Response, max: number) {
+    const range = response.headers.get('range')
+    if (response.status !== 308 || response.headers.has('location'))
+      throw new Error('Unexpected storage response')
+    if (!range) return 0
+    const end = /^bytes=0-([0-9]+)$/.exec(range)
+    const offset = Number(end?.[1]) + 1
+    if (!Number.isSafeInteger(offset) || offset > max) throw new Error('Invalid upload offset')
+    return offset
+  }
+
+  async #stage(source: GuestTransfer, file: LfsObject, state: string, storage: StorageTarget) {
+    const { oid: sha256, size } = file
+    // Saving the key before requesting the session also covers loss of the
+    // first HTTP response. Only the API may choose an object ID or upload URL.
+    const saved = existsSync(state) ? State.read<Session | { key: string }>(state) : undefined
+    const resume = Boolean(saved && 'url' in saved)
+    let session: Session
+    if (saved && 'url' in saved) session = saved
+    else {
+      const key = saved?.key ?? randomUUID()
+      if (!uuid.test(key)) throw new Error('Invalid artifact reservation key')
+      if (!saved) State.save(state, { key })
+      const { id, url } = await this.api
+        .request<Session>(this.path + '/artifacts', {
+          key,
+          sha256,
+          size,
+          mediaType: 'application/octet-stream',
+        })
+        .catch((error) => {
+          // A lost initial response may outlive collection. Only an explicit
+          // closure allows a new key, and only on a fresh user invocation.
+          if (
+            error instanceof RequestError &&
+            error.status === 409 &&
+            error.code === 'reservation_closed'
+          )
+            unlinkSync(state)
+          throw error
+        })
+      session = { id, url }
+    }
+    const url = storage.session(session.url, session.id)
+    if (!resume) State.save(state, session)
+    if (session.uploaded) return session.id
+    // The local emulator closes an upload on a status probe. Keep its last
+    // acknowledged offset. Production GCS can also recover a lost response.
+    let offset = session.offset ?? 0
+    if (resume && url.protocol === 'https:') {
       const check = await fetch(url, {
         method: 'PUT',
         redirect: 'manual',
         signal: AbortSignal.timeout(30000),
         headers: { 'Content-Range': 'bytes */' + size, 'Content-Length': '0' },
       })
-      if (check.status === 308) offset = Number(check.headers.get('range')?.split('-')[1] ?? -1) + 1
-      else if (check.ok) offset = size
-      else if (check.status === 404 || check.status === 410) {
-        // A completed session can disappear. Resolve through the control plane first.
-        offset = size
-      } else throw new Error('Could not resume artifact upload')
+      await check.body?.cancel()
+      if (check.ok || check.status === 404 || check.status === 410) offset = size
+      else offset = this.#acknowledged(check, size)
     }
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > size)
       throw new Error('Invalid upload offset')
-    while (offset < size) {
-      const end = Math.min(offset + 8 * 1024 * 1024, size) - 1
-      const request: RequestInit & { duplex: 'half' } = {
+    if (offset === size) return session.id
+    let end = 0
+    for await (const chunk of source.chunks(file)) {
+      const start = end
+      end += chunk.length
+      if (offset >= end) continue
+      const response = await fetch(url, {
         method: 'PUT',
         redirect: 'manual',
-        duplex: 'half',
         headers: {
-          'Content-Type': mediaType,
-          'Content-Length': String(end - offset + 1),
-          'Content-Range': `bytes ${offset}-${end}/${size}`,
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': String(end - offset),
+          'Content-Range': 'bytes ' + offset + '-' + (end - 1) + '/' + size,
         },
-        body: Readable.toWeb(createReadStream(file, { start: offset, end })) as RequestInit['body'],
+        body: chunk.subarray(offset - start),
         signal: AbortSignal.timeout(120000),
+      })
+      await response.body?.cancel()
+      if ((end === size && response.ok) || response.status === 404 || response.status === 410) {
+        // A completed session can disappear. Confirm via the authenticated API.
+        break
       }
-      const response = await fetch(url, request)
-      if (response.ok && end === size - 1) break
-      const sent = Number(response.headers.get('range')?.split('-')[1])
-      if (response.status !== 308 || !Number.isSafeInteger(sent) || sent < offset || sent > end)
-        throw new Error('Interrupted upload. Run artifact add again to resume.')
-      offset = sent + 1
-      save(state, { ...session, offset })
+      const next = this.#acknowledged(response, end)
+      if (next <= offset) throw new Error('Interrupted upload. Run artifact add again to resume.')
+      offset = next
+      State.save(state, { ...session, offset })
+      if (offset < end) throw new Error('Interrupted upload. Run artifact add again to resume.')
     }
-    save(state, { ...session, uploaded: true })
+    State.save(state, { ...session, uploaded: true })
+    return session.id
+  }
+
+  async #upload(source: GuestTransfer, file: LfsObject) {
+    // Scope resumable session secrets to the host attempt. Leave the session
+    // usable until its verified pointer has actually been installed.
+    const state = join(this.git.common, 'upload-' + digest(this.git.path + ':' + file.oid))
+    const id = await this.#stage(source, file, state, new StorageTarget(this.info))
     const pointer = await this.api
       .request<ArtifactPointer | { id: string; state: string }>(
-        endpoint + '/' + session.id + '/complete',
+        this.path + '/artifacts/' + id + '/complete',
         {}
       )
       .catch((error) => {
-        // Discard a terminal session only. A timeout may follow a successful copy.
-        if (error instanceof RequestError && [404, 409, 422].includes(error.status))
+        // A proxy failure or a concurrent verification does not invalidate
+        // the uploaded object. Keep its ID so a retry cannot charge twice.
+        if (
+          error instanceof RequestError &&
+          ((error.status === 404 && error.code === 'unknown_artifact') ||
+            (error.status === 413 && error.code === 'artifact_overflow') ||
+            (error.status === 422 &&
+              [
+                'verification_failed',
+                'generation_changed',
+                'missing_generation',
+                'artifact_overflow',
+                'wrong_artifact_size',
+                'digest_mismatch',
+              ].includes(error.code)))
+        )
           unlinkSync(state)
         throw error
       })
     if ('state' in pointer)
       throw new Error(
-        'Artifact ' + session.id + ' is verifying. Run this command again after reconciliation.'
+        'Artifact ' + id + ' is verifying. Run this command again after reconciliation.'
       )
-    if (pointer.sha256 !== sha256 || pointer.size !== size)
+    if (
+      pointer.v !== 1 ||
+      pointer.artifact !== id ||
+      pointer.sha256 !== file.oid ||
+      pointer.size !== file.size ||
+      pointer.mediaType !== 'application/octet-stream'
+    )
       throw new Error('Verification did not complete')
-    unlinkSync(state)
-    return pointer
+    // Copy only the expected public fields. A storage URL is never pointer data.
+    const record = {
+      v: 1 as const,
+      artifact: id,
+      sha256: file.oid,
+      size: file.size,
+      mediaType: pointer.mediaType,
+    }
+    const content = Buffer.from(JSON.stringify(record) + '\n')
+    return { record, state, content, object: { oid: digest(content), size: content.length } }
   }
 
   async add(file: string) {
-    if (!this.info.artifactPath) throw new Error('This mission does not accept artifacts')
-    const target = join(this.git.root, this.info.artifactPath)
-    if (existsSync(target)) throw new Error('Move the existing pointer first')
-    const pointer = await this.upload(resolve(file))
-    writeFileSync(target, JSON.stringify(pointer) + '\n', { flag: 'wx' })
-    return pointer
+    const target = this.target
+    if (await target.probe()) throw new Error('Move the existing pointer first')
+    const source = new GuestTransfer(this.git.guest, file)
+    const input = await source.probe()
+    if (!input) throw new Error('Missing guest artifact file')
+    const result = await this.#upload(source, input)
+    // The host can resume an interrupted upload using its session alone.
+    // Start the guest operation journal only when modifying the draft.
+    await this.mutate(() => target.receive(result.object, [result.content]))
+    unlinkSync(result.state)
+    return result.record
   }
 
   async get(id: string, file: string) {
+    if (!this.info.artifactPath || !uuid.test(id) || !file.startsWith('scratch/'))
+      throw new Error('Select an artifact ID and a new destination under scratch/')
+    const storage = new StorageTarget(this.info)
+    const target = new GuestTransfer(this.git.guest, file)
+    if (await target.probe()) throw new Error('Destination exists')
     const info = await this.api.request<ArtifactPointer & { url: string }>(
-      this.path + '/artifacts/' + encodeURIComponent(id)
+      this.path + '/artifacts/' + id
     )
-    const url = new URL(info.url)
-    createTrustedUrl(url.origin)
-    if (!Number.isSafeInteger(info.size) || info.size < 1 || info.size > 512 * 1024 * 1024)
-      throw new Error('Invalid download size')
-    if (existsSync(file)) throw new Error('Destination exists')
-    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(180000) })
-    if (!response.ok || !response.body) throw new Error('Could not download artifact')
-    const tmp = join(dirname(resolve(file)), '.swarm-' + randomUUID())
-    const hash = createHash('sha256')
-    let bytes = 0
-    try {
-      await pipeline(
-        Readable.fromWeb(response.body),
-        async function* (stream) {
-          for await (const chunk of stream) {
-            bytes += chunk.length
-            if (bytes > info.size) throw new Error('Download exceeds declared size')
-            hash.update(chunk)
-            yield chunk
-          }
-        },
-        createWriteStream(tmp, { mode: 0o600, flags: 'wx' })
-      )
-      if (bytes !== info.size || hash.digest('hex') !== info.sha256)
-        throw new Error('Digest mismatch')
-      if (existsSync(file)) throw new Error('Destination exists')
-      linkSync(tmp, file)
-    } finally {
-      if (existsSync(tmp)) unlinkSync(tmp)
-    }
-    return { path: resolve(file), sha256: info.sha256 }
+    if (info.v !== 1 || info.artifact !== id) throw new Error('Artifact identity changed')
+    await this.mutate(() =>
+      target.download(storage.download(info.url, id), { oid: info.sha256, size: info.size })
+    )
+    return { path: file, sha256: info.sha256, size: info.size }
   }
 
   async externalize(state: AttemptState, tip: string) {
-    if (!this.info.artifactPath) throw new Error('This mission does not accept artifacts')
-    const name = this.info.artifactPath
-    const file = join(this.git.root, name)
+    const target = this.target
+    const name = this.info.artifactPath!
+    const parents = await this.git.run(['rev-list', '--parents', '-1', tip])
+    const entry = await this.git.run(['ls-tree', tip, '--', name])
+    const expected = /^100644 blob ([0-9a-f]{40})\t([a-z]+\.json)\n$/.exec(entry)
+    if (!expected || expected[2] !== name) throw new Error('Missing committed artifact file')
+    // skip-worktree and assume-unchanged can hide a dirty file from status.
+    // Check the bytes against the original blob before authorizing an upload.
+    const input = await target.probe(expected[1])
     if (
-      this.git.run(['rev-list', '--parents', '-1', tip]).trim() !== tip + ' ' + state.base ||
-      this.git.run(['status', '--porcelain']) ||
-      lstatSync(file).size <= 2 * 1024 * 1024 ||
-      !this.git.run(['ls-tree', tip, '--', name]).startsWith('100644 blob ')
+      !input ||
+      input.size <= limits.blob ||
+      state.pending ||
+      parents.trim() !== (state.base === null ? tip : tip + ' ' + state.base) ||
+      (await this.git.run(['status', '--porcelain'])) ||
+      (await this.git.head()) !== tip
     )
       throw new Error('Expected a clean single commit containing oversized ' + name)
-    const pointer = await this.upload(file)
-    if (!lstatSync(file).isFile() || (await this.hash(file)) !== pointer.sha256)
-      throw new Error('Artifact changed during upload')
-    const content = JSON.stringify(pointer) + '\n'
-    const blob = this.git.run(['hash-object', '-w', '--stdin'], { input: content }).trim()
-    const index = join(this.git.common, 'swarm-index-' + randomUUID())
-    const env = { GIT_INDEX_FILE: index }
-    try {
-      this.git.run(['read-tree', tip], { env })
-      this.git.run(['update-index', '--cacheinfo', '100644', blob, name], { env })
-      const tree = this.git.run(['write-tree'], { env }).trim()
-      const { original } = this.git.squash(state, tip, tree)
-      process.stderr.write('Original commit saved at ' + original + '\n')
-      this.git.run(['read-tree', tree])
-      writeFileSync(file, content)
-    } finally {
-      if (existsSync(index)) unlinkSync(index)
-    }
+    const result = await this.#upload(target, input)
+    const current = await target.probe()
+    if (current?.oid !== input.oid || (await this.git.head()) !== tip)
+      throw new Error('Artifact or commit changed during upload')
+    await this.mutate(async () => {
+      const content = result.content.toString('utf8')
+      const blob = await this.git.run(['hash-object', '-w', '--stdin'], { input: content })
+      const index = this.git.guest.home + '/swarm-index-' + randomUUID()
+      const env = { GIT_INDEX_FILE: index }
+      try {
+        await this.git.run(['read-tree', tip], { env })
+        await this.git.run(['update-index', '--cacheinfo', '100644', blob.trim(), name], { env })
+        const written = await this.git.run(['write-tree'], { env })
+        const tree = written.trim()
+        const { original } = await this.git.squash(state, tip, tree)
+        process.stderr.write('Original commit saved at ' + original + '\n')
+        await this.git.run(['read-tree', tree])
+        await target.receive(result.object, [result.content], input.oid)
+        unlinkSync(result.state)
+      } finally {
+        // A best-effort cleanup must not mask a lost reply from the rewrite.
+        await this.git.guest.run(['/bin/rm', '-f', '--', index]).catch(() => undefined)
+      }
+    })
   }
 }

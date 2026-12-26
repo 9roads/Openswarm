@@ -8,7 +8,7 @@ export type Screening = Actor & {
   generation: number
   attempt: string
   request_key: string
-  base: string
+  base: string | null
   oid: string
   action: 'complete' | 'publish'
   state: 'pending' | 'approved' | 'published' | 'rejected' | 'blocked' | 'held' | 'expired'
@@ -16,5 +16,6 @@ export type Screening = Actor & {
   parent: string | null
   reason: string | null
   expires_at: Date
+  retry_at: Date
   lease_until: Date
 }

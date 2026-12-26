@@ -13,6 +13,7 @@ const safeText = vine.createRule((value, _, field) => {
 })
 export const publicText = vine.string().trim().use(safeText())
 export const queueValidator = vine.create({ attempt: vine.string().uuid() })
+export const receiptValidator = vine.create({ attempt: vine.string().uuid().optional() })
 export const pushValidator = vine.create({
   snapshot: vine
     .object({
@@ -24,8 +25,8 @@ export const pushValidator = vine.create({
     })
     .optional(),
   key: requestKey.clone(),
-  base: objectId.clone(),
-  tip: objectId.clone(),
+  base: objectId.clone().nullable(),
+  tip: objectId.clone().notSameAs('base'),
   attempt: vine.string().uuid(),
   generation: generation.clone(),
   complete: vine.boolean({ strict: true }).optional(),
@@ -37,7 +38,7 @@ const repositoryScope = vine.createRule((_, __, field) => {
   field.report('The repository determines the mission', 'unexpectedScope', field)
 })
 const snapshotFields = {
-  base: objectId.clone(),
+  base: objectId.clone().nullable(),
   tip: objectId.clone(),
   tree: vine.string().regex(/^[0-9a-f]{64}$/),
   commit: vine.string().maxLength(limits.record),

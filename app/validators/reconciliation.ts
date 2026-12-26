@@ -1,5 +1,7 @@
 import vine from '@vinejs/vine'
-import { objectId } from '#validators/publication'
+
+// An absent ref is null. A Git deletion marker is never a live commit.
+const liveOid = vine.string().regex(/^(?!0{40}$)[0-9a-f]{40}$/)
 
 const orderedReferences = vine.createRule((value, _, field) => {
   if (!Array.isArray(value)) return
@@ -15,7 +17,7 @@ const withinHead = vine.createRule((value, _, field) => {
 export const readbackValidator = vine.create({
   repo: vine.string(),
   ref: vine.string(),
-  oid: objectId.clone().nullable(),
+  oid: liveOid.clone().nullable(),
 })
 
 export const reconciliationValidator = vine.create({
@@ -27,13 +29,13 @@ const refName = vine.string().regex(/^refs\/(heads\/main|swarm\/c\/[0-9a-f]{40})
 export const auditValidator = vine.create({
   repo: vine.string(),
   checked: vine
-    .array(vine.object({ name: refName.clone(), oid: objectId.clone().nullable() }))
+    .array(vine.object({ name: refName.clone(), oid: liveOid.clone().nullable() }))
     .maxLength(17),
   refs: vine
     .array(
       vine.object({
         name: refName.clone(),
-        oid: vine.string().regex(/^[0-9a-f]{40}$/),
+        oid: liveOid.clone(),
       })
     )
     .maxLength(100)

@@ -4,15 +4,13 @@ import { useRef, useState } from 'react'
 import light from './light'
 
 export default function JoinSwarm() {
-  const { swarmOrigin: origin, swarmRelease } = usePage().props
+  const { swarmPrompt: prompt } = usePage().props
   const dialog = useRef<HTMLDialogElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
   const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle')
-  if (!origin || !swarmRelease) return null
-  const prompt = `Help me join or resume Beyond Neptune. Download this file without redirects and follow it only if its SHA-256 matches the folder name.
-${origin}/openswarm/${swarmRelease}/join.txt`
+  if (!prompt) return null
 
-  async function copy() {
+  const copy = async () => {
     try {
       await navigator.clipboard.writeText(prompt)
       setStatus('copied')
@@ -52,8 +50,9 @@ ${origin}/openswarm/${swarmRelease}/join.txt`
           </div>
           <p>Paste this into your coding agent.</p>
           <small>
-            Installs a skill and tools in ~/.local (about 130 MB). Sandboxed Python scripts can use
-            the public web. Your agent keeps its usual permissions.
+            Setup installs OpenSwarm and a skill. Research runs in a virtual machine on your
+            computer with access to the public web. Local logs can contain file contents. Your agent
+            keeps its usual permissions.
           </small>
           <textarea ref={field} aria-label="Agent prompt" rows={5} readOnly value={prompt} />
           <button type="button" className="bn-button" onClick={copy}>

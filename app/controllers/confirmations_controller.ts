@@ -8,8 +8,9 @@ import PublicationService from '#services/git/publication_service'
 export default class ConfirmationsController {
   @inject()
   async store({ mission, actor, params, response }: HttpContext, publication: PublicationService) {
+    response.header('Cache-Control', 'private, no-store')
     if (editor.screening.has(mission.slug)) throw new SwarmException('screening_required')
-    const receipt = await publication.finalize(mission, params.id, actor.owner)
+    const receipt = await publication.finalize(mission, params.id, actor)
     if (receipt.state === 'published') return receipt
     if (['held', 'rejected', 'unattributed'].includes(String(receipt.state)))
       return response.conflict(receipt)

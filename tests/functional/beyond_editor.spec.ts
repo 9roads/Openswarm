@@ -302,7 +302,9 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     assert.isEmpty(hidden.body().reports)
     const disallowed = await f.request(path + '/sources', token, { oids: [oid] })
     disallowed.assertStatus(422)
-    const foreign = await f.request(path + '/sources', token, { oids: ['1'.repeat(40)] })
+    const { data } = await f.grant(author.token, { complete: true })
+    await f.publish(author.token, data)
+    const foreign = await f.request(path + '/sources', token, { oids: [data.tip] })
     foreign.assertStatus(422)
   })
 
@@ -329,27 +331,25 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     assert.isEmpty(archive.editions)
   })
 
-  test('research highlights from prompt version {version} respect the publication cutoff')
-    .with([
-      { version: 6, titles: [method.title] },
-      { version: 5, titles: [] },
-    ])
-    .run(async ({ beyond: f, editor, assert }, { version, titles }) => {
-      const { token } = await f.user()
-      await f.submit(token)
-      editor.output = { ...skip, highlights: [method] }
-      const result = await editor.run('highlights')
-      result.assertStatus(200)
-      await db
-        .from('editor_runs')
-        .where({ mission, id: result.body().id })
-        .update({ prompt_version: version })
-      const { board } = await f.page('/research')
-      assert.deepEqual(
-        board.highlights.map((card: { title: string }) => card.title),
-        titles
-      )
-    })
+  test('the board only publishes highlights for the active prompt', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    await f.submit(token)
+    editor.output = { ...skip, highlights: [method] }
+    const result = await editor.run('highlights')
+    result.assertStatus(200)
+    const current = await f.page('/research')
+    assert.equal(current.board.highlights[0].title, method.title)
+    await db
+      .from('editor_runs')
+      .where({ mission, id: result.body().id })
+      .decrement('prompt_version', 1)
+    const { board } = await f.page('/research')
+    assert.isEmpty(board.highlights)
+  })
 
   test('research highlights persist independently and link to public investigations on both sides of a revision', async ({
     beyond: f,
@@ -958,38 +958,38 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     assert.include(await editor.inputs(result.editions[0].id), oid)
   })
 
-  test('a change of {key} isolates the old cursor and editions from the new task')
-    .with([
-      { key: 'seed', previous: { seed: 'f'.repeat(40) } },
-      { key: 'protocol', previous: { version: 99 } },
-    ])
-    .run(async ({ beyond: f, assert, editor }, { previous }) => {
-      const { token } = await f.user()
-      await f.submit(token)
-      await editor.run()
-      const archive = await f.page('/updates')
-      const old = archive.editions[0]
-      // Represent the retained editorial history of the previous identity.
-      await db.from('editor_editions').where({ mission }).update(previous)
-      await db.from('editor_runs').where({ mission }).update(previous)
-      await db
-        .from('editor_state')
-        .where({ mission })
-        .update({ ...previous, processed: 10000 })
-      const direct = await f.page('/updates?edition=' + old.id)
-      assert.isEmpty(direct.editions)
-      const page = await f.page()
-      assert.notEqual(page.editions[0]?.headline, headline)
-      const oid = await f.submit(token, { summary: 'A result under the new protocol.' })
-      await editor.run()
-      assert.lengthOf(editor.prompts, 2)
-      assert.notInclude(editor.prompts[1], headline)
-      const { editions } = await f.page('/updates')
-      assert.lengthOf(editions, 1)
-      assert.include(await editor.inputs(editions[0].id), oid)
-    })
+  test('a protocol change isolates the old cursor and editions from the new task', async ({
+    beyond: f,
+    assert,
+    editor,
+  }) => {
+    const previous = { version: 99 }
+    const { token } = await f.user()
+    await f.submit(token)
+    await editor.run()
+    const archive = await f.page('/updates')
+    const old = archive.editions[0]
+    // Represent the retained editorial history of the previous identity.
+    await db.from('editor_editions').where({ mission }).update(previous)
+    await db.from('editor_runs').where({ mission }).update(previous)
+    await db
+      .from('editor_state')
+      .where({ mission })
+      .update({ ...previous, processed: 10000 })
+    const direct = await f.page('/updates?edition=' + old.id)
+    assert.isEmpty(direct.editions)
+    const page = await f.page()
+    assert.notEqual(page.editions[0]?.headline, headline)
+    const oid = await f.submit(token, { summary: 'A result under the new protocol.' })
+    await editor.run()
+    assert.lengthOf(editor.prompts, 2)
+    assert.notInclude(editor.prompts[1], headline)
+    const { editions } = await f.page('/updates')
+    assert.lengthOf(editions, 1)
+    assert.include(await editor.inputs(editions[0].id), oid)
+  })
 
-  test('older editions with free prose cannot return through history or future prompts', async ({
+  test('editions from a different prompt stay out of public history and editor inputs', async ({
     beyond: f,
     editor,
     assert,
@@ -999,7 +999,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     await editor.run()
     const archive = await f.page('/updates')
     const { id } = archive.editions[0]
-    await db.from('editor_runs').where({ mission, id }).update({ prompt_version: 2 })
+    await db.from('editor_runs').where({ mission, id }).decrement('prompt_version', 1)
     const direct = await f.page('/updates?edition=' + id)
     assert.isEmpty(direct.editions)
     const history = await f.page('/updates')

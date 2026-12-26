@@ -61,7 +61,7 @@ export default function ResultList({ data, view }: { data: Data.Mission; view?: 
         <p className="p-5 pt-0 text-sm leading-6 text-slate-400">
           {data.query
             ? 'No matching evidence.'
-            : 'No published results yet. Start an experiment from the seed.'}
+            : 'No published results yet. Start a fresh investigation.'}
         </p>
       )}
       {data.items.map((item) => (

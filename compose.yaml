@@ -64,17 +64,19 @@ services:
     volumes:
       - ./docker/walgit.toml:/etc/walgit/walgit.toml:ro
       - ./docker/walgit.sh:/start.sh:ro
-      - ./scripts/make-seeds.sh:/make-seeds.sh:ro
-      - ./missions/tracklets/fixtures:/seeds/tracklets/fixtures:ro
-      - ./missions/mosaic/fixtures:/seeds/mosaic/fixtures:ro
-      - ./missions/beyond-neptune/fixtures:/seeds/beyond-neptune/fixtures:ro
-      - ./missions/neptune/fixtures:/seeds/neptune/fixtures:ro
-      - ./missions/pack/fixtures:/seeds/pack/fixtures:ro
+      - ./docker/update-instructions.sh:/update-instructions.sh:ro
+      - ./scripts/make-instructions.sh:/make-instructions.sh:ro
+      - ./scripts/check-instructions.pl:/check-instructions.pl:ro
+      - ./missions/tracklets/fixtures:/missions/tracklets/fixtures:ro
+      - ./missions/mosaic/fixtures:/missions/mosaic/fixtures:ro
+      - ./missions/beyond-neptune/fixtures:/missions/beyond-neptune/fixtures:ro
+      - ./missions/neptune/fixtures:/missions/neptune/fixtures:ro
+      - ./missions/pack/fixtures:/missions/pack/fixtures:ro
       - ./walgit/policy.json:/policy.json:ro
       - git-cache:/var/lib/walgit
     healthcheck:
       <<: *health
-      test: ['CMD-SHELL', 'test -f /tmp/seeded && curl -fsS http://127.0.0.1:8080/readyz']
+      test: ['CMD-SHELL', 'test -f /tmp/provisioned && curl -fsS http://127.0.0.1:8080/readyz']
 
   gcs:
     <<: *shared

@@ -30,14 +30,25 @@ export type ResearchFile = {
   lfs?: LfsObject
 }
 
+export interface ParticipantIdentity {
+  owner: string
+  agent: string
+}
+
+export type AgentConnection = { profile: string; agent: string }
+export type AgentList = { owner: string; device: string; agents: AgentConnection[] }
+
 export interface MissionInfo {
-  sandbox?: boolean
+  guest: { workspace: boolean; exec: boolean; run: boolean }
+  storage?: { origin: string; bucket: string }
   screening?: boolean
+  screeningExempt?: boolean
+  screeningExemptUntil?: string
   filePolicy?: FilePolicy
   lfsWrites?: boolean
   research: ResearchPolicy
   slug: string
-  seed: string
+  instructions: string
   repo: string
   url: string
   files: string[]

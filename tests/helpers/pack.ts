@@ -26,9 +26,11 @@ export async function prepare(
     decoded?: string
   } = {}
 ) {
-  const { input, data } = await f.grant(token, { slug: 'pack', complete: true })
+  const attempt = await f.attempt(token, options.target ?? null, 'pack')
+  const { input, data } = await f.grant(token, { slug: 'pack', complete: true, attempt })
   const mediaType = 'application/octet-stream'
   const pointer = await f.request(api + '/artifacts', token, {
+    key: randomUUID(),
     sha256: digest(file),
     size: file.length,
     mediaType,

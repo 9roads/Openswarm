@@ -81,7 +81,7 @@ export async function checklist(f: BeyondPilot, ownClaim = false) {
       })
       return oid
     },
-    async lease(base: string, tip = base) {
+    async lease(base: string | null, tip = base) {
       const [attempt] = await db
         .table('attempts')
         .insert({

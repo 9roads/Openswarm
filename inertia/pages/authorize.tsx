@@ -11,7 +11,7 @@ type Props = InertiaProps<{
 export default function Authorize({ challenge, email, canDelegate }: Props) {
   return (
     <section className="panel mx-auto mt-10 max-w-md space-y-5 p-8">
-      <p className="eyebrow">git swarm login</p>
+      <p className="eyebrow">openswarm login</p>
       <h1 className="text-3xl font-semibold">Connect your CLI</h1>
       <p>
         Allow the CLI to publish under {email} for 30 days. Only approve a login you started

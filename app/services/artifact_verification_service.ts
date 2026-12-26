@@ -1,13 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { PassThroughClient } from 'google-auth-library'
 import { Storage } from '@google-cloud/storage'
+import encryption from '@adonisjs/core/services/encryption'
 import db from '@adonisjs/lucid/services/db'
 import swarm from '#config/swarm'
 import SwarmException from '#exceptions/swarm_exception'
 import type Mission from '#models/mission'
 import logger from '@adonisjs/core/services/logger'
+import Staging from '../artifacts/staging.js'
 import type { StorageAction } from '#types/lfs'
-import type { Artifact, Actor, Trx } from '#types/swarm'
+import type { Artifact, ArtifactAllocation, Actor, Trx } from '#types/swarm'
 import type { ArtifactInput } from '#validators/artifact'
 import type { ArtifactPointer } from '#lib/protocol'
 
@@ -25,26 +27,79 @@ export default class ArtifactVerificationService {
   async reserve(m: Mission, actor: Actor, input: ArtifactInput) {
     const { artifactPath } = await m.service()
     if (!artifactPath) throw new SwarmException('artifacts_disabled', 403)
-    const [{ id, staging }] = await db.transaction(async (trx) => {
+    const [row] = await db.transaction(async (trx) => {
       await m.lock(trx, actor)
-      return this.allocate(m, trx, actor.owner, [input])
+      // The first response can be lost either before or after session issuance.
+      const previous: (Artifact & { expired: boolean | null }) | undefined = await trx
+        .from('artifacts')
+        .where({ mission: m.slug, owner: actor.owner, request_key: input.key })
+        .select('*', trx.raw('upload_until <= clock_timestamp() AS expired'))
+        .forUpdate()
+        .first()
+      if (!previous) return this.allocate(m, trx, actor.owner, [input])
+      if (
+        previous.sha256 !== input.sha256 ||
+        Number(previous.size) !== input.size ||
+        previous.media_type !== input.mediaType
+      )
+        throw new SwarmException('key_reused')
+      if (previous.state !== 'pending' || previous.expired)
+        throw new SwarmException('reservation_closed')
+      if (previous.upload_until && !previous.upload_session)
+        throw new SwarmException('artifact_unavailable', 503)
+      return [previous]
     })
-    const [uri] = await this.bucket.file(staging).createResumableUpload({
-      metadata: {
-        contentType: 'application/octet-stream',
-        contentLength: input.size,
-        contentDisposition: 'attachment',
-      },
-      preconditionOpts: { ifGenerationMatch: 0 },
-    })
-    const upload = new URL(uri)
-    const url = swarm.emulator ? swarm.emulatorPublic + upload.pathname + upload.search : uri
-    return { id, url }
+    const session = row.upload_session ?? (await this.#issue(row, input.size))
+    const origin = swarm.emulator ? swarm.emulatorPublic : 'https://storage.googleapis.com'
+    return { id: row.id, url: this.#sessionUrl(row, session, origin) }
+  }
+
+  #purpose(row: Pick<Artifact, 'owner' | 'staging'>) {
+    return `swarm-upload:${swarm.bucket}:${row.owner}:${row.staging}`
+  }
+
+  #sessionUrl(row: Pick<Artifact, 'owner' | 'staging'>, session: string, origin: string) {
+    const query = encryption.decrypt<string>(session, this.#purpose(row))
+    if (!query) throw new SwarmException('artifact_unavailable', 503)
+    return `${origin}/upload/storage/v1/b/${swarm.bucket}/o${query}`
+  }
+
+  async #issue(row: Pick<Artifact, 'id' | 'mission' | 'owner' | 'staging'>, size: number) {
+    const { id, mission, owner, staging } = row
+    const [uri] = await this.bucket
+      .file(staging)
+      .createResumableUpload({
+        metadata: {
+          contentType: 'application/octet-stream',
+          contentLength: size,
+          contentDisposition: 'attachment',
+        },
+        preconditionOpts: { ifGenerationMatch: 0 },
+      })
+      .catch(() => {
+        throw new SwarmException('artifact_unavailable', 503)
+      })
+    // GCS sessions live for a week. Keep the encrypted query through the
+    // cleanup grace period. Neither replay nor cancellation trusts a stored host.
+    const sealed = encryption.encrypt(new URL(uri).search, '8d', this.#purpose(row))
+    // Concurrent issuers may have contacted storage, but only the winning
+    // session ever leaves the app. A verifier or collector can close the row
+    // during the network call, in which case no session may be returned.
+    const [grant] = await db
+      .from('artifacts')
+      .where({ mission, owner, id, staging, state: 'pending' })
+      .update({
+        upload_session: db.raw('coalesce(upload_session, ?)', [sealed]),
+        upload_until: db.raw("coalesce(upload_until, clock_timestamp() + interval '168 hours')"),
+      })
+      .returning('upload_session')
+    if (!grant) throw new SwarmException('reservation_closed')
+    return grant.upload_session as string
   }
 
   // Both resumable and Basic transfers share the same ledger. The caller
   // holds the mission and actor locks across the complete reservation.
-  async allocate(m: Mission, trx: Trx, owner: number, inputs: ArtifactInput[]) {
+  async allocate(m: Mission, trx: Trx, owner: number, inputs: ArtifactAllocation[]) {
     if (!inputs.length) return []
     const mission = m.slug
     const bytes = inputs.reduce((total, row) => total + row.size, 0)
@@ -67,12 +122,14 @@ export default class ArtifactVerificationService {
       .insert({ mission, owner, bytes })
       .onConflict(['mission', 'owner'])
       .merge({ bytes: trx.raw('artifact_usage.bytes + excluded.bytes') })
-    const rows = inputs.map(({ sha256, size, mediaType }) => {
+    const rows = inputs.map(({ sha256, size, mediaType, key }) => {
       const id = randomUUID()
       return {
         id,
         owner,
         mission,
+        request_key: key,
+        upload_session: null,
         sha256,
         size,
         media_type: mediaType,
@@ -128,24 +185,25 @@ export default class ArtifactVerificationService {
       throw new SwarmException('digest_mismatch', 422)
   }
 
-  async #pendingGeneration(row: Artifact) {
-    try {
-      return await this.#generation(row.staging, row)
-    } catch (error) {
-      // A completed, create-only PUT cannot be replaced. Retire this
-      // reservation so a corrected retry can allocate a new staging key.
-      if (
-        row.upload_until &&
-        error instanceof SwarmException &&
-        error.code === 'wrong_artifact_size'
-      ) {
-        await db
-          .from('artifacts')
-          .where({ mission: row.mission, id: row.id, state: 'pending' })
-          .update({ state: 'failed', error: error.code })
-      }
-      throw error
-    }
+  // A transfer has at most four pending objects. Probe them outside the
+  // transaction and retain the result for each requested upload action.
+  async staging(mission: string, owner: number, pending: Artifact[]): Promise<Staging> {
+    if (pending.some((r) => r.mission !== mission || r.owner !== owner || r.state !== 'pending'))
+      throw new SwarmException('unknown_artifact', 404)
+    const results = await Promise.allSettled(
+      pending.map((row) => this.#generation(row.staging, row))
+    )
+    // A completed create-only PUT cannot be replaced. Retire all bad keys
+    // in a single write without touching a concurrent verification claim.
+    const staging = new Staging(pending, results)
+    const failed = staging.failed()
+    if (failed.length)
+      await db
+        .from('artifacts')
+        .where({ mission, owner, state: 'pending' })
+        .whereIn('id', failed)
+        .update({ state: 'failed', error: 'wrong_artifact_size' })
+    return staging
   }
 
   async complete(m: Mission, owner: number, id: string) {
@@ -165,8 +223,7 @@ export default class ArtifactVerificationService {
     check?: (trx: Trx) => Promise<void>
   ) {
     const verified = new Map<string, ArtifactPointer>()
-    const ids: string[] = []
-    const sources: string[] = []
+    const pending: Artifact[] = []
     for (const row of objects) {
       if (
         row.mission !== m.slug ||
@@ -180,16 +237,20 @@ export default class ArtifactVerificationService {
         await this.assertPinned(row)
         verified.set(row.id, this.#pointer(row))
       } else if (row.state === 'pending') {
-        ids.push(row.id)
-        sources.push(await this.#pendingGeneration(row))
+        pending.push(row)
       }
     }
-    if (!ids.length) return verified
+    if (!pending.length) return verified
+    const staging = await this.staging(m.slug, owner, pending)
+    const { ids, sources } = staging.generations()
     const inlineLimit = 16 * 1024 * 1024
+    // Completing a resumable upload consumes its sole session. Basic LFS
+    // grants can be replayed and must keep their original retention deadline.
     const claimed: Artifact[] = await db.transaction(async (trx) => {
       await check?.(trx)
       const { rows } = await trx.rawQuery(
         `UPDATE artifacts a SET staging_generation=s.generation,state='verifying',
+          upload_until=CASE WHEN upload_session IS NULL THEN upload_until END,upload_session=NULL,
           retry_at=CASE WHEN a.size>? THEN now() ELSE now()+interval '5 minutes' END
          FROM unnest(?::uuid[],?::text[]) s(id,generation)
          WHERE a.mission=? AND a.owner=? AND a.state='pending' AND a.id=s.id RETURNING a.*`,
@@ -373,20 +434,14 @@ export default class ArtifactVerificationService {
     return { href: url, expires_in: 300 }
   }
 
-  async staged(row: Artifact) {
-    try {
-      await this.#pendingGeneration(row)
-      return true
-    } catch (error) {
-      if (error instanceof SwarmException && error.code === 'missing_generation') return false
-      throw error
-    }
-  }
-
-  async writeAction(row: Artifact, expires: number): Promise<StorageAction | undefined> {
+  async writeAction(
+    row: Artifact,
+    expires: number,
+    staging: Staging
+  ): Promise<StorageAction | undefined> {
     // Recover a successful PUT whose response never reached the client.
     // Existence only skips the PUT. Completion still hashes both generations.
-    if (row.state !== 'pending' || (await this.staged(row))) return
+    if (row.state !== 'pending' || staging.has(row.id)) return
     if (expires <= Date.now()) throw new SwarmException('action_expired', 409)
     const header = {
       'x-goog-content-length-range': row.size + ',' + row.size,
@@ -453,17 +508,35 @@ export default class ArtifactVerificationService {
         .update({ retry_at: db.raw("now()+interval '10 minutes'") })
   }
 
+  async #cancelSession(row: Artifact) {
+    if (!row.upload_session) return
+    const origin = swarm.emulator ?? 'https://storage.googleapis.com'
+    const response = await fetch(this.#sessionUrl(row, row.upload_session, origin), {
+      method: 'DELETE',
+      headers: { 'Content-Length': '0' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10000),
+    })
+    await response.body?.cancel()
+    // The GCS JSON API returns 499 for cancellation, 404/410 for a gone session.
+    if (![499, 404, 410].includes(response.status))
+      throw new SwarmException('artifact_unavailable', 503)
+  }
+
   async collect(m: Mission) {
     const mission = m.slug
     await this.#cleanStaging(mission)
-    const abandoned: Artifact[] = await db.transaction(async (trx) => {
+    const abandoned = await db.transaction(async (trx) => {
       await m.lock(trx)
-      const rows = await trx
+      const rows: (Artifact & { expired: boolean | null })[] = await trx
         .from('artifacts')
         .where({ mission })
         .whereIn('state', ['pending', 'verified', 'failed', 'deleting'])
         .whereRaw("created_at<now()-interval '24 hours'")
-        .whereRaw("(upload_until IS NULL OR upload_until<now()-interval '1 hour')")
+        .select('*', trx.raw("upload_until < now()-interval '1 hour' AS expired"))
+        .whereRaw(
+          "(upload_session IS NOT NULL OR upload_until IS NULL OR upload_until<now()-interval '1 hour')"
+        )
         .whereNotExists(
           trx.from('publication_files').where({ mission }).whereColumn('artifact', 'artifacts.id')
         )
@@ -496,12 +569,18 @@ export default class ArtifactVerificationService {
           'id',
           rows.map((r) => r.id)
         )
-        .update({ state: 'deleting', retry_at: trx.raw("clock_timestamp()+interval '10 minutes'") })
+        .update({
+          state: 'deleting',
+          retry_at: trx.raw("clock_timestamp()+interval '10 minutes'"),
+        })
       return rows
     })
     const deleted: string[] = []
     for (const row of abandoned) {
       try {
+        // Once marked deleting, no retry can receive another grant. Cancel
+        // an abandoned live session before inspecting or removing its bytes.
+        if (!row.expired) await this.#cancelSession(row)
         for (const name of [row.staging, row.object_key]) {
           const file = this.bucket.file(name)
           try {
@@ -541,7 +620,7 @@ export default class ArtifactVerificationService {
       const { rowCount } = await trx.rawQuery(
         `
           WITH freed AS (
-            UPDATE artifacts SET state='deleted'
+            UPDATE artifacts SET state='deleted',upload_session=NULL,upload_until=NULL
             WHERE mission=? AND state='deleting' AND id=ANY(?::uuid[])
             RETURNING mission,owner,size
           ), amounts AS (

@@ -142,6 +142,7 @@ try {
     query(
       copy,
       `SELECT
+    (SELECT md5(jsonb_agg(jsonb_build_array(id,workspace_id) ORDER BY id)::text) FROM owners),
     (SELECT md5(jsonb_agg(e ORDER BY e.id)::text) FROM evaluations e),
     (SELECT md5(jsonb_agg(m ORDER BY m.id)::text) FROM moderation_events m),
     (SELECT md5(jsonb_agg(p ORDER BY p.id)::text) FROM publications p),
@@ -156,7 +157,7 @@ try {
     DELETE FROM mission_suspensions WHERE mission='tracklets';
     DELETE FROM edges WHERE mission='tracklets';
     DELETE FROM tracks WHERE mission='tracklets';
-    UPDATE contributions SET summary='Damaged', visible=true WHERE mission='tracklets' AND kind<>'seed';
+    UPDATE contributions SET summary='Damaged', visible=true WHERE mission='tracklets';
     COMMIT;`
   )
   const dry = restore(copy, 'tracklets', { drift: true })

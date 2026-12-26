@@ -7,7 +7,7 @@ export type Transfer = Actor & {
   attempt: string
   generation: number
   pending_base?: string | null
-  base: string
+  base: string | null
   oid: string
   request_key: string
   fingerprint: string

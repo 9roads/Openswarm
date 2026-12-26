@@ -56,7 +56,13 @@ function initialize(dir) {
     runner,
   })
   copyFileSync(new URL('fixtures/README.md', fixture), join(bundle, 'README.md'))
-  for (const name of [...Object.keys(runner), 'RUN.md', 'SOURCES.md'])
+  const guide = readFileSync(new URL('RUN.md', import.meta.url), 'utf8')
+  writeFileSync(
+    join(bundle, 'RUN.md'),
+    guide.replaceAll('../../missions/neptune/fixtures/README.md', 'README.md'),
+    { flag: 'wx' }
+  )
+  for (const name of [...Object.keys(runner), 'SOURCES.md'])
     copyFileSync(new URL(name, import.meta.url), join(bundle, name))
   return { bundle, dataset, commitment: commitmentFor(seed), fields: fields.length }
 }

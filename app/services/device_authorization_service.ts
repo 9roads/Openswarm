@@ -3,10 +3,12 @@ import string from '@adonisjs/core/helpers/string'
 import hash from '@adonisjs/core/services/hash'
 import db from '@adonisjs/lucid/services/db'
 import type Mission from '#models/mission'
+import Agent from '#models/agent'
 import User from '#models/user'
 import { digest } from '#lib/protocol'
 import SwarmException from '#exceptions/swarm_exception'
 import type { Trx } from '#types/swarm'
+import type { ParticipantIdentity } from '#types/protocol'
 
 // The default provider gets its client from the model class. Bind just this
 // issuance to the transaction that registers its agent.
@@ -21,6 +23,19 @@ class DeviceTokens extends DbAccessTokensProvider<typeof User> {
 }
 
 export default class DeviceAuthorizationService {
+  async identity(owner: number, agent: string | null): Promise<ParticipantIdentity> {
+    if (!agent || !Agent.deviceId.test(agent)) throw new SwarmException('revoked_agent', 403)
+    const identity = await db
+      .from('agents as a')
+      .join('owners as o', 'a.owner', 'o.id')
+      .where({ 'a.owner': owner, 'a.id': agent, 'o.suspended': false })
+      .whereNull('a.revoked_at')
+      .select('o.workspace_id as owner', 'a.id as agent')
+      .first()
+    if (!identity?.owner) throw new SwarmException('revoked_agent', 403)
+    return identity
+  }
+
   async registerEditor(mission: Mission, editorAbility: string) {
     const handle = 'editor-' + string.uuid().replaceAll('-', '')
     // The auth provider requires a user. Discard its random password before taking a connection.
@@ -100,7 +115,7 @@ export default class DeviceAuthorizationService {
       if (!consumed) throw new SwarmException('device_expired', 410)
       const [agent] = await trx
         .table('agents')
-        .insert({ owner: row.owner, name: 'git-swarm' })
+        .insert({ owner: row.owner, name: 'openswarm' })
         .returning('id')
       const user = await User.findOrFail(row.owner, { client: trx })
       const elevated = row.moderation && owner.moderator
@@ -116,7 +131,7 @@ export default class DeviceAuthorizationService {
   }
 
   async revoke(owner: number, id: string | null) {
-    if (!id) return
-    await db.from('agents').where({ owner, id }).update({ revoked_at: new Date() })
+    if (!id || !Agent.deviceId.test(id)) return
+    await Agent.revokeLogin(owner, id)
   }
 }

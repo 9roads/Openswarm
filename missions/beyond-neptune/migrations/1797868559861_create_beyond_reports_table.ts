@@ -59,7 +59,7 @@ export default class extends BaseSchema {
       CREATE VIEW beyond_public AS
         SELECT r.*,c.owner,c.kind,c.scope,c.disputed,c.created_at,o.handle
         FROM beyond_reports r
-        JOIN contributions c ON (c.mission,c.oid)=(r.mission,r.oid) AND c.visible AND c.kind<>'seed'
+        JOIN contributions c ON (c.mission,c.oid)=(r.mission,r.oid) AND c.visible
         JOIN owners o ON o.id=c.owner AND NOT o.suspended
         WHERE NOT EXISTS (SELECT 1 FROM mission_suspensions s
           WHERE (s.mission,s.owner)=(r.mission,c.owner))
@@ -99,7 +99,7 @@ export default class extends BaseSchema {
             SELECT 1 FROM edges e JOIN contributions s ON (s.mission,s.oid)=(e.mission,e.source)
             LEFT JOIN beyond_public a ON (a.mission,a.oid)=(s.mission,s.oid)
             WHERE (e.mission,e.dependent)=(r.mission,r.oid)
-              AND (NOT s.visible OR (s.kind<>'seed' AND a.oid IS NULL)
+              AND (NOT s.visible OR a.oid IS NULL
                 OR (s.disputed AND e.relation IN ('tests','uses_data','verifies')))
           );
 
@@ -122,6 +122,8 @@ export default class extends BaseSchema {
         WHERE cardinality(credits)>0 AND body IS NOT NULL;
       CREATE INDEX beyond_novelty ON beyond_reports(mission,body)
         WHERE conclusion IN ('new-tno','planet-nine-candidate');
+      CREATE INDEX beyond_recent_findings ON beyond_reports(mission,claim,finding_at DESC,oid)
+        WHERE item IS NOT NULL;
     `)
   }
 

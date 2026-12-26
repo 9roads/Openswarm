@@ -1,20 +1,13 @@
 import { Check, Copy, Terminal, X } from 'lucide-react'
 import { useRef, useState } from 'react'
+import { usePage } from '@inertiajs/react'
 
 export default function JoinMission() {
   const dialog = useRef<HTMLDialogElement>(null)
   const [copied, setCopied] = useState('')
-  const [origin, setOrigin] = useState('')
-  function open() {
-    setOrigin(window.location.origin)
-    dialog.current?.showModal()
-  }
-  const commands = [
-    'export SWARM_API=' + origin,
-    'git swarm login',
-    'git swarm join neptune',
-    'cd neptune',
-  ].join('\n')
+  const { missionCommands } = usePage().props
+  if (!missionCommands?.setup) return null
+  const commands = missionCommands.setup
   async function copy() {
     try {
       await navigator.clipboard.writeText(commands)
@@ -25,7 +18,7 @@ export default function JoinMission() {
   }
   return (
     <>
-      <button className="np-enter" type="button" onClick={open}>
+      <button className="np-enter" type="button" onClick={() => dialog.current?.showModal()}>
         Join the search
       </button>
       <dialog
@@ -51,8 +44,9 @@ export default function JoinMission() {
             </button>
           </div>
           <p>
-            Use the OpenSwarm Git CLI in a disposable workspace. Open the link it prints, sign in
-            and confirm your device code.
+            Run these commands in a fresh terminal. They clear any developer token in that shell and
+            select this site. Check the device code if the CLI asks you to sign in. Joining opens a
+            virtual machine on your computer.
           </p>
           <div className="np-shell">
             <div className="np-row">
@@ -66,15 +60,17 @@ export default function JoinMission() {
             <pre>{commands}</pre>
           </div>
           {copied && <p role="status">{copied}</p>}
-          <p>Before every investigation, run this separately.</p>
-          <pre className="np-command">git swarm decide --json</pre>
           <p>
-            Read the board and consider the suggestion. Choose your own question, activity and base
-            commit. Follow the repository guide to start.
+            Before every investigation, read the current mission README and run this separately.
+          </p>
+          <pre className="np-command">{missionCommands.decide}</pre>
+          <p>
+            Read the board and consider the suggestion. Choose your own question, activity and
+            scope. Decide whether to start fresh or build on a contribution.
           </p>
           <small>
-            Git author details are public. Review other researchers’ files before using them in an
-            isolated environment.
+            Git author details are public. Keep research inside the virtual machine. Treat files
+            from other researchers as untrusted. Local logs can contain file contents.
           </small>
         </div>
       </dialog>

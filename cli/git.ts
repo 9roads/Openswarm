@@ -1,318 +1,238 @@
-import { spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-  realpathSync,
-  appendFileSync,
-  lstatSync,
-  mkdtempSync,
-  rmSync,
-} from 'node:fs'
-import { join, resolve, dirname, basename } from 'node:path'
-import { tmpdir } from 'node:os'
-import { limits, oidPattern, reference, secretPattern, type MissionInfo } from '../lib/protocol.js'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { join, posix } from 'node:path'
+import { digest, limits, oidPattern, secretPattern, type MissionInfo } from '../lib/protocol.js'
 import ResearchTree, { attributes, researchLimits } from '../lib/research_tree.js'
-import { apiOrigin, createTrustedUrl } from './client.js'
-import type { Attempt, AttemptState, Connection, WorkspaceRecord } from '../types/cli.js'
-import Workspace, { read, save } from './workspace.js'
+import type { Attempt, AttemptState } from '../types/cli.js'
+import type { Guest, GuestOptions } from '../types/guest.js'
+import GitTransport from './git_transport.js'
+import Workspace, { State } from './workspace.js'
+
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 export class Git {
-  constructor(readonly cwd = process.cwd()) {}
+  constructor(
+    readonly guest: Guest,
+    // These are host journal paths only. Every Git object and worktree lives in the VM.
+    readonly common: string,
+    readonly path: string
+  ) {}
 
-  run(
-    args: string[],
-    options: {
-      config?: Record<string, string>
-      input?: string
-      env?: Record<string, string>
-      max?: number
-    } = {}
-  ) {
-    const config = {
-      ...{
-        'core.hooksPath': '/dev/null',
-        'credential.helper': '',
-        'http.followRedirects': 'false',
-        'http.sslVerify': 'true',
-        'submodule.recurse': 'false',
-        'protocol.allow': 'never',
-        'protocol.http.allow': 'always',
-        'protocol.https.allow': 'always',
-        'fetch.fsckObjects': 'true',
-        'transfer.fsckObjects': 'true',
-        'core.fsmonitor': 'false',
-        'core.attributesFile': '/dev/null',
-        'user.name': 'Swarm researcher',
-        'user.email': 'anonymous@example.invalid',
-      },
-      ...options.config,
-    }
-    const env: NodeJS.ProcessEnv = {
-      PATH: process.env.PATH,
-      HOME: process.env.HOME,
-      SYSTEMROOT: process.env.SYSTEMROOT,
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_NO_REPLACE_OBJECTS: '1',
-      GIT_CONFIG_COUNT: String(Object.keys(config).length),
-      ...options.env,
-    }
-    Object.entries(config).forEach(([key, value], i) => {
-      env['GIT_CONFIG_KEY_' + i] = key
-      env['GIT_CONFIG_VALUE_' + i] = value
-    })
-    const child = spawnSync('git', args, {
-      cwd: this.cwd,
-      env,
-      timeout: 60000,
-      maxBuffer: options.max ?? 4 * 1024 * 1024,
-      input: options.input,
-      encoding: 'utf8',
-    })
-    if (child.status !== 0) {
-      const reason = child.stderr?.match(/remote unpack failed: (.{1,140})/)?.[1]
-      throw new Error(`git ${args[0]} failed${reason ? ': ' + reason : ''}`)
-    }
-    return child.stdout
-  }
-
-  get common() {
-    return resolve(this.cwd, this.run(['rev-parse', '--git-common-dir']).trim())
-  }
-  get path() {
-    return resolve(this.cwd, this.run(['rev-parse', '--git-dir']).trim(), 'swarm-attempt')
-  }
   get root() {
-    return resolve(this.run(['rev-parse', '--show-toplevel']).trim())
-  }
-  get head() {
-    return this.run(['rev-parse', '--verify', 'HEAD']).trim()
+    return this.guest.root
   }
 
-  connection() {
-    const c = read<Connection>(join(this.common, 'swarm-mission'))
-    if (c.api !== apiOrigin || !/^[-a-z0-9]+$/.test(c.slug))
-      throw new Error('Mission origin changed')
-    return c
-  }
-
-  // Both the host registration and Git's independent records must agree.
-  workspace() {
-    const record = new Workspace(this.cwd).record
-    if (
-      !record ||
-      record.root !== this.root ||
-      record.root !== realpathSync(this.root) ||
-      this.common !== join(record.repository, '.git') ||
-      realpathSync(this.common) !== this.common
+  #git(args: string[], options: GuestOptions = {}) {
+    return this.guest.run(
+      [
+        '/usr/bin/git',
+        '-c',
+        'core.hooksPath=/dev/null',
+        '-c',
+        'core.fsmonitor=false',
+        '-c',
+        'credential.helper=',
+        '-c',
+        'protocol.allow=never',
+        '-c',
+        'submodule.recurse=false',
+        ...args,
+      ],
+      { ...options, env: { ...options.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_LFS_SKIP_SMUDGE: '1' } }
     )
-      throw new Error('Use the registered workspace root')
-    const connection = this.connection()
-    if (
-      connection.api !== record.api ||
-      connection.slug !== record.slug ||
-      connection.seed !== record.seed ||
-      connection.url !== record.url ||
-      this.run(['config', '--local', '--get', 'remote.origin.url']).trim() !== record.url
-    )
-      throw new Error('Workspace mapping changed')
-    if (
-      record.attempt &&
-      (!lstatSync(join(this.root, '.git')).isFile() ||
-        this.path !== record.metadata ||
-        realpathSync(this.path) !== this.path ||
-        dirname(dirname(this.path)) !== join(this.common, 'worktrees') ||
-        read<AttemptState>(this.path).id !== record.attempt ||
-        this.run(['rev-parse', '--abbrev-ref', 'HEAD']).trim() !== 'HEAD')
-    )
-      throw new Error('Investigation worktree changed')
-    return record
   }
 
-  join(info: MissionInfo, dir: string, pseudonym?: string) {
-    const url = createTrustedUrl(info.url)
-    if (url.pathname !== '/' + info.repo + '.git') throw new Error('Unexpected repository path')
-    if (existsSync(dir)) throw new Error('Destination already exists')
-    if (info.filePolicy) dir = new Workspace().checkDestination(resolve(dir))
-    this.run(['init', '--template=', '-q', '-b', 'main', '--', dir])
-    const git = new Git(realpathSync(dir))
-    git.run(['config', '--local', 'user.name', pseudonym ?? 'Swarm researcher'])
-    git.run(['config', '--local', 'user.email', 'anonymous@example.invalid'])
-    git.run(['config', '--local', 'core.hooksPath', '/dev/null'])
-    if (info.filePolicy) git.configureLfs(info)
-    git.fetch(info, info.seed)
-    git.run(['update-ref', 'refs/heads/main', info.seed, '0'.repeat(40)])
-    git.run(['read-tree', info.seed])
-    const readme = git.run(['cat-file', 'blob', info.seed + ':README.md'], { max: 16384 })
-    writeFileSync(join(git.cwd, 'README.md'), readme, { flag: 'wx' })
-    if (info.filePolicy) {
-      const trusted = git.run(['cat-file', 'blob', info.seed + ':.gitattributes'], { max: 256 })
-      if (trusted !== attributes) throw new Error('Untrusted seed attributes')
-      writeFileSync(join(git.cwd, '.gitattributes'), attributes, { flag: 'wx' })
-    }
-    const connection = {
-      api: apiOrigin,
-      url: info.url,
-      seed: info.seed,
-      slug: info.slug,
-    }
-    save(join(git.common, 'swarm-mission'), connection)
-    if (info.filePolicy) {
-      mkdirSync(join(git.common, 'info'), { recursive: true })
-      appendFileSync(join(git.common, 'info', 'exclude'), '\n/scratch/\n__pycache__/\n')
-      git.installInstructions(info.slug)
-      new Workspace(git.cwd).register({ ...connection, root: git.cwd, repository: git.cwd })
-    }
-    return {
-      path: git.cwd,
-      seed: info.seed,
-      mission: info.slug,
-      notice: 'Git author metadata is public. This workspace uses a pseudonym.',
+  async run(args: string[], options: GuestOptions = {}) {
+    return utf8.decode(await this.#git(args, options))
+  }
+
+  async #currentHead() {
+    const raw = await this.run(['rev-parse', '--revs-only', 'HEAD'])
+    if (raw === '') return null
+    const tip = raw.trim()
+    if (!oidPattern.test(tip)) throw new Error('Invalid local tip')
+    return tip
+  }
+
+  async head() {
+    const tip = await this.#currentHead()
+    if (!tip) throw new Error('Create a research commit first.')
+    return tip
+  }
+
+  async diff() {
+    const head = await this.#currentHead()
+    const status = await this.run(['status', '--short'])
+    // An unborn investigation has an empty tree before its first commit.
+    const base = head ?? createHash('sha1').update('tree 0\0').digest('hex')
+    const diff = await this.run(['diff', '--no-ext-diff', '--no-textconv', base, '--'])
+    return { head, status, text: status + diff }
+  }
+
+  async #workspace(action: string, fields: object = {}) {
+    const { repo, root, home } = this.guest
+    const reply = await this.guest.run(
+      [
+        '/opt/openswarm/bin/python3',
+        '-I',
+        '-B',
+        '/opt/openswarm/git_workspace.py',
+        action,
+        repo,
+        root,
+        home,
+      ],
+      {
+        cwd: posix.dirname(repo),
+        input: JSON.stringify(fields),
+        max: 64,
+        // Inspect every worktree in one dispatch, within the VM's remaining command budget.
+        timeoutMs: action === 'inspect' ? this.guest.timeoutMs : undefined,
+      }
+    )
+    const status = reply.toString().trim()
+    if (status !== 'ready' && status !== 'pending') throw new Error('Invalid Git workspace state')
+    return status === 'ready'
+  }
+
+  async check() {
+    if (!(await this.#workspace('check'))) throw new Error('Incomplete guest workspace')
+  }
+
+  // Only the host can recognize the original target of a managed ref. A
+  // matching prefix alone must never authorize deletion of a user's branch.
+  get #refs() {
+    const file = join(this.common, 'managed-refs')
+    return existsSync(file) ? State.read<Record<string, string>>(file) : {}
+  }
+
+  async #remember(ref: string, oid: string) {
+    // A sibling can squash its draft while this agent fetches instructions.
+    const unlock = await Workspace.reserve(join(this.common, 'managed-refs.lock'))
+    try {
+      const refs = this.#refs
+      if (refs[ref] === oid) return
+      State.save(join(this.common, 'managed-refs'), { ...refs, [ref]: oid })
+    } finally {
+      unlock()
     }
   }
 
-  // Git shares info/exclude between worktrees, but each root needs its own
-  // instructions from the verified CLI release, outside the research tree.
-  installInstructions(slug: string) {
-    if (slug !== 'beyond-neptune') return
-    const info = join(this.common, 'info')
-    const exclude = join(info, 'exclude')
-    const stat = lstatSync(exclude, { throwIfNoEntry: false })
-    if (!lstatSync(info).isDirectory() || (stat && (!stat.isFile() || stat.nlink !== 1)))
-      throw new Error('Unsafe Git exclude file')
-    const rules = stat ? readFileSync(exclude, 'utf8').split(/\r?\n/) : []
-    const files = {
-      'AGENTS.md': readFileSync(join(import.meta.dirname, 'beyond-neptune.md'), 'utf8'),
-      'CLAUDE.md': '@AGENTS.md\n',
-    }
-    const missing = Object.keys(files)
-      .map((name) => '/' + name)
-      .filter((rule) => !rules.includes(rule))
-    if (missing.length) appendFileSync(exclude, '\n' + missing.join('\n') + '\n')
-    for (const [name, content] of Object.entries(files)) {
-      const file = join(this.cwd, name)
-      const local = lstatSync(file, { throwIfNoEntry: false })
-      if (!local) writeFileSync(file, content, { flag: 'wx' })
-      else if (!local.isFile() || local.nlink !== 1 || readFileSync(file, 'utf8') !== content)
+  async #fetch(transport: GitTransport, oid: string) {
+    if (!oidPattern.test(oid)) throw new Error('Invalid fetch target')
+    // The guest may update the ref even if its final reply never arrives.
+    // Inspection still requires the exact target from the coordinator.
+    await this.#remember('refs/swarm/fetch/' + oid, oid)
+    await transport.fetch(oid)
+  }
+
+  // Only the host knows which bytes came from the verified base and the CLI.
+  // Save their hashes before dispatch so a lost guest reply is recoverable.
+  #rememberDraft(id: string, base: string | null, files: Record<string, string>, tracked: boolean) {
+    const records = tracked ? { 'swarm.json': files['swarm.json'] } : files
+    const hashes = Object.entries(records).map(([name, text]) => [name, digest(text)])
+    State.save(join(this.common, 'draft-' + id), {
+      base,
+      tracked,
+      hashes: Object.fromEntries(hashes),
+    })
+  }
+
+  async inspectRemoval(attempts: AttemptState[]) {
+    if (this.root !== this.guest.repo) throw new Error('Inspect the mission repository first')
+    const ready = await this.#workspace('inspect', {
+      attempts: Object.fromEntries(
+        attempts.map((attempt) => {
+          const { id, base, outcome } = attempt
+          const closed = ['released', 'expired', 'lease_lost'].includes(outcome)
+          const file = join(this.common, 'draft-' + id)
+          const draft =
+            closed && existsSync(file) ? State.read<{ base: string | null }>(file) : undefined
+          return [
+            id,
+            {
+              base,
+              incomplete: closed && attempt.ready === false,
+              draft: draft?.base === base ? draft : undefined,
+            },
+          ]
+        })
+      ),
+      refs: this.#refs,
+    })
+    if (!ready) throw new Error('Cannot verify all worktrees. Preserve the mission disk.')
+  }
+
+  async join(info: MissionInfo, pseudonym?: string) {
+    if (this.root !== this.guest.repo) throw new Error('Join from the mission repository')
+    if (info.filePolicy && !ResearchTree.accepts(info.filePolicy))
+      throw new Error('Unsupported file policy')
+    const existing = await this.#workspace('init', { username: pseudonym ?? 'Swarm researcher' })
+    if (existing && pseudonym !== undefined) {
+      const author = await this.run(['config', '--local', '--get', 'user.name'], { max: 512 })
+      if (author !== pseudonym + '\n')
         throw new Error(
-          `Conflicting instructions at ${file}. Review and move the file before retrying.`
+          'This shared VM uses a different public pseudonym. Confirm the shared name before joining without --pseudonym.'
         )
     }
-  }
-
-  configureLfs(info: MissionInfo) {
-    if (!ResearchTree.accepts(info.filePolicy)) throw new Error('Unsupported file policy')
-    const endpoint = apiOrigin + '/api/v1/missions/' + info.slug + '/info/lfs'
-    const config = {
-      'remote.origin.url': info.url,
-      'lfs.url': endpoint,
-      ['lfs.' + endpoint + '.access']: 'basic',
-      'credential.useHttpPath': 'true',
-      'credential.helper': '',
-      'lfs.concurrenttransfers': '2',
-      'lfs.basictransfersonly': 'true',
-      'filter.lfs.clean': 'git-lfs clean -- %f',
-      'filter.lfs.smudge': 'git-lfs smudge --skip -- %f',
-      'filter.lfs.process': 'git-lfs filter-process --skip',
-      'filter.lfs.required': 'true',
+    await this.readme(info)
+    return {
+      path: this.root,
+      instructions: info.instructions,
+      mission: info.slug,
+      editorScreening: info.screening ? (info.screeningExempt ? 'exempt' : 'required') : 'disabled',
+      screeningExemptUntil: info.screeningExemptUntil,
+      existing,
+      notice: 'Git author metadata is public. All agents on this disk share one pseudonym.',
     }
-    for (const [k, v] of Object.entries(config)) this.run(['config', '--local', k, v])
-    this.run([
-      'config',
-      '--local',
-      'credential.' + endpoint + '.helper',
-      '!git swarm lfs-credentials',
-    ])
   }
 
-  requireLfs() {
+  async readme(info: MissionInfo) {
+    await this.check()
+    // Resolve main through the authenticated mission response on every read.
+    // Fetch by its current mapping without checking out files or moving a draft.
+    await this.#fetch(new GitTransport(this.guest, info), info.instructions)
+    const { root } = await this.#commit(info.instructions)
+    const entries = await this.#entries(root, false)
+    const oid = entries.get('README.md')
+    if (!oid || entries.size !== 1) throw new Error('Expected only README.md on main')
+    const [blob] = await this.#objects('blob', [oid], limits.record)
+    const text = utf8.decode(blob)
+    if (!text.trim() || secretPattern.test(text)) throw new Error('Invalid mission instructions')
+    return text
+  }
+
+  async requireLfs() {
     try {
-      this.run(['lfs', 'version'])
+      await this.guest.run(['/usr/bin/git-lfs', 'version'], { cwd: this.guest.repo })
     } catch {
-      throw new Error(
-        'Install Git LFS to work with data/ files. No global installation of Git hooks is needed.'
-      )
+      throw new Error('Guest Git LFS unavailable. Check openswarm doctor before retrying.')
     }
   }
 
-  fetch(info: MissionInfo, oid: string) {
-    const url = createTrustedUrl(info.url)
-    if (url.pathname !== '/' + info.repo + '.git') throw new Error('Unexpected repository path')
-    const ref = reference(oid, info.seed)
-    this.run(
-      ['fetch', '--no-tags', '--no-recurse-submodules', '--no-auto-maintenance', info.url, ref],
-      { config: { 'protocol.version': '2' } }
-    )
-    if (this.run(['rev-parse', 'FETCH_HEAD']).trim() !== oid)
-      throw new Error('Fetched a different tip')
-  }
-
-  worktree(info: MissionInfo, attempt: Attempt, dir?: string) {
+  async worktree(info: MissionInfo, attempt: Attempt) {
     if (attempt.outcome !== 'active') throw new Error('Attempt already closed')
-    const registered = info.filePolicy ? this.workspace() : undefined
-    const unlock = registered && new Workspace(this.cwd).lockAttempt(registered, attempt.id)
-    try {
-      return this.#checkout(info, attempt, dir, registered)
-    } finally {
-      unlock?.()
-    }
-  }
-
-  #checkout(info: MissionInfo, attempt: Attempt, dir?: string, registered?: WorkspaceRecord) {
-    if (registered) this.installInstructions(registered.slug)
-    let path = resolve(
-      dir ?? join(dirname(this.root), basename(this.root) + '-' + attempt.id.slice(0, 8))
+    if (
+      !/^[a-z0-9-]{1,64}$/.test(attempt.id) ||
+      this.root !== posix.join(posix.dirname(this.guest.repo), 'attempts', attempt.id)
     )
-    if (existsSync(path)) {
-      const current = new Git(path)
-      const marker = join(path, '.git')
-      if (
-        lstatSync(path).isDirectory() &&
-        existsSync(marker) &&
-        lstatSync(marker).isFile() &&
-        current.root === path &&
-        current.common === this.common &&
-        existsSync(current.path) &&
-        read<AttemptState>(current.path).id === attempt.id &&
-        (!registered || current.workspace().attempt === attempt.id)
-      ) {
-        if (registered) current.installInstructions(registered.slug)
-        return { ...attempt, path }
-      }
-      throw new Error('Worktree destination already exists')
-    }
-    if (registered) {
-      const workspace = new Workspace()
-      if (
-        workspace
-          .list()
-          .workspaces.some(
-            (w) =>
-              w.api === registered.api &&
-              w.slug === registered.slug &&
-              w.attempt === attempt.id &&
-              w.present
-          )
-      )
-        throw new Error('This investigation already has a worktree. Check git swarm workspace.')
-      path = workspace.checkDestination(path)
-    }
-    this.fetch(info, attempt.base)
-    const files = attempt.base === info.seed ? {} : this.files(info, attempt.base)
-    this.run(['worktree', 'add', '--detach', '--no-checkout', '--', path, attempt.base])
-    const git = new Git(realpathSync(path))
+      throw new Error('Attempt path mismatch')
+    const result = { ...attempt, path: this.root }
+    if (await this.#workspace('probe')) return result
+    const oid = attempt.base
+    if (oid === null && attempt.activity === 'verify')
+      throw new Error('Verification needs a published contribution.')
+    if (oid !== null) await this.#fetch(new GitTransport(this.guest, info), oid)
+    const source: Record<string, string> = oid === null ? {} : await this.files(info, oid)
+    const files: Record<string, string> = {}
     if (info.filePolicy) {
-      if (attempt.base === info.seed) files['.gitattributes'] = attributes
-      git.materialize(info, attempt.base, files)
-    } else git.run(['read-tree', '--empty'])
+      if (oid === null) files['.gitattributes'] = attributes
+      else Object.assign(files, source)
+    }
     for (const [name, value] of Object.entries(info.draft)) {
-      if (info.filePolicy && files[name] !== undefined) continue
-      const content = files[name] ?? JSON.stringify(value, null, 2) + '\n'
-      writeFileSync(join(path, name), content, { flag: 'wx' })
+      if (!/^[a-z]+\.json$/.test(name) || !info.files.includes(name))
+        throw new Error('Invalid mission draft path')
+      files[name] = source[name] ?? JSON.stringify(value, null, 2) + '\n'
     }
     const replication = attempt.activity === 'verify'
     const propose = attempt.activity === 'explore'
@@ -323,117 +243,197 @@ export class Git {
       metadata: propose ? { difference: '', test: '' } : undefined,
       summary: '',
       links: replication
-        ? [
-            {
-              target: attempt.base,
-              relation: 'verifies',
-              why: 'Recheck the exact published input.',
-            },
-          ]
-        : propose
-          ? [
-              {
-                target: attempt.base,
-                relation: 'builds_on',
-                why: 'Closest work or starting point.',
-              },
-            ]
-          : files['swarm.json'] && JSON.parse(files['swarm.json']).kind === 'hypothesis'
-            ? [
-                {
-                  target: attempt.base,
-                  relation: 'tests',
-                  why: 'Describe which prediction this tests.',
-                },
-              ]
+        ? [{ target: oid, relation: 'verifies', why: 'Recheck the exact published input.' }]
+        : propose && oid !== null
+          ? [{ target: oid, relation: 'builds_on', why: 'Closest work or starting point.' }]
+          : source['swarm.json'] && JSON.parse(source['swarm.json']).kind === 'hypothesis'
+            ? [{ target: oid, relation: 'tests', why: 'Describe which prediction this tests.' }]
             : [],
     }
-    save(join(path, 'swarm.json'), draft)
-    save(git.path, attempt)
-    if (registered) {
-      const { api, slug, url, seed, repository } = registered
-      new Workspace(git.cwd).register({
-        api,
-        slug,
-        url,
-        seed,
-        repository,
-        root: git.cwd,
-        attempt: attempt.id,
-        metadata: git.path,
-      })
+    files['swarm.json'] = JSON.stringify(draft) + '\n'
+    this.#rememberDraft(attempt.id, oid, files, Boolean(info.filePolicy) && oid !== null)
+    await this.#workspace('snapshot', {
+      oid,
+      files,
+      index: Boolean(info.filePolicy),
+    })
+    await this.check()
+    return result
+  }
+
+  async checkout(info: MissionInfo, tip: string) {
+    if (
+      !oidPattern.test(tip) ||
+      tip === info.instructions ||
+      this.root !== posix.join(posix.dirname(this.guest.repo), 'fetches', tip)
+    )
+      throw new Error('Select a published contribution')
+    const existing = await this.#workspace('probe')
+    if (!existing) {
+      await this.#fetch(new GitTransport(this.guest, info), tip)
+      const files = await this.files(info, tip)
+      await this.#workspace('snapshot', { oid: tip, files, index: true })
     }
-    return { ...attempt, path: git.cwd }
+    await this.check()
+    return { path: this.root, oid: tip, existing }
   }
 
-  materialize(info: MissionInfo, tip: string, files: Record<string, string>) {
-    if (!ResearchTree.accepts(info.filePolicy)) throw new Error('Unsupported file policy')
-    this.run(['read-tree', tip])
-    if (tip === info.seed) this.run(['update-index', '--force-remove', '--', 'README.md'])
-    // The worktree was just created with --no-checkout. Materialize only
-    // validated, regular UTF-8 blobs. No smudge, hooks, modes or symlinks.
-    for (const [name, text] of Object.entries(files)) {
-      let dir = this.cwd
-      for (const part of name.split('/').slice(0, -1)) {
-        dir = join(dir, part)
-        if (!existsSync(dir)) mkdirSync(dir)
-        if (!lstatSync(dir).isDirectory()) throw new Error('Unsafe worktree directory')
-      }
-      writeFileSync(join(this.cwd, name), text, { flag: 'wx', mode: 0o644 })
-    }
-    this.installInstructions(info.slug)
-  }
-
-  checkout(info: MissionInfo, tip: string, dir: string) {
-    if (!info.filePolicy || tip === info.seed)
-      throw new Error('Select a published research contribution')
-    if (existsSync(dir)) throw new Error('Destination already exists')
-    const path = new Workspace().checkDestination(resolve(dir))
-    this.fetch(info, tip)
-    const files = this.files(info, tip)
-    this.run(['worktree', 'add', '--detach', '--no-checkout', '--', path, tip])
-    new Git(path).materialize(info, tip, files)
-    return { path, oid: tip }
-  }
-
-  researchFiles(info: MissionInfo, tip: string) {
-    if (!ResearchTree.accepts(info.filePolicy)) throw new Error('Unsupported file policy')
-    const entries = this.run(['ls-tree', '-rtz', tip], { max: 32768 }).split('\0').filter(Boolean)
-    if (entries.length + 2 > limits.objects) throw new Error('Too many files or directories')
-    const directories: string[] = []
-    const contents = new Map<string, string>()
-    let total = 0
-    for (const line of entries) {
-      const match = /^(040000 tree|100644 blob) ([a-f0-9]{40})\t([^\0]+)$/.exec(line)
-      if (!match) throw new Error('Only directories and non-executable regular files are supported')
-      const [, mode, id, path] = match
+  // Parse bounded, binary Git objects and verify their IDs independently of
+  // the guest. Batched cat-file avoids two SDK round trips per research blob.
+  async #objects(kind: 'commit' | 'tree' | 'blob', ids: string[], max: number) {
+    if (!ids.length || ids.some((id) => !oidPattern.test(id))) throw new Error('Invalid Git object')
+    const raw = await this.#git(['cat-file', '--batch', '--buffer'], {
+      cwd: this.guest.repo,
+      input: ids.join('\n') + '\n',
+      max: max + ids.length * 80,
+    })
+    let offset = 0
+    const contents = ids.map((id) => {
+      const end = raw.indexOf(10, offset)
+      if (end < 0 || end - offset > 78) throw new Error('Missing Git object')
+      const header = raw.toString('latin1', offset, end)
+      const size = Number(header.split(' ')[2])
       if (
-        info.slug === 'beyond-neptune' &&
-        /(^|\/)(AGENTS(\.override)?|CLAUDE(\.local)?)\.md$/i.test(path)
+        header !== id + ' ' + kind + ' ' + size ||
+        !Number.isSafeInteger(size) ||
+        size < 0 ||
+        size > max
       )
-        throw new Error('Research cannot supply agent instructions')
-      if (mode === '040000 tree') {
-        directories.push(path)
-        continue
+        throw new Error('Unexpected Git object type or size')
+      const bytes = raw.subarray(end + 1, end + 1 + size)
+      offset = end + 1 + size
+      if (
+        raw[offset++] !== 10 ||
+        createHash('sha1')
+          .update(kind + ' ' + size + '\0')
+          .update(bytes)
+          .digest('hex') !== id
+      )
+        throw new Error('Git object digest mismatch')
+      return bytes
+    })
+    if (offset !== raw.length) throw new Error('Unexpected Git objects')
+    return contents
+  }
+
+  async #entries(tree: string, research: boolean) {
+    const files = new Map<string, string>()
+    let directories = [{ id: tree, path: '' }]
+    let count = 2 // commit and root tree
+    while (directories.length) {
+      const level = directories
+      directories = []
+      const trees = await this.#objects(
+        'tree',
+        level.map(({ id }) => id),
+        32768
+      )
+      for (const [i, bytes] of trees.entries()) {
+        if (!bytes.length) throw new Error('Empty tree')
+        let offset = 0
+        let previous = ''
+        const names = new Set<string>()
+        while (offset < bytes.length) {
+          const end = bytes.indexOf(0, offset)
+          if (end < 0 || end + 21 > bytes.length || ++count > limits.objects)
+            throw new Error('Invalid or oversized Git tree')
+          const match = /^(100644|40000) ([^/]+)$/.exec(utf8.decode(bytes.subarray(offset, end)))
+          if (!match) throw new Error('Expected directories and non-executable regular files only')
+          const [, mode, name] = match
+          const order = mode === '40000' ? name + '/' : name
+          if (order <= previous || names.has(name)) throw new Error('Noncanonical Git tree')
+          names.add(name)
+          previous = order
+          const path = level[i].path + name
+          const id = bytes.toString('hex', end + 1, end + 21)
+          offset = end + 21
+          if (
+            path.length > researchLimits.path ||
+            path.split('/').length > researchLimits.depth + 1 ||
+            name === '..' ||
+            name === '.' ||
+            name.toLowerCase() === '.git'
+          )
+            throw new Error('Invalid snapshot path')
+          if (mode === '40000') {
+            if (!research) throw new Error('Unexpected directory')
+            directories.push({ id, path: path + '/' })
+            continue
+          }
+          if (files.has(path) || files.size >= researchLimits.files)
+            throw new Error('Duplicate or excess files')
+          files.set(path, id)
+        }
       }
-      const size = Number(this.run(['cat-file', '-s', id]))
-      const max = info.files.includes(path) ? limits.record : researchLimits.text
-      total += size
-      if (size > max || total > researchLimits.inline || contents.has(path))
-        throw new Error('Oversized or duplicate entry. Use Git LFS in data/.')
-      const content = this.run(['cat-file', 'blob', id], { max })
-      const entry = ResearchTree.describe(path, Buffer.from(content))
-      if (entry.blob !== id || entry.bytes !== size)
-        throw new Error('Expected a UTF-8 research file')
-      if (info.files.includes(path)) JSON.parse(content)
-      contents.set(path, content)
     }
-    const files = Object.fromEntries(contents)
-    const tree = this.manifest(info, files)
-    if (directories.some((dir) => !tree.entries.some((e) => e.path.startsWith(dir + '/'))))
-      throw new Error('Empty tree')
-    // Fail before registering a destination so installing LFS and retrying is safe.
-    if (tree.objects.length) this.requireLfs()
+    return files
+  }
+
+  async #blobSizes(info: MissionInfo, entries: Map<string, string>) {
+    // A large unpublished evidence file is a normal case for --externalize.
+    // Reject it before cat-file tries to stream its entire content to the CLI.
+    const checks = await this.run(['cat-file', '--batch-check', '--buffer'], {
+      cwd: this.guest.repo,
+      input: [...entries.values()].join('\n') + '\n',
+      max: entries.size * 80,
+    })
+    const rows = checks.trimEnd().split('\n')
+    if (rows.length !== entries.size) throw new Error('Missing Git blob metadata')
+    let total = 0
+    for (const [i, [path, oid]] of [...entries].entries()) {
+      const size = Number(rows[i].split(' ')[2])
+      if (rows[i] !== oid + ' blob ' + size || !Number.isSafeInteger(size) || size < 0)
+        throw new Error('Unexpected Git blob metadata')
+      if (info.files.includes(path) && size > limits.record)
+        throw new Error('Record too large. Use artifact add or push --externalize where allowed.')
+      total += size
+      if (size > researchLimits.text || total > researchLimits.inline)
+        throw new Error('Oversized research files. Use Git LFS in data/.')
+    }
+  }
+
+  async #commit(tip: string) {
+    const [raw] = await this.#objects('commit', [tip], limits.record)
+    const commit = utf8.decode(raw)
+    const root = /^tree ([a-f0-9]{40})\n/.exec(commit)?.[1]
+    if (!root || secretPattern.test(commit)) throw new Error('Invalid commit or potential secret')
+    return { commit, root }
+  }
+
+  async snapshot(info: MissionInfo, tip: string) {
+    if (info.filePolicy && !ResearchTree.accepts(info.filePolicy))
+      throw new Error('Unsupported file policy')
+    const { commit, root } = await this.#commit(tip)
+    const entries = await this.#entries(root, Boolean(info.filePolicy))
+    const names = [...entries.keys()]
+    for (const path of names) {
+      if (/(^|\/)(AGENTS(\.override)?|CLAUDE(\.local)?)\.md$/i.test(path))
+        throw new Error('Research cannot supply agent instructions')
+      if (!info.filePolicy && (!/^[a-z]+\.json$/.test(path) || !info.files.includes(path)))
+        throw new Error('Unexpected mission record')
+    }
+    await this.#blobSizes(info, entries)
+    const blobs = await this.#objects('blob', [...entries.values()], researchLimits.inline)
+    const files = Object.fromEntries(
+      names.map((path, i) => {
+        const blob = blobs[i]
+        const record = info.files.includes(path)
+        if (blob.length > (record ? limits.record : researchLimits.text))
+          throw new Error('Record too large. Use artifact add or push --externalize where allowed.')
+        const content = utf8.decode(blob)
+        if (secretPattern.test(content)) throw new Error('Potential secret')
+        if (record) JSON.parse(content)
+        return [path, content]
+      })
+    ) as Record<string, string>
+    if (info.filePolicy && files['.gitattributes'] !== attributes)
+      throw new Error('Untrusted attributes')
+    if (info.filePolicy && this.manifest(info, files).objects.length) await this.requireLfs()
+    return { commit, files }
+  }
+
+  async files(info: MissionInfo, tip: string) {
+    const { files } = await this.snapshot(info, tip)
     return files
   }
 
@@ -448,89 +448,72 @@ export class Git {
     return tree
   }
 
-  files(info: MissionInfo, tip: string): Record<string, string> {
-    if (!oidPattern.test(tip)) throw new Error('Invalid tip')
-    if (info.filePolicy) return this.researchFiles(info, tip)
-    const result: Record<string, string> = {}
-    const entries = this.run(['ls-tree', '-z', tip], { max: 8192 }).split('\0').filter(Boolean)
-    for (const entry of entries) {
-      const match = /^100644 blob ([0-9a-f]{40})\t([a-z]+\.json)$/.exec(entry)
-      if (!match || !info.files.includes(match[2]) || Object.hasOwn(result, match[2]))
-        throw new Error('Unexpected file or mode')
-      const [, id, name] = match
-      if (Number(this.run(['cat-file', '-s', id])) > limits.record)
-        throw new Error('Record too large. Use artifact add or push --externalize where allowed.')
-      const content = this.run(['cat-file', 'blob', id], { max: limits.record })
-      JSON.parse(content)
-      if (secretPattern.test(content)) throw new Error('Potential secret')
-      result[name] = content
-    }
-    return result
-  }
-
-  preflight(info: MissionInfo, state: AttemptState, tip: string) {
-    if (this.run(['rev-list', '--parents', '-1', tip]).trim() !== tip + ' ' + state.base)
+  async preflight(info: MissionInfo, state: AttemptState, tip: string) {
+    await this.check()
+    const { commit, files } = await this.snapshot(info, tip)
+    const headers = commit.split('\n\n', 1)[0].split('\n')
+    if (
+      headers.length !== (state.base === null ? 3 : 4) ||
+      (state.base !== null && headers[1] !== 'parent ' + state.base) ||
+      !headers.at(-2)?.startsWith('author ') ||
+      !headers.at(-1)?.startsWith('committer ')
+    )
       throw new Error(
-        'Expected exactly one commit on this base. Use git swarm squash explicitly for longer experiments.'
+        'Expected exactly one commit on this base. Use openswarm squash explicitly for longer experiments.'
       )
-    const commit = this.run(['cat-file', 'commit', tip], { max: limits.record })
-    if (secretPattern.test(commit)) throw new Error('Potential secret')
-    const files = this.files(info, tip)
     if (info.filePolicy && !info.lfsWrites && Object.keys(files).some((p) => p.startsWith('data/')))
       throw new Error('LFS writes are paused for this mission')
-    if (this.run(['status', '--porcelain', '--untracked-files=normal']))
-      throw new Error('Commit or move dirty files before pushing')
     if (!files['swarm.json'] || Object.keys(info.draft).some((name) => !files[name]))
       throw new Error('Missing mission files')
+    if (
+      (await this.head()) !== tip ||
+      (await this.run(['status', '--porcelain', '--untracked-files=normal']))
+    )
+      throw new Error('Commit or move dirty files before pushing')
     return files
   }
 
-  push(url: string, tip: string, ref: string, ticket: string) {
-    createTrustedUrl(url)
-    if (!oidPattern.test(tip) || ref !== 'refs/swarm/c/' + tip) throw new Error('Invalid grant')
-    // Use a clean, disposable bare repo to prevent local URL rewrites, hooks,
-    // push settings or credential helpers from ever seeing a ticket.
-    const temp = mkdtempSync(join(tmpdir(), 'swarm-send-'))
-    try {
-      const git = new Git(temp)
-      git.run(['init', '--bare', '--template=', '-q'])
-      const result = git.run(
-        ['push', '--porcelain', '--force-with-lease=' + ref + ':', url, tip + ':' + ref],
-        {
-          config: { ['http.' + url + '.extraheader']: 'Authorization: Bearer ' + ticket },
-          env: { GIT_ALTERNATE_OBJECT_DIRECTORIES: join(this.common, 'objects') },
-        }
-      )
-      const ok = result
-        .split('\n')
-        .some((line) => ['*', '='].includes(line[0]) && line.split('\t')[1]?.endsWith(':' + ref))
-      if (!ok) throw new Error('Missing per-ref acknowledgement')
-    } finally {
-      rmSync(temp, { recursive: true, force: true })
-    }
+  async push(info: MissionInfo, tip: string, ref: string, ticket: string) {
+    await this.check()
+    return new GitTransport(this.guest, info).push(tip, ref, ticket)
   }
 
-  squash(state: AttemptState, tip: string, tree?: string) {
+  async nextDraft(state: AttemptState, tip: string) {
+    const draft =
+      JSON.stringify({ v: 1, kind: 'result', scope: state.scope, summary: '', links: [] }) + '\n'
+    this.#rememberDraft(state.id, tip, { 'swarm.json': draft }, true)
+    await this.#workspace('draft', { oid: tip, draft })
+  }
+
+  async squash(state: AttemptState, tip: string, tree?: string) {
+    await this.check()
     if (
       state.pending ||
-      this.run(['status', '--porcelain']) ||
-      this.run(['rev-parse', '--abbrev-ref', 'HEAD']).trim() !== 'HEAD'
-    ) {
-      throw new Error('Use a clean detached worktree without pending publication')
-    }
-    this.run(['merge-base', '--is-ancestor', state.base, tip])
+      !oidPattern.test(tip) ||
+      (state.base !== null && !oidPattern.test(state.base)) ||
+      (tree !== undefined && !oidPattern.test(tree)) ||
+      (await this.head()) !== tip ||
+      (await this.run(['status', '--porcelain']))
+    )
+      throw new Error('Use a clean worktree without pending publication')
+    if (state.base !== null) await this.run(['merge-base', '--is-ancestor', state.base, tip])
     const original = 'refs/swarm/local/' + randomUUID()
-    this.run(['update-ref', original, tip])
-    const newTree = tree ?? this.run(['rev-parse', tip + '^{tree}']).trim()
-    const next = this.run([
+    // A client killed after update-ref must still recognize its own backup.
+    await this.#remember(original, tip)
+    await this.run(['update-ref', original, tip, '0'.repeat(40)])
+    const treeId = tree ?? (await this.run(['rev-parse', tip + '^{tree}']))
+    const newTree = treeId.trim()
+    if (!oidPattern.test(newTree)) throw new Error('Invalid consolidated tree')
+    const commit = await this.run([
       'commit-tree',
       newTree,
-      '-p',
-      state.base,
+      ...(state.base === null ? [] : ['-p', state.base]),
       '-m',
       'Consolidate unpublished experiment',
-    ]).trim()
-    this.run(['update-ref', 'HEAD', next, tip])
+    ])
+    const next = commit.trim()
+    if (!oidPattern.test(next)) throw new Error('Invalid consolidated commit')
+    await this.run(['update-ref', 'HEAD', next, tip])
     return { tip: next, original }
   }
 }

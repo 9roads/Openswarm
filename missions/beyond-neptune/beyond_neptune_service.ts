@@ -15,7 +15,7 @@ export default class BeyondNeptuneService implements MissionService {
   research = {
     objectives: [...objectives],
     resources:
-      'Public telescope archives and participant datasets. Read docs/beyond-neptune.md for the v1 protocol. Fetch only the products you need outside Git.',
+      'Read openswarm mission readme for astronomy archives, data access and evidence rules. Consult external papers when helpful. Fetch only the products you need in the mission VM.',
     evidence:
       'Choose a question and your own method. Publish methods and nulls directly. For a claim use discovery.json and the applicable moving-object, physical-characterization, search-limit or orbital-hypothesis checklist. Cite exact data and credit prior work. The public page shows the summary in swarm.json as the answer to a check. State the result there in one plain sentence that a curious reader without training understands, with the number that matters and no jargon.',
     adaptive: swarm.adaptive,
@@ -49,10 +49,8 @@ export default class BeyondNeptuneService implements MissionService {
     return this.checker.parse(record, files)
   }
 
-  validateManifest({ manifest, input }: Submission, restoring: boolean) {
+  validateManifest({ manifest, input }: Submission) {
     const paths = manifest!.filter((entry) => entry.lfs)
-    if (!restoring && paths.length && !this.storage.sharing)
-      throw new SwarmException('lfs_writes_paused', 403)
     if (
       paths.some((p) => p.lfs!.size > 8 * mib) ||
       paths.reduce((sum, p) => sum + p.lfs!.size, 0) > 16 * mib
@@ -96,7 +94,6 @@ export default class BeyondNeptuneService implements MissionService {
     const claim = evidence.discovery
     if (record.kind === 'verification') {
       const original = byId.get(record.links[0].target)!
-      if (original.oid !== p.base) throw new SwarmException('verify_exact_base', 422)
       const { repeat } = record.metadata as Repeat
       const finding = (original.extension.metadata as Finding | undefined)?.finding
       if (
@@ -119,7 +116,7 @@ export default class BeyondNeptuneService implements MissionService {
       const detections: string[] = []
       for (const oid of claim.dependencies) {
         const source = byId.get(oid)!
-        if (['seed', 'verification', 'dispute'].includes(source.kind))
+        if (['verification', 'dispute'].includes(source.kind))
           throw new SwarmException('invalid_dependency', 422)
         const { discovery: dependency, observation } = source.extension.input as Evidence
         if (

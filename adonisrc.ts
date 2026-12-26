@@ -3,6 +3,7 @@ import { indexEntities } from '@adonisjs/core/generators'
 import { defineConfig } from '@adonisjs/core/app'
 import { generateRegistry } from '@tuyau/core/hooks'
 import { indexPolicies } from '@adonisjs/bouncer'
+import { helpers } from './cli/native.js'
 
 export default defineConfig({
   /*
@@ -120,8 +121,7 @@ export default defineConfig({
   |
   */
   metaFiles: [
-    { pattern: 'cli/runner.py', reloadServer: false },
-    { pattern: 'cli/beyond-neptune.md', reloadServer: false },
+    ...helpers.map((file) => ({ pattern: 'cli/' + file, reloadServer: false })),
     // The pinned checker identity is the digest of its trusted source. Carry
     // this input unchanged through the development and production compilers.
     { pattern: 'missions/*/checker.ts', reloadServer: true },

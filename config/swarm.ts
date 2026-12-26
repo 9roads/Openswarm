@@ -95,6 +95,7 @@ export default {
   },
   lease,
   maxHold,
+  activeAttemptsPerOwner: 10,
   bucket:
     env.get('NODE_ENV') === 'test'
       ? 'openswarm-artifacts-test'

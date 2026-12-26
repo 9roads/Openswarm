@@ -1,11 +1,19 @@
 import { inject } from '@adonisjs/core'
 import type { HttpContext } from '@adonisjs/core/http'
 import DeviceAuthorizationService from '#services/device_authorization_service'
+import { identifyParticipant } from '#abilities/main'
 import { exchangeValidator } from '#validators/device'
 
 @inject()
 export default class TokensController {
   constructor(private devices: DeviceAuthorizationService) {}
+
+  async show({ auth, bouncer, response }: HttpContext) {
+    response.header('Cache-Control', 'private, no-store')
+    const user = auth.use('api').getUserOrFail()
+    await bouncer.authorize(identifyParticipant, user.currentAccessToken)
+    return this.devices.identity(user.id, user.currentAccessToken.name)
+  }
 
   async store({ request, response }: HttpContext) {
     const { verifier } = await request.validateUsing(exchangeValidator)

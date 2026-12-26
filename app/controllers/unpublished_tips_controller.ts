@@ -10,13 +10,13 @@ export default class UnpublishedTipsController {
   async show({ mission, params }: HttpContext, git: WalgitService) {
     const oid = params.oid
     if (
-      oid === mission.seed ||
+      oid === (await git.instructions(mission.repo)) ||
       (await db
         .from('publications')
         .where({ mission: mission.slug, oid })
         .whereIn('state', ['admitted', 'held', 'published'])
         .first()) ||
-      (await git.ref(mission.repo, reference(oid, mission.seed))) !== null
+      (await git.ref(mission.repo, reference(oid))) !== null
     )
       throw new SwarmException('cannot_rewrite_published_tip')
     return { unpublished: true }

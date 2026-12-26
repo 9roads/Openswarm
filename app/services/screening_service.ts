@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
 import type Mission from '#models/mission'
+import ScreeningGrant from '../editorial/screening_grant.js'
 import SwarmException from '#exceptions/swarm_exception'
 import editor from '#config/editor'
 import type { Actor, Attempt, Trx } from '#types/swarm'
@@ -22,7 +23,7 @@ export default class ScreeningService {
     private coordination: CoordinationService
   ) {}
 
-  async enqueue(m: Mission, actor: Actor, input: PushRequest) {
+  async enqueue(m: Mission, actor: Actor, input: PushRequest, grant?: ScreeningGrant) {
     const mission = m.slug
     const { snapshot, base, tip: oid, generation, attempt, key: requestKey } = input
     if (!editor.screening.has(mission) || !snapshot)
@@ -31,13 +32,14 @@ export default class ScreeningService {
     const commit = new ScreenedCommit(snapshot, base, service.files)
     if (commit.oid !== oid) throw new SwarmException('snapshot_changed', 422)
     const submission = await this.snapshots.parse(m, {
+      base,
       commit: snapshot.commit,
       files: commit.controls,
       manifest: commit.manifest.entries,
       filePolicy: service.filePolicy,
     })
     const action = input.complete ? 'complete' : 'publish'
-    const id = await db.transaction(async (trx) => {
+    return db.transaction(async (trx) => {
       await m.lock(trx, actor)
       const identity = { mission, owner: actor.owner, request_key: requestKey }
       const existing: Screening = await trx.from('screenings').where(identity).first()
@@ -51,7 +53,8 @@ export default class ScreeningService {
           existing.action !== action
         )
           throw new SwarmException('key_reused')
-        return existing.id
+        // A replay cannot apply a later grant to an earlier submission.
+        return { id: existing.id, promote: false }
       }
       const work: Attempt = await trx
         .from('attempts')
@@ -102,6 +105,11 @@ export default class ScreeningService {
       if (!isDeepStrictEqual(t.manifest, commit.manifest.entries))
         throw new SwarmException('manifest_mismatch', 422)
       const expiresAt = trx.raw("clock_timestamp()+interval '7 days'")
+      // Check the same grant under the mission lock used for revocation.
+      // Private children wait until the exact parent has been published.
+      const current = grant && (await ScreeningGrant.active(mission, actor, trx))
+      const exempt = grant && current?.matches(grant)
+      const promote = Boolean(exempt && !parent)
       await trx
         .from('research_transfers')
         .where({ mission, id: transfer })
@@ -116,15 +124,22 @@ export default class ScreeningService {
         oid,
         action,
         parent: parent?.id ?? null,
-        snapshot,
+        state: promote ? 'approved' : 'pending',
+        decided_at: promote ? trx.raw('clock_timestamp()') : null,
+        // Only the server can attach the authorization ID. It stays in the
+        // private snapshot until admission and is never part of the commit.
+        snapshot: {
+          commit: snapshot.commit,
+          files: snapshot.files,
+          screeningGrant: exempt ? grant.id : undefined,
+        },
         expires_at: expiresAt,
       })
       if (input.complete) {
         await trx.from('attempts').where({ mission, id: attempt }).update({ outcome: 'screening' })
       }
-      return transfer
+      return { id: transfer, promote }
     })
-    return this.status(m, actor, id)
   }
 
   async history(m: Mission, actor: Actor, attempt: string) {
@@ -149,6 +164,7 @@ export default class ScreeningService {
         's.base',
         's.reason',
         's.action',
+        db.raw('s.state = \'published\' AND s.editor IS NULL AS "screeningSkipped"'),
         db.raw(
           "CASE WHEN a.outcome='active' AND a.expires_at<=clock_timestamp() THEN 'expired' ELSE a.outcome END AS outcome"
         ),
@@ -173,6 +189,7 @@ export default class ScreeningService {
         's.oid',
         's.base',
         's.state',
+        's.editor',
         's.expires_at',
         's.reason',
         'parent.state as previous',
@@ -183,7 +200,10 @@ export default class ScreeningService {
       .first()
     if (!row) return null
     if (row.publication === 'held') return { id, state: 'held', oid: row.oid, error: row.error }
-    if (row.receipt) return row.receipt
+    if (row.receipt)
+      return row.state === 'published' && !row.editor
+        ? { ...row.receipt, screeningSkipped: true }
+        : row.receipt
     const waiting = row.state === 'pending' && row.previous && row.previous !== 'published'
     return {
       id,
@@ -198,8 +218,10 @@ export default class ScreeningService {
   #available(m: Mission, actor: Actor, trx?: Trx) {
     return (trx ?? db)
       .from('screenings as s')
-      .join('contributions as c', (j) => j.on('s.mission', 'c.mission').on('s.base', 'c.oid'))
-      .where({ 's.mission': m.slug, 's.state': 'pending', 'c.visible': true })
+      .leftJoin('contributions as c', (j) => j.on('s.mission', 'c.mission').on('s.base', 'c.oid'))
+      .where({ 's.mission': m.slug, 's.state': 'pending' })
+      .where((q) => q.whereNull('s.base').orWhere('c.visible', true))
+      .whereRaw("s.snapshot->>'screeningGrant' IS NULL")
       .whereNot('s.owner', actor.owner)
       .whereRaw(
         's.expires_at>clock_timestamp() AND (s.lease IS NULL OR s.lease_until<=clock_timestamp())'
@@ -270,7 +292,12 @@ export default class ScreeningService {
           then: { required: ['reason'] },
           additionalProperties: false,
         },
-        input: { oid: row.oid, base: row.base, ...row.snapshot },
+        input: {
+          oid: row.oid,
+          base: row.base,
+          commit: row.snapshot.commit,
+          files: row.snapshot.files,
+        },
       }
     })
   }

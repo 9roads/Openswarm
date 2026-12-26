@@ -1,13 +1,95 @@
 import { test } from '@japa/runner'
 import db from '@adonisjs/lucid/services/db'
 import app from '@adonisjs/core/services/app'
-import Pilot, { api, seed } from '#tests/helpers/pilot'
+import Pilot, { api, instructions } from '#tests/helpers/pilot'
 import ReconciliationService from '#services/git/reconciliation_service'
 
 test.group('Git recovery and the signed inbox', (group) => {
   group.each.setup(async ({ context }) => {
     context.pilot = new Pilot(context.client)
     return context.pilot.setup()
+  })
+
+  test('an expired lease can recover the {state} grant ID without receiving a ticket')
+    .with([{ state: 'requested' }, { state: 'admitted' }])
+    .run(async ({ pilot: f, assert }, { state }) => {
+      const { token } = await f.user()
+      const { input, data, grant } = await f.grant(token, { complete: true })
+      if (state === 'admitted') {
+        const approval = await f.admit(data)
+        approval.assertStatus(200)
+        f.store(data)
+      }
+      await db
+        .from('attempts')
+        .where({ mission: 'tracklets', id: input.attempt })
+        .update({ expires_at: new Date(0) })
+      const path = api + '/pushes'
+      const retry = await f.request(path, token, input)
+      retry.assertStatus(200)
+      retry.assertBody({ id: data.push, state, oid: data.tip, error: 'lease_lost' })
+      const status = await f.request(path + '/' + data.push, token)
+      status.assertStatus(200)
+      status.assertBodyContains({ id: data.push, state, expiresAt: grant.expiresAt })
+      const confirmation = await f.request(path + '/' + retry.body().id + '/confirm', token, {})
+      if (state === 'admitted') {
+        confirmation.assertBodyContains({
+          id: data.push,
+          oid: data.tip,
+          state: 'published',
+          completion: 'lease_lost',
+        })
+      } else {
+        confirmation.assertBodyContains({ id: data.push, oid: data.tip, state: 'requested' })
+        const denied = await f.admit(data)
+        denied.assertStatus(409)
+      }
+      assert.lengthOf(await db.from('publications'), 1)
+    })
+
+  test('an expired grant cannot be recovered with a different {field}')
+    .with([
+      { field: 'agent', error: 'key_reused' },
+      { field: 'key', error: 'lease_lost' },
+    ])
+    .run(async ({ pilot: f }, { field, error }) => {
+      const { token, owner } = await f.user()
+      const sibling = await f.token(owner)
+      const { input } = await f.grant(token)
+      await db
+        .from('attempts')
+        .where({ mission: 'tracklets', id: input.attempt })
+        .update({ expires_at: new Date(0) })
+      const response = await f.request(
+        api + '/pushes',
+        field === 'agent' ? sibling.token : token,
+        field === 'key' ? { ...input, key: 'another-key' } : input
+      )
+      response.assertStatus(409)
+      response.assertBody({ error })
+    })
+
+  test('an authorized parent that became restricted no longer yields a ticket on replay', async ({
+    pilot: f,
+  }) => {
+    const { token } = await f.user()
+    const moderator = await f.user('moderator', true)
+    const parent = await f.grant(token, { complete: true })
+    await f.publish(token, parent.data)
+    const attempt = await f.attempt(token, parent.data.tip)
+    const { input, data, grant } = await f.grant(token, { attempt })
+    const restricted = await f.request(api + '/moderations', moderator.token, {
+      action: 'restrict',
+      oid: parent.data.tip,
+      reason: 'Review disclosure risk',
+    })
+    restricted.assertStatus(200)
+    const replay = await f.request(api + '/pushes', token, input)
+    replay.assertStatus(200)
+    replay.assertBody({ id: data.push, oid: data.tip, state: 'requested', error: 'invalid_parent' })
+    const status = await f.request(api + '/pushes/' + data.push, token)
+    status.assertStatus(200)
+    status.assertBodyContains({ id: data.push, state: 'requested', expiresAt: grant.expiresAt })
   })
 
   test('timeouts, admission without a ref and acknowledgement loss retain one receipt', async ({
@@ -68,7 +150,7 @@ test.group('Git recovery and the signed inbox', (group) => {
     const first = {
       ...event,
       ref_name: 'refs/heads/main',
-      new: seed,
+      new: instructions,
       correlation_id: 'bootstrap',
       _walgit: { ...event._walgit, seq: '1' },
     }
@@ -101,7 +183,7 @@ test.group('Git recovery and the signed inbox', (group) => {
     assert,
   }) => {
     const { token } = await f.user()
-    const { data, confirm } = await f.grant(token)
+    const { data, confirm, input } = await f.grant(token)
     const admission = await f.admit(data)
     admission.assertStatus(200)
     const ref = f.store(data)
@@ -110,6 +192,9 @@ test.group('Git recovery and the signed inbox', (group) => {
     const conflict = await f.request(confirm, token, {})
     conflict.assertStatus(409)
     conflict.assertBodyContains({ state: 'held', error: 'ref_conflict' })
+    const replay = await f.request(api + '/pushes', token, input)
+    replay.assertStatus(200)
+    replay.assertBody({ id: data.push, oid: data.tip, state: 'held', error: 'ref_conflict' })
     assert.equal(await f.repo.ref(data.repo, ref), actual)
     assert.lengthOf(await db.from('evaluations'), 0)
     assert.lengthOf(await db.from('git_conflicts'), 1)
@@ -213,11 +298,38 @@ test.group('Git recovery and the signed inbox', (group) => {
     )
   })
 
-  test('a changed root disables only the affected mission', async ({ pilot: f, assert }) => {
-    const mission = await f.mission()
-    f.repo.refs.set(mission.repo + '/refs/heads/main', 'e'.repeat(40))
+  test('updating main refreshes the mission instructions without changing existing research', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const { data } = await f.grant(token, { complete: true })
+    await f.publish(token, data)
+    const current = await f.request(api, token)
+    current.assertBodyContains({ instructions })
+    const revised = 'e'.repeat(40)
+    f.repo.refs.set(data.repo + '/refs/heads/main', revised)
     const recovery = await app.container.make(ReconciliationService)
-    await assert.rejects(() => recovery.reconcile(mission, true), /Divergent seed/)
+    const result = await recovery.reconcile(await f.mission(), true)
+    assert.deepEqual(result.audit?.issues, [])
+    const refreshed = await f.request(api, token)
+    refreshed.assertBodyContains({ instructions: revised })
+    const original = await f.request(api + '/contributions/' + data.tip, token)
+    original.assertBodyContains({ oid: data.tip, parent: null })
+  })
+
+  test('missing mission instructions disable only the affected mission', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const mission = await f.mission()
+    f.repo.refs.delete(mission.repo + '/refs/heads/main')
+    const info = await f.request(api, token)
+    info.assertStatus(503)
+    info.assertBodyContains({ error: 'missing_mission_instructions' })
+    const recovery = await app.container.make(ReconciliationService)
+    await assert.rejects(() => recovery.reconcile(mission, true), /Missing mission instructions/)
     const enabled = await db.from('missions').where('enabled', true)
     assert.deepEqual(
       enabled.map((m) => m.slug),
@@ -332,7 +444,7 @@ test.group('Git recovery and the signed inbox', (group) => {
       { reason: 'a foreign readback', patch: { repo: 'test/other' } },
       {
         reason: 'a different checked name',
-        patch: { checked: [{ name: 'refs/swarm/c/' + seed, oid: null }] },
+        patch: { checked: [{ name: 'refs/swarm/c/' + instructions, oid: null }] },
       },
       { reason: 'a missing readback value', patch: { checked: [{ name: 'refs/heads/main' }] } },
       {
@@ -343,25 +455,25 @@ test.group('Git recovery and the signed inbox', (group) => {
         reason: 'an unrequested readback',
         patch: {
           checked: [
-            { name: 'refs/heads/main', oid: seed },
+            { name: 'refs/heads/main', oid: instructions },
             { name: 'refs/heads/main', oid: null },
           ],
         },
       },
       { reason: 'a string sequence', patch: { through: '10' } },
       { reason: 'a negative head', patch: { head: -1 } },
-      { reason: 'a malformed name', patch: { refs: [{ name: 'HEAD', oid: seed }] } },
+      { reason: 'a malformed name', patch: { refs: [{ name: 'HEAD', oid: instructions }] } },
       { reason: 'a malformed OID', patch: { refs: [{ name: 'refs/heads/main', oid: '123' }] } },
       {
         reason: 'repeated refs',
-        patch: { refs: Array(2).fill({ name: 'refs/heads/main', oid: seed }) },
+        patch: { refs: Array(2).fill({ name: 'refs/heads/main', oid: instructions }) },
       },
       {
         reason: 'unordered refs',
         patch: {
           refs: [
-            { name: 'refs/swarm/c/' + seed, oid: seed },
-            { name: 'refs/heads/main', oid: seed },
+            { name: 'refs/swarm/c/' + instructions, oid: instructions },
+            { name: 'refs/heads/main', oid: instructions },
           ],
         },
       },
@@ -370,7 +482,7 @@ test.group('Git recovery and the signed inbox', (group) => {
         patch: {
           refs: Array.from({ length: 101 }, (_, i) => ({
             name: 'refs/swarm/c/' + i.toString(16).padStart(40, '0'),
-            oid: seed,
+            oid: instructions,
           })),
         },
       },

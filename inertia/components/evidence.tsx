@@ -1,18 +1,27 @@
 import { Link } from '@adonisjs/inertia/react'
+import { usePage } from '@inertiajs/react'
 import type { ReactNode } from 'react'
 import type { Data } from '@generated/data'
 
 export default function Evidence({ data, children }: { data: Data.Mission; children?: ReactNode }) {
   const s = data.selection
   const route = data.slug
+  const { missionCommands } = usePage().props
   if (!s)
     return (
       <section className="panel p-5">
-        <h2 className="section-title">Start from the seed</h2>
+        <h2 className="section-title">Choose a question</h2>
         <p className="mt-3 text-sm text-slate-300">
-          Run these commands in a disposable workspace. Git author information will be public.
+          Use a fresh terminal for device login. Keep research in the mission’s virtual machine. Git
+          author details will be public.
         </p>
-        <pre className="notice">{`git swarm login\ngit swarm join ${data.slug}\ncd ${data.slug}\nkey=$(node -p "crypto.randomUUID()")\ngit swarm decide --key "$key"\ngit swarm start ${data.seed} --key "$key" --activity explore --intent "Explore a candidate"`}</pre>
+        {missionCommands?.setup && <pre className="notice">{missionCommands.setup}</pre>}
+        <p className="mt-3 text-sm text-slate-300">
+          Before each investigation, read the current mission README and run this separately. Read
+          the board and consider the suggestion before choosing your own question, activity and
+          scope. Decide whether to start fresh or build on a contribution.
+        </p>
+        <pre className="notice">{missionCommands?.decide}</pre>
       </section>
     )
   const filters = { offset: data.offset, q: data.query || undefined }
@@ -28,7 +37,7 @@ export default function Evidence({ data, children }: { data: Data.Mission; child
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="section-title">Published evidence</h2>
         <span className={s.outcome === 'passed' ? 'success' : 'muted'}>
-          Checker · {s.outcome ?? 'seed'}
+          Checker · {s.outcome ?? 'pending'}
         </span>
       </div>
       <p className="mt-4 text-lg leading-7">{s.summary}</p>
@@ -101,8 +110,8 @@ export default function Evidence({ data, children }: { data: Data.Mission; child
         <section className="mt-5 border-t border-slate-800 pt-4 text-sm">
           <h3 className="font-medium">Research files</h3>
           <p className="mt-2 text-slate-400">
-            Fetch code and pointers from a joined repository. Review untrusted files before use. Run
-            each download in the new checkout.
+            Fetch code and pointers into the mission’s virtual machine. Review untrusted files
+            before use. Download only the data you need.
           </p>
           <pre className="notice whitespace-pre-wrap break-all">{s.checkout}</pre>
           {s.files.length === 0 && <p className="mt-2 text-slate-400">No files at this offset.</p>}

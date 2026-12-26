@@ -1,10 +1,12 @@
 import { test, timeTravel } from '@japa/runner'
+import { createHmac } from 'node:crypto'
 import db from '@adonisjs/lucid/services/db'
+import { safeEqual } from '@adonisjs/core/helpers'
 import ace from '@adonisjs/core/services/ace'
 import swarm from '#config/swarm'
-import { digest } from '#lib/protocol'
+import { digest, limits } from '#lib/protocol'
 import ResearchTree from '#lib/research_tree'
-import { api, root, mission, otherTrack, faint } from '#tests/helpers/research'
+import { api, instructions, mission, otherTrack, faint } from '#tests/helpers/research'
 import { api as tracklets } from '#tests/helpers/pilot'
 import LfsPilot, {
   batches,
@@ -22,6 +24,12 @@ test.group('Research LFS', (group) => {
   group.each.setup(async ({ context }) => {
     context.lfs = new LfsPilot(context.client)
     return context.lfs.isolated()
+  })
+  group.each.setup(() => {
+    const previous = swarm.lfsWrites
+    return () => {
+      swarm.lfsWrites = previous
+    }
   })
 
   test('credentials reject {reason}')
@@ -55,31 +63,32 @@ test.group('Research LFS', (group) => {
 
   test('a reservation rejects {reason} before allocating storage')
     .with([
+      { reason: 'an empty base', status: 422 },
       { reason: 'a tip equal to its base', status: 422 },
-      { reason: 'the seed as a new tip', status: 422 },
+      { reason: 'a transfer base that differs from the leased tip', status: 409 },
       { reason: 'a missing swarm record', status: 422 },
-      { reason: 'a legacy mission', status: 404 },
+      { reason: 'a mission without LFS', status: 404 },
     ])
     .run(async ({ lfs: f, assert }, { reason, status }) => {
       const { token } = await f.user()
-      const base =
-        reason === 'a tip equal to its base' || reason === 'the seed as a new tip'
-          ? await f.propose(token)
-          : root
+      const base = reason === 'a tip equal to its base' ? await f.propose(token) : null
       const { input } = await f.reservation(token, base, {}, undefined, paths)
       const before = await db.from('research_transfers').where({ mission })
       let endpoint = transfers
       switch (reason) {
-        case 'a tip equal to its base':
-          input.tip = input.base
+        case 'an empty base':
+          input.base = ''
           break
-        case 'the seed as a new tip':
-          input.tip = root
+        case 'a tip equal to its base':
+          input.tip = input.base!
+          break
+        case 'a transfer base that differs from the leased tip':
+          input.base = instructions
           break
         case 'a missing swarm record':
           input.files = { 'observation.json': '{}' }
           break
-        case 'a legacy mission':
+        case 'a mission without LFS':
           endpoint = tracklets + '/transfers'
           break
       }
@@ -178,12 +187,109 @@ test.group('Research LFS', (group) => {
     const author = await f.user()
     const sibling = await f.token(author.owner)
     const r = await f.prepare(author.token)
+    const replay = await f.request(transfers, sibling.token, r.input)
+    replay.assertStatus(409)
+    replay.assertBody({ error: 'key_reused' })
     await f.expectStatus(f.request(transfers + '/' + r.id, sibling.token), 404)
     await f.expectStatus(
       f.request(credentials, sibling.token, { operation: 'upload', transfer: r.id }),
       404
     )
     await f.expectStatus(f.finishTransfer(sibling.token, r.id), 404)
+  })
+
+  test('a lost reservation reply can be recovered after the work lease expires', async ({
+    lfs: f,
+  }) => {
+    const { token } = await f.user()
+    const r = await f.prepare(token)
+    await db
+      .from('attempts')
+      .where({ mission, id: r.push.attempt })
+      .update({ expires_at: new Date(0) })
+    const recovered = await f.request(transfers, token, r.input)
+    recovered.assertStatus(200)
+    recovered.assertBodyContains({ id: r.id, state: 'uploading', missing: [object.oid] })
+  })
+
+  test('an expired lease cannot replay a reservation with a different {field}')
+    .with([
+      { field: 'available object set', change: { available: [] }, error: 'key_reused' },
+      { field: 'request key', change: { key: 'fresh-key' }, error: 'lease_lost' },
+    ])
+    .run(async ({ lfs: f }, { change, error }) => {
+      const { token } = await f.user()
+      const r = await f.prepare(token)
+      await db
+        .from('attempts')
+        .where({ mission, id: r.push.attempt })
+        .update({ expires_at: new Date(0) })
+      const denied = await f.request(transfers, token, { ...r.input, ...change })
+      denied.assertStatus(409)
+      denied.assertBody({ error })
+    })
+
+  test('a write pause still allows replay of the original reservation', async ({ lfs: f }) => {
+    const { token } = await f.user()
+    const r = await f.prepare(token)
+    swarm.lfsWrites = false
+    const replay = await f.request(transfers, token, r.input)
+    replay.assertStatus(200)
+    replay.assertBodyContains({ id: r.id, state: 'uploading', missing: [object.oid] })
+  })
+
+  test('a write pause blocks the same upload under a new reservation key', async ({ lfs: f }) => {
+    const { token } = await f.user()
+    const r = await f.prepare(token)
+    swarm.lfsWrites = false
+    const denied = await f.request(transfers, token, { ...r.input, key: 'fresh-key' })
+    denied.assertStatus(403)
+    denied.assertBody({ error: 'lfs_writes_paused' })
+  })
+
+  test('a write pause blocks upload credentials for an existing reservation', async ({
+    lfs: f,
+  }) => {
+    const { token } = await f.user()
+    const r = await f.prepare(token)
+    swarm.lfsWrites = false
+    const denied = await f.request(credentials, token, { operation: 'upload', transfer: r.id })
+    denied.assertStatus(403)
+    denied.assertBody({ error: 'lfs_writes_paused' })
+  })
+
+  test('a write pause blocks upload actions on a previously issued grant', async ({ lfs: f }) => {
+    const { token } = await f.user()
+    const r = await f.prepare(token)
+    const grant = await f.credential(token, r.id)
+    swarm.lfsWrites = false
+    const denied = await f.batch(grant, { operation: 'upload', objects: [object] })
+    denied.assertStatus(403)
+    denied.assertBody({ message: 'LFS request refused' })
+  })
+
+  test('a write pause still allows downloads of published objects', async ({ lfs: f, assert }) => {
+    const author = await f.user()
+    await f.publishFiles(author.token)
+    const peer = await f.user('peer')
+    const reader = await f.credential(peer.token)
+    swarm.lfsWrites = false
+    const [item] = await f.actions(reader, 'download')
+    assert.isTrue(item.authenticated)
+    const url = new URL(item.actions.download.href)
+    assert.equal(url.origin, swarm.emulatorPublic)
+    const download = await fetch(url.href.replace(swarm.emulatorPublic, swarm.emulator!), {
+      redirect: 'error',
+    })
+    assert.isTrue(download.ok)
+    assert.equal(digest(Buffer.from(await download.arrayBuffer())), object.oid)
+  })
+
+  test('a write pause still allows text-only publication', async ({ lfs: f, assert }) => {
+    const { token } = await f.user()
+    swarm.lfsWrites = false
+    const oid = await f.contribute(token)
+    assert.notEqual(oid, instructions)
   })
 
   test('a lease that is {state} cannot start verification or refresh upload actions')
@@ -249,7 +355,7 @@ test.group('Research LFS', (group) => {
   }) => {
     const { token } = await f.user()
     const peer = await f.user('peer')
-    const r = await f.reservation(token, root, {}, undefined, paths)
+    const r = await f.reservation(token, null, {}, undefined, paths)
     const refused = await f.request(transfers, token, { ...r.input, available: [] })
     refused.assertStatus(422)
     refused.assertBodyContains({ error: 'missing_local_lfs_bytes' })
@@ -260,7 +366,7 @@ test.group('Research LFS', (group) => {
     const origin = await f.publishFiles(token)
     const linked = await f.reservation(
       peer.token,
-      root,
+      null,
       {
         links: [
           { target: origin, relation: 'uses_data', why: 'Reuse the published observations.' },
@@ -279,7 +385,7 @@ test.group('Research LFS', (group) => {
     .with([{ reason: 'paths' }, { reason: 'available hashes' }])
     .run(async ({ lfs: f, assert }, { reason }) => {
       const { token } = await f.user()
-      const { input } = await f.reservation(token, root, {}, undefined, paths)
+      const { input } = await f.reservation(token, null, {}, undefined, paths)
       if (reason === 'paths') input.manifest.push(input.manifest[0])
       else input.available.push(object.oid)
       const response = await f.request(transfers, token, input)
@@ -287,6 +393,102 @@ test.group('Research LFS', (group) => {
       assert.equal(response.body().errors[0].rule, 'distinct')
       assert.isEmpty(await db.from('research_transfers'))
     })
+
+  test('a {state} file grant returns only its original receipt after {reason}')
+    .with([
+      { state: 'requested', reason: 'a write pause', error: 'lfs_writes_paused' },
+      { state: 'admitted', reason: 'a write pause', error: 'lfs_writes_paused' },
+      { state: 'requested', reason: 'transfer expiry', error: 'transfer_required' },
+      { state: 'admitted', reason: 'transfer expiry', error: 'transfer_required' },
+    ])
+    .run(async ({ lfs: f }, { state, error }) => {
+      const { token } = await f.user()
+      const r = await f.prepare(token)
+      await f.upload(token, r.id)
+      const data = await r.ready()
+      if (state === 'admitted') await f.expectStatus(f.admit(data), 200)
+      const path = api + '/pushes/' + data.push
+      const before = await f.request(path, token)
+      before.assertStatus(200)
+      if (error === 'lfs_writes_paused') {
+        swarm.lfsWrites = false
+      } else {
+        await db
+          .from('research_transfers')
+          .where({ mission, id: r.id })
+          .update({ expires_at: new Date(0) })
+      }
+      const lease = await f.request(api + '/attempts/' + r.push.attempt + '/resume', token, {})
+      lease.assertStatus(200)
+      lease.assertBodyContains({ generation: r.push.generation, outcome: 'active' })
+      const replay = await r.ticket()
+      replay.assertStatus(200)
+      replay.assertBody({ id: data.push, oid: data.tip, state, error })
+      const status = await f.request(path, token)
+      status.assertStatus(200)
+      status.assertBodyContains({ id: data.push, state, expiresAt: before.body().expiresAt })
+    })
+
+  test('a live transfer can renew an expired ticket for the same admitted commit', async ({
+    lfs: f,
+    assert,
+  }) => {
+    const { token, owner, agent } = await f.user()
+    const r = await f.prepare(token)
+    await f.upload(token, r.id)
+    const data = await r.ready()
+    await f.expectStatus(f.admit(data), 200)
+    await db
+      .from('publications')
+      .where({ mission, id: data.push })
+      .update({ expires_at: new Date(0) })
+    await f.expectStatus(f.admit(data), 403)
+    const retry = await r.ticket()
+    retry.assertStatus(200)
+    retry.assertBodyContains({ id: data.push, oid: data.tip, state: 'admitted' })
+    // WalGit verifies the HMAC over the encoded claims. The admission callback
+    // authenticates separately and would accept an unusable ticket.
+    const { ticket, expiresAt } = retry.body()
+    const [encoded] = ticket.split('.')
+    const payload = Buffer.from(encoded, 'base64url')
+    const signature = createHmac('sha256', swarm.keys.ticket).update(encoded).digest('base64url')
+    assert.isTrue(
+      safeEqual(payload.toString('base64url') + '.' + signature, ticket),
+      'Invalid WalGit ticket encoding or signature'
+    )
+    const claims = JSON.parse(payload.toString())
+    assert.deepInclude(claims, {
+      aud: 'walgit:create',
+      repo: data.repo,
+      actor: owner,
+      agent,
+      push: data.push,
+      base: data.base,
+      baseRef: null,
+      tip: data.tip,
+      destination: 'refs/swarm/c/' + data.tip,
+      attempt: r.push.attempt,
+      generation: r.push.generation,
+      action: 'complete',
+      exp: Math.floor(Date.parse(expiresAt) / 1000),
+      files: ['swarm.json', 'observation.json'],
+      filePolicy: data.filePolicy,
+      ...limits,
+    })
+    assert.isAbove(claims.exp, Math.floor(Date.now() / 1000))
+    await f.expectStatus(f.admit(data), 200)
+  })
+
+  test('only missions with LFS report the write pause', async ({ lfs: f, assert }) => {
+    const { token } = await f.user()
+    swarm.lfsWrites = false
+    const descriptor = await f.request(api, token)
+    descriptor.assertStatus(200)
+    assert.isFalse(descriptor.body().lfsWrites)
+    const trackletsInfo = await f.request(tracklets, token)
+    trackletsInfo.assertStatus(200)
+    assert.notProperty(trackletsInfo.body(), 'lfsWrites')
+  })
 
   test('pausing after {point} blocks new file publications')
     .with([{ point: 'completion' }, { point: 'ticket issuance' }])
@@ -296,20 +498,11 @@ test.group('Research LFS', (group) => {
       await f.upload(token, r.id)
       await f.expectStatus(r.complete(), 200)
       const admission = point === 'ticket issuance' ? await r.ready() : undefined
-      const previous = swarm.lfsWrites
-      try {
-        swarm.lfsWrites = false
-        const descriptor = await f.request(api, token)
-        const legacy = await f.request(tracklets, token)
-        assert.isFalse(descriptor.body().lfsWrites)
-        assert.notProperty(legacy.body(), 'lfsWrites')
-        const refused = await (admission ? f.admit(admission) : r.ticket())
-        refused.assertStatus(403)
-        refused.assertBodyContains({ error: 'lfs_writes_paused' })
-        assert.isEmpty(await db.from('publication_files'))
-      } finally {
-        swarm.lfsWrites = previous
-      }
+      swarm.lfsWrites = false
+      const refused = await (admission ? f.admit(admission) : r.ticket())
+      refused.assertStatus(403)
+      refused.assertBodyContains({ error: 'lfs_writes_paused' })
+      assert.isEmpty(await db.from('publication_files'))
     })
 
   test('a manifest charges the sum of unique objects across several paths', async ({
@@ -319,7 +512,7 @@ test.group('Research LFS', (group) => {
     const author = await f.user()
     const bytes = Buffer.from('different')
     const second = { oid: digest(bytes), size: bytes.length }
-    const r = await f.prepare(author.token, root, { ...paths, 'data/new': pointer(second) })
+    const r = await f.prepare(author.token, null, { ...paths, 'data/new': pointer(second) })
     assert.sameMembers(r.missing, [object.oid, second.oid])
     const grant = await f.credential(author.token, r.id)
     const actions = await f.actions(grant, 'upload', [object, second])
@@ -333,6 +526,51 @@ test.group('Research LFS', (group) => {
     assert.lengthOf(await db.from('publication_files').whereNotNull('artifact'), 3)
   })
 
+  test('status reports only the remaining object after a partial upload', async ({
+    lfs: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const second = { oid: digest('another'), size: 7 }
+    const r = await f.prepare(token, null, { ...paths, 'data/new': pointer(second) })
+    await f.upload(token, r.id)
+    const status = await f.request(transfers + '/' + r.id, token)
+    status.assertStatus(200)
+    status.assertBodyContains({ id: r.id, state: 'uploading' })
+    assert.deepEqual(status.body().missing, [second.oid])
+  })
+
+  test('one {check} allows both wrongly sized uploads to be replaced')
+    .with([{ check: 'status request' }, { check: 'completion request' }, { check: 'upload batch' }])
+    .run(async ({ lfs: f, assert }, { check }) => {
+      const { token } = await f.user()
+      const first = { oid: digest('first'), size: 5 }
+      const last = { oid: digest('last'), size: 4 }
+      const files = { ...paths, 'data/first': pointer(first), 'data/last': pointer(last) }
+      const r = await f.prepare(token, null, files)
+      const grant = await f.credential(token, r.id)
+      const objects = [first, object, last]
+      const [a, valid, b] = await f.actions(grant, 'upload', objects)
+      await Promise.all([
+        f.put(a.actions.upload, Buffer.from('x')),
+        f.put(valid.actions.upload),
+        f.put(b.actions.upload, Buffer.from('y')),
+      ])
+      if (check === 'upload batch') {
+        const error = { code: 404, message: 'Object unavailable' }
+        const result = await f.actions(grant, 'upload', objects)
+        assert.deepEqual(result, [{ ...first, error }, object, { ...last, error }])
+      } else {
+        const result = await (check === 'completion request'
+          ? r.complete()
+          : f.request(transfers + '/' + r.id, token))
+        result.assertStatus(422)
+        result.assertBodyContains({ error: 'wrong_artifact_size' })
+      }
+      const retry = await f.prepare(token, null, files)
+      assert.sameMembers(retry.missing, [first.oid, last.oid])
+    })
+
   test('a corrupt file blocks only its own verification in a multi-file transfer', async ({
     lfs: f,
     assert,
@@ -340,7 +578,7 @@ test.group('Research LFS', (group) => {
     const { token } = await f.user()
     const bytes = Buffer.from('different')
     const second = { oid: digest(bytes), size: bytes.length }
-    const r = await f.prepare(token, root, { ...paths, 'data/new': pointer(second) })
+    const r = await f.prepare(token, null, { ...paths, 'data/new': pointer(second) })
     const grant = await f.credential(token, r.id)
     const actions = await f.actions(grant, 'upload', [object, second])
     await f.put(actions[0].actions.upload)
@@ -463,14 +701,21 @@ test.group('Research LFS', (group) => {
     const response = await fetch(url.replace(swarm.emulatorPublic, swarm.emulator!))
     assert.equal(digest(Buffer.from(await response.arrayBuffer())), object.oid)
     const detail = await f.detail(peer.token, data.tip)
-    assert.include(detail.checkout, data.tip)
+    assert.equal(detail.checkout, `openswarm --mission neptune fetch ${data.tip}`)
+    assert.deepInclude(
+      detail.files.find((x: { path: string }) => x.path === 'research/detect.py'),
+      {
+        storage: 'git',
+        command: `openswarm --mission neptune --source ${data.tip} read research/detect.py`,
+      }
+    )
     assert.deepInclude(
       detail.files.find((x: { path: string }) => x.path === 'data/field'),
       {
         storage: 'lfs',
         bytes: object.size,
         sha256: object.oid,
-        command: 'git lfs pull --include="data/field"',
+        command: `openswarm --mission neptune --source ${data.tip} lfs pull data/field`,
       }
     )
     const [wrongSize] = await f.actions(reader, 'download', [{ ...object, size: object.size + 1 }])
@@ -555,7 +800,7 @@ test.group('Research LFS', (group) => {
       relation: 'uses_data' as const,
       why: 'Use the two observations.',
     }
-    const other = await f.prepare(peer.token, root, paths, { links: [cite] })
+    const other = await f.prepare(peer.token, null, paths, { links: [cite] })
     assert.isEmpty(other.missing)
     const pending = await other.ready()
     const hidden = await f.prepare(peer.token)
@@ -606,21 +851,6 @@ test.group('Research LFS', (group) => {
     await moderate('reinstate', { handle: 'origin' })
     await f.publish(peer.token, pending)
     assert.include(await get(), { authenticated: true })
-    const old = swarm.lfsWrites
-    try {
-      swarm.lfsWrites = false
-      assert.include(await get(), { authenticated: true })
-      await f.expectStatus(f.request(transfers, peer.token, hidden.input), 403)
-      await f.expectStatus(
-        f.request(credentials, peer.token, { operation: 'upload', transfer: hidden.id }),
-        403
-      )
-      await f.contribute(author.token, root, {
-        summary: 'Text work continues during an upload pause.',
-      })
-    } finally {
-      swarm.lfsWrites = old
-    }
   })
 
   test('a reproduction rejects {reason}')
@@ -692,7 +922,7 @@ test.group('Research LFS', (group) => {
         pointer({ oid: digest(String(i)), size: 1 }),
       ])
     )
-    const r = await f.reservation(author.token, root, {}, undefined, extra)
+    const r = await f.reservation(author.token, null, {}, undefined, extra)
     await f.expectStatus(f.request(transfers, author.token, r.input), 429)
     assert.equal(await usage(), object.size * 2)
     await f.upload(author.token, one.id)
@@ -734,7 +964,7 @@ test.group('Research LFS', (group) => {
     ])
     .run(async ({ lfs: f, assert }, { bytes, reason }) => {
       const { token } = await f.user()
-      const r = await f.prepare(token, root, { 'data/sample': pointer(object) })
+      const r = await f.prepare(token, null, { 'data/sample': pointer(object) })
       await f.upload(token, r.id, Buffer.from(bytes))
       const error = await r.complete()
       error.assertStatus(422)
@@ -799,7 +1029,7 @@ test.group('Research LFS', (group) => {
     const { token } = await f.user()
     const bytes = Buffer.alloc(16 * 1024 * 1024 + 1, 19)
     const large = { oid: digest(bytes), size: bytes.length }
-    const r = await f.prepare(token, root, { 'data/large': pointer(large) })
+    const r = await f.prepare(token, null, { 'data/large': pointer(large) })
     await f.upload(token, r.id, bytes, large)
     const pending = await r.complete()
     pending.assertStatus(202)
@@ -883,7 +1113,7 @@ test.group('Research restore', (group) => {
     assert,
   }) => {
     const { token } = await f.user()
-    const source = await f.contribute(token, root, {}, otherTrack)
+    const source = await f.contribute(token, null, {}, otherTrack)
     const matches = () => db.from('neptune_matches').where({ mission })
     await matches().update({ preferred: false })
     const clean = await ace.create(SwarmRestore, [mission])
@@ -938,7 +1168,7 @@ test.group('Research restore', (group) => {
           await row.update({ sha256: digest('replacement') })
           break
         case 'false source provenance':
-          await row.update({ source: root })
+          await row.update({ source: await f.contribute(token) })
           break
         case 'a changed pin':
           await row.update({ generation: '1' })

@@ -14,7 +14,7 @@ import CandidateInvestigations from '~/components/candidate_investigations'
 import SkySurvey from '~/components/sky_survey'
 import NeptuneOverview from '~/components/neptune_overview'
 
-type Checks = Pick<Data.Neptune, 'slug' | 'seed' | 'cursor'>
+type Checks = Pick<Data.Neptune, 'slug' | 'cursor'>
 type Results = Data.NeptuneResult.Variants['forResults']
 
 function Discoveries({ research }: { research: Results }) {

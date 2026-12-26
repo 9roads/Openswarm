@@ -5,7 +5,7 @@ import type Mission from '#models/mission'
 import SwarmException from '#exceptions/swarm_exception'
 import type { Actor, Attempt, Publication, Published, Trx } from '#types/swarm'
 import type { PushRequest } from '#validators/publication'
-import { digest, reference } from '#lib/protocol'
+import { digest, reference, sourceIds } from '#lib/protocol'
 import WalgitService from '#services/git/walgit_service'
 import ScreeningService from '#services/screening_service'
 import ModerationService from '#services/moderation_service'
@@ -26,6 +26,13 @@ export default class PublicationService {
     private coordination: CoordinationService
   ) {}
 
+  // The client may have lost the ID before saving the grant. Return its
+  // exact receipt without extending or signing a ticket if writes are blocked.
+  #blockedReceipt(old: Publication | undefined, code: string, status = 409) {
+    if (!old) throw new SwarmException(code, status)
+    return { publication: old, error: code }
+  }
+
   async authorize(m: Mission, actor: Actor, request: PushRequest) {
     if (editor.screening.has(m.slug) || request.snapshot)
       throw new SwarmException('screening_required', 409)
@@ -36,34 +43,48 @@ export default class PublicationService {
     const fingerprint = digest(
       JSON.stringify([actor.agent, attempt, generation, base, oid, action])
     )
-    const p: Publication = await db.transaction(async (trx) => {
+    const { publication: p, error } = await db.transaction(async (trx) => {
       await m.lock(trx, actor)
-      const old: Publication = await trx
+      const old: Publication | undefined = await trx
         .from('publications')
         .where({ mission, owner: actor.owner, request_key: requestKey })
         .forUpdate()
         .first()
       if (old && old.fingerprint !== fingerprint) throw new SwarmException('key_reused')
-      if (old && ['published', 'held', 'rejected'].includes(old.state)) return old
-      const origin = await trx
-        .from('contributions')
-        .where({ mission, oid: base, visible: true })
-        .first()
-      if (!origin || oid === m.seed || oid === base) throw new SwarmException('invalid_parent', 422)
+      if (old && ['published', 'held', 'rejected'].includes(old.state))
+        return { publication: old, error: old.error }
+      if (base !== null) {
+        const origin = await trx
+          .from('contributions')
+          .where({ mission, oid: base, visible: true })
+          .select('oid')
+          .first()
+        if (!origin) return this.#blockedReceipt(old, 'invalid_parent', 422)
+      }
       const a: Attempt = await trx
         .from('attempts')
         .where({ mission, id: attempt, ...actor, generation })
         .forUpdate()
         .first()
       if (!a || a.tip !== base || !(await this.coordination.current(trx, mission, a))) {
-        throw new SwarmException('lease_lost')
+        return this.#blockedReceipt(old, 'lease_lost')
       }
-      const transfer =
-        service.filePolicy && old?.state !== 'admitted'
-          ? await this.transfers.forTicket(m, actor, request, trx)
-          : null
-      if (old?.state === 'requested' && transfer !== old.transfer)
-        throw new SwarmException('manifest_mismatch', 422)
+      let transfer: string | null = null
+      if (service.filePolicy) {
+        try {
+          transfer = await this.transfers.forTicket(m, actor, request, trx)
+        } catch (reason) {
+          if (
+            old &&
+            reason instanceof SwarmException &&
+            reason.code &&
+            ['lfs_writes_paused', 'transfer_required', 'unverified_artifact'].includes(reason.code)
+          )
+            return this.#blockedReceipt(old, reason.code)
+          throw reason
+        }
+      }
+      if (old && transfer !== old.transfer) throw new SwarmException('manifest_mismatch', 422)
       const expiresAt = trx.raw("clock_timestamp()+interval '3 minutes'")
       if (old) {
         const [updated] = await trx
@@ -71,7 +92,7 @@ export default class PublicationService {
           .where({ mission, id: old.id })
           .update({ expires_at: expiresAt })
           .returning('*')
-        return updated
+        return { publication: updated as Publication, error: null }
       }
       const [created] = await trx
         .table('publications')
@@ -85,15 +106,16 @@ export default class PublicationService {
           generation,
           base,
           oid,
-          ref: reference(oid, m.seed),
+          ref: reference(oid),
           expires_at: expiresAt,
           action,
         })
         .returning('*')
-      return created
+      return { publication: created as Publication, error: null }
     })
     if (p.state === 'published' && p.receipt) return p.receipt
-    if (!['requested', 'admitted'].includes(p.state)) throw new SwarmException(p.error ?? p.state)
+    if (error || !['requested', 'admitted'].includes(p.state))
+      return { id: p.id, state: p.state, oid: p.oid, error }
     return {
       id: p.id,
       state: p.state,
@@ -104,12 +126,34 @@ export default class PublicationService {
     }
   }
 
-  async status(m: Mission, owner: number, id: string) {
+  async status(m: Mission, actor: Actor, id: string) {
     const p: Publication = await db
       .from('publications')
-      .where({ mission: m.slug, id, owner })
+      .where({ mission: m.slug, id, ...actor })
       .first()
     if (!p) throw new SwarmException('unknown_push', 404)
+    return this.#receipt(p)
+  }
+
+  // The account may close a previous device's interrupted direct push only
+  // after its exact attempt has settled and the tip is still public.
+  async recoverPublished(m: Mission, actor: Actor, id: string, attempt: string) {
+    const key = { mission: m.slug, id }
+    const p: Publication | null = await db
+      .from('publications')
+      .where({ ...key, attempt, owner: actor.owner, state: 'published' })
+      .whereNotExists(db.from('screenings').select('id').where(key))
+      .select('oid', 'generation', 'receipt')
+      .first()
+    if (p?.receipt?.visible !== true) throw new SwarmException('unknown_push', 404)
+    const result = await this.coordination.settlement(m, actor, attempt, { base: p.oid })
+    if (!result.settled || result.generation !== p.generation)
+      throw new SwarmException('unknown_push', 404)
+    return { id, oid: p.oid, state: 'published', visible: true, completion: p.receipt.completion }
+  }
+
+  #receipt(p: Publication) {
+    const { id } = p
     if (p.state === 'held') return { id, state: p.state, oid: p.oid, error: p.error }
     return (
       p.receipt ?? {
@@ -123,14 +167,15 @@ export default class PublicationService {
     )
   }
 
-  async finalize(m: Mission, id: string, owner?: number): Promise<Record<string, unknown>> {
+  async finalize(m: Mission, id: string, actor?: Actor): Promise<Record<string, unknown>> {
     const mission = m.slug
-    const service = await m.service()
-    const key = owner === undefined ? { mission, id } : { mission, id, owner }
-    const p: Publication = await db.from('publications').where(key).first()
+    const p: Publication = await db
+      .from('publications')
+      .where({ mission, id, ...actor })
+      .first()
     if (!p) throw new SwarmException('unknown_push', 404)
     if (p.state === 'published' || p.state === 'held' || p.state === 'rejected')
-      return this.status(m, p.owner, id)
+      return this.#receipt(p)
     const pending = {
       id,
       state: p.state,
@@ -146,19 +191,32 @@ export default class PublicationService {
     }
     if (actual === null) return { ...pending, retry: 'push_same_tip' }
     if (!p.submission || p.state !== 'admitted') {
-      const admitted = await db
+      const admitted: Publication | null = await db
         .from('publications')
         .where({ mission, oid: p.oid })
         .whereIn('state', ['admitted', 'published', 'held'])
         .first()
-      if (admitted && admitted.owner === p.owner && admitted.fingerprint === p.fingerprint) {
-        if (admitted.state === 'admitted') return this.finalize(m, admitted.id, p.owner)
-        return this.status(m, p.owner, admitted.id)
+      if (
+        admitted &&
+        admitted.owner === p.owner &&
+        admitted.agent === p.agent &&
+        admitted.ref === p.ref &&
+        admitted.fingerprint === p.fingerprint
+      ) {
+        if (admitted.state !== 'admitted') return this.#receipt(admitted)
+        if (admitted.submission) return this.#publish(m, admitted, actual)
       }
       if (!admitted) await this.conflicts.record(mission, p.ref, actual, null, 'unattributed')
       return { ...pending, state: 'unattributed', retry: 'review' }
     }
-    const verified = actual === p.oid ? service.verify(p.submission) : null
+    return this.#publish(m, p, actual)
+  }
+
+  async #publish(m: Mission, p: Publication, actual: string) {
+    const service = await m.service()
+    const { id, mission, owner, agent } = p
+    const key = { mission, id, owner, agent }
+    const verified = actual === p.oid && p.submission ? service.verify(p.submission) : null
     return db.transaction(async (trx) => {
       await m.lock(trx)
       const row: Publication = await trx.from('publications').where(key).forUpdate().first()
@@ -185,13 +243,15 @@ export default class PublicationService {
         verdict: verified,
       }
       const { record, digests, verdict } = c
-      const targets = [...new Set([row.base, ...record.links.map((link) => link.target)])]
-      const eligible = await trx
-        .from('contributions')
-        .where({ mission, visible: true })
-        .whereIn('oid', targets)
-        .count('* as n')
-        .first()
+      const targets = sourceIds(row.base, record.links)
+      const eligible = targets.length
+        ? await trx
+            .from('contributions')
+            .where({ mission, visible: true })
+            .whereIn('oid', targets)
+            .count('* as n')
+            .first()
+        : { n: 0 }
       const visible = (await m.canWrite(trx, row)) && Number(eligible?.n) === targets.length
       await this.projection.index(trx, row, c, visible)
       await trx.table('evaluations').insert({
@@ -242,10 +302,31 @@ export default class PublicationService {
             [mission, row.oid]
           ),
         })
-      await trx.from('screenings').where({ mission, id, state: 'approved' }).update({
-        state: 'published',
-        snapshot: null,
-      })
+      const screened = await trx
+        .from('screenings')
+        .where({ mission, id, state: 'approved' })
+        .update({
+          state: 'published',
+          snapshot: null,
+        })
+      if (screened && row.action === 'complete' && completion !== 'completed') {
+        // A final receipt ends screening even if a source was restricted
+        // after admission or the parent could no longer advance this attempt.
+        await trx
+          .from('attempts')
+          .where({ mission, id: row.attempt, generation: row.generation, outcome: 'screening' })
+          .update({ outcome: 'released' })
+      }
+      if (screened && row.action === 'publish') {
+        // A trusted child never approves its private parent. Only the exact
+        // parent's publication can make that child eligible for promotion.
+        await trx
+          .from('screenings')
+          .where({ mission, parent: id, state: 'pending', owner: row.owner, agent: row.agent })
+          .whereRaw("snapshot->>'screeningGrant' IS NOT NULL")
+          .whereRaw('expires_at > clock_timestamp()')
+          .update({ state: 'approved', decided_at: trx.raw('clock_timestamp()') })
+      }
       await m.markDirty(trx)
       return receipt
     })

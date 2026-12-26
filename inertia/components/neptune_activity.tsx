@@ -81,9 +81,11 @@ export default function NeptuneActivity({
                   )}
                   <div className="np-row">
                     <time dateTime={item.started}>Started {item.time}</time>
-                    <Link route="neptune" qs={{ oid: item.tip }}>
-                      View research <ArrowUpRight size={15} />
-                    </Link>
+                    {item.tip && (
+                      <Link route="neptune" qs={{ oid: item.tip }}>
+                        View research <ArrowUpRight size={15} />
+                      </Link>
+                    )}
                   </div>
                 </div>
               </details>

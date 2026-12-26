@@ -63,14 +63,14 @@ export type Details = Summary & {
 export type Activity = {
   activity: ResearchActivity
   branch: string | null
-  base: string
+  base: string | null
   scope: string
   progress: string | null
   id: string
   intent: string
   hypothesis: string | null
   owner: string
-  tip: string
+  tip: string | null
   expires: string
 }
 export type ResearchProgress = {
@@ -167,6 +167,5 @@ export type MissionPage = {
   backlinks: number
   files: number
   offset: number
-  seed: string
   slug: Mission['slug']
 }

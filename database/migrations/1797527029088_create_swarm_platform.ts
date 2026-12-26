@@ -7,9 +7,11 @@ export default class extends BaseSchema {
     this.schema.raw(`
       CREATE TABLE owners (
         id integer PRIMARY KEY REFERENCES users ON DELETE RESTRICT,
-        handle text UNIQUE NOT NULL, verified_at timestamptz NOT NULL DEFAULT now(),
-        suspended boolean NOT NULL DEFAULT false, moderator boolean NOT NULL DEFAULT false
+        handle text UNIQUE NOT NULL, verified_at timestamptz DEFAULT now(),
+        suspended boolean NOT NULL DEFAULT false, moderator boolean NOT NULL DEFAULT false,
+        workspace_id uuid NOT NULL DEFAULT gen_random_uuid()
       );
+      CREATE UNIQUE INDEX owners_workspace_id ON owners(workspace_id);
       CREATE TABLE agents (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner integer NOT NULL REFERENCES owners ON DELETE RESTRICT,
         name text NOT NULL, revoked_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
@@ -27,7 +29,7 @@ export default class extends BaseSchema {
         expires_at timestamptz NOT NULL
       );
       CREATE TABLE missions (
-        slug text PRIMARY KEY, repo text UNIQUE NOT NULL, seed text NOT NULL,
+        slug text PRIMARY KEY, repo text UNIQUE NOT NULL,
         version integer NOT NULL DEFAULT 1, enabled boolean NOT NULL DEFAULT true,
         next_seq bigint NOT NULL DEFAULT 0, dirty boolean NOT NULL DEFAULT false,
         audit_after text, audit_from bigint, audit_seen text, UNIQUE (slug,repo)
@@ -58,49 +60,26 @@ export default class extends BaseSchema {
         FOREIGN KEY (mission, dependent) REFERENCES contributions ON DELETE CASCADE
       );
       CREATE INDEX ancestry ON edges(mission, dependent);
-      CREATE TABLE tasks (
-        mission text NOT NULL, id uuid NOT NULL DEFAULT gen_random_uuid(),
-        owner integer REFERENCES owners ON DELETE RESTRICT, goal text NOT NULL,
-        scope text NOT NULL, origin text NOT NULL, output text NOT NULL,
-        rule text NOT NULL, dedupe text NOT NULL, status text NOT NULL DEFAULT 'open',
-        created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-        PRIMARY KEY (mission, id), UNIQUE (mission, dedupe),
-        FOREIGN KEY (mission, origin) REFERENCES contributions ON DELETE RESTRICT
-      );
-      CREATE INDEX task_list ON tasks(mission,status,created_at);
-      CREATE TABLE task_inputs (
-        mission text NOT NULL, task uuid NOT NULL, oid text NOT NULL,
-        PRIMARY KEY (mission, task, oid),
-        FOREIGN KEY (mission, task) REFERENCES tasks ON DELETE CASCADE,
-        FOREIGN KEY (mission, oid) REFERENCES contributions ON DELETE RESTRICT
-      );
-      CREATE TABLE task_slots (
-        mission text NOT NULL, task uuid NOT NULL, ordinal integer NOT NULL,
-        generation integer NOT NULL DEFAULT 0, attempt uuid, expires_at timestamptz,
-        completed_by integer REFERENCES owners ON DELETE RESTRICT,
-        PRIMARY KEY (mission, task, ordinal), UNIQUE (mission, task, completed_by),
-        FOREIGN KEY (mission, task) REFERENCES tasks ON DELETE CASCADE
-      );
       CREATE TABLE attempts (
-        mission text NOT NULL, id uuid NOT NULL DEFAULT gen_random_uuid(),
+        mission text NOT NULL REFERENCES missions ON DELETE RESTRICT,
+        id uuid NOT NULL DEFAULT gen_random_uuid(),
         owner integer NOT NULL, agent uuid NOT NULL, request_key text NOT NULL,
-        base text NOT NULL, tip text NOT NULL, task uuid, slot integer,
+        -- Fresh work has no base. Its tip becomes the first published commit.
+        base text, tip text,
         intent text NOT NULL, generation integer NOT NULL, outcome text NOT NULL DEFAULT 'active',
         expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        scope text, progress text, activity text NOT NULL, decision jsonb,
         PRIMARY KEY (mission, id), UNIQUE (mission, owner, request_key),
-        UNIQUE (mission, owner, agent, id, generation), UNIQUE (mission,task,slot,id,generation),
+        UNIQUE (mission, owner, agent, id, generation),
         FOREIGN KEY (owner, agent) REFERENCES agents (owner, id) ON DELETE RESTRICT,
         FOREIGN KEY (mission, base) REFERENCES contributions ON DELETE RESTRICT,
-        FOREIGN KEY (mission, tip) REFERENCES contributions ON DELETE RESTRICT,
-        FOREIGN KEY (mission, task, slot) REFERENCES task_slots ON DELETE RESTRICT
+        FOREIGN KEY (mission, tip) REFERENCES contributions ON DELETE RESTRICT
       );
       CREATE INDEX active_attempts ON attempts(mission,owner,expires_at) WHERE outcome='active';
-      ALTER TABLE task_slots ADD FOREIGN KEY (mission,task,ordinal,attempt,generation)
-        REFERENCES attempts(mission,task,slot,id,generation) ON DELETE RESTRICT;
       CREATE TABLE publications (
         mission text NOT NULL, id uuid NOT NULL DEFAULT gen_random_uuid(), owner integer NOT NULL,
         agent uuid NOT NULL, request_key text NOT NULL, fingerprint text NOT NULL,
-        base text NOT NULL, oid text NOT NULL, ref text NOT NULL, attempt uuid NOT NULL,
+        base text, oid text NOT NULL, ref text NOT NULL, attempt uuid NOT NULL,
         generation integer NOT NULL, action text NOT NULL, state text NOT NULL DEFAULT 'requested',
         expires_at timestamptz NOT NULL, retry_at timestamptz NOT NULL DEFAULT now(),
         created_at timestamptz NOT NULL DEFAULT clock_timestamp(), admitted_at timestamptz,
@@ -115,6 +94,9 @@ export default class extends BaseSchema {
         WHERE state IN ('admitted','held','published');
       CREATE UNIQUE INDEX one_inflight ON publications(mission,attempt) WHERE state='admitted';
       CREATE INDEX pending_publications ON publications(mission,retry_at) WHERE state='admitted';
+      CREATE INDEX unsettled_publications ON publications(mission,attempt)
+        WHERE state NOT IN ('published','rejected','requested');
+      CREATE INDEX requested_publications ON publications(mission,attempt,expires_at) WHERE state='requested';
       ALTER TABLE contributions ADD COLUMN push uuid,
         ADD FOREIGN KEY (mission,push,oid) REFERENCES publications(mission,id,oid) ON DELETE RESTRICT,
         ADD FOREIGN KEY (mission,push,owner) REFERENCES publications(mission,id,owner) ON DELETE RESTRICT;
@@ -131,8 +113,12 @@ export default class extends BaseSchema {
         id uuid NOT NULL DEFAULT gen_random_uuid(), owner integer NOT NULL REFERENCES owners ON DELETE RESTRICT,
         staging text NOT NULL UNIQUE, sha256 text NOT NULL, size bigint NOT NULL, media_type text NOT NULL,
         object_key text NOT NULL UNIQUE, generation text, state text NOT NULL DEFAULT 'pending',
-        created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(mission,id), UNIQUE(mission,id,owner)
+        created_at timestamptz NOT NULL DEFAULT now(), staging_generation text,
+        retry_at timestamptz NOT NULL DEFAULT now(), error text, upload_until timestamptz,
+        request_key uuid, upload_session text, PRIMARY KEY(mission,id), UNIQUE(mission,id,owner)
       );
+      CREATE UNIQUE INDEX artifact_request_key ON artifacts(mission,owner,request_key)
+        WHERE request_key IS NOT NULL;
       CREATE TABLE contribution_artifacts (
         mission text NOT NULL, push uuid NOT NULL, artifact uuid NOT NULL, owner integer NOT NULL,
         PRIMARY KEY(mission,push,artifact),
@@ -168,7 +154,7 @@ export default class extends BaseSchema {
 
   async down() {
     this.schema.raw(`DROP TABLE mission_events, moderation_events, evaluations,
-      contribution_artifacts, artifacts, git_events, publications, attempts, task_slots,
-      task_inputs, tasks, edges, contributions, missions, device_logins, auth_access_tokens, agents, owners`)
+      contribution_artifacts, artifacts, git_events, publications, attempts,
+      edges, contributions, missions, device_logins, auth_access_tokens, agents, owners`)
   }
 }

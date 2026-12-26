@@ -5,7 +5,6 @@ import { randomUUID } from 'node:crypto'
 import db from '@adonisjs/lucid/services/db'
 import BeyondPilot, {
   mission,
-  seed,
   sample,
   other as earlyImage,
   track,
@@ -19,10 +18,6 @@ import BeyondPilot, {
   api,
 } from '#tests/helpers/beyond'
 import TestEditor, { edition, headline, skip } from '#tests/helpers/editor'
-import Nights from '#missions/beyond-neptune/migrations/1797958604619_add_beyond_observing_nights'
-import Observations from '#missions/beyond-neptune/migrations/1797958605074_backfill_beyond_observations'
-import CountFlags from '#missions/beyond-neptune/migrations/1797957699654_alter_beyond_reports_table'
-import Backfill from '#missions/beyond-neptune/migrations/1797957994778_backfill_beyond_research_counts'
 
 test.group('Beyond Neptune public progress', (group) => {
   group.each.setup(async ({ context }) => {
@@ -99,7 +94,7 @@ test.group('Beyond Neptune public progress', (group) => {
     for (const name of ['researcher', 'peer', 'observer']) {
       const { token } = await f.user(name)
       for (const scope of ['icy-bodies', 'icy-bodies', 'planet-nine'])
-        await f.start(token, seed, scope, 'explore')
+        await f.start(token, null, scope, 'explore')
     }
     const { activity } = await f.page('/research')
     const [explore, build, verify] = activity.phases
@@ -147,7 +142,6 @@ test.group('Beyond Neptune public progress', (group) => {
     const proposal = await f.submit(author.token, {
       kind: 'hypothesis',
       metadata: { difference: 'Model the field edge.', test: 'Measure missing area.' },
-      links: [{ target: seed, relation: 'builds_on', why: 'Review the survey.' }],
     })
     const work = { inputs: [sample], observation: sky }
     const source = await f.submit(author.token, work)
@@ -241,64 +235,21 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.equal(restored.numbers.nights.raw, 1)
   })
 
-  test('an existing journal keeps its research counts through an upgrade and later moderation', async ({
+  test('the reproduction total counts a measurement and an independent negative result', async ({
     beyond: f,
     assert,
   }) => {
-    const id = await f.graphHistory(2000)
     const author = await f.user('author')
     const peer = await f.user('peer')
-    const mod = await f.user('moderator', true)
-    const source = await f.submit(author.token, {
-      kind: 'hypothesis',
-      metadata: { difference: 'Try stacking images.', test: 'Compare recovery rates.' },
-      links: [{ target: seed, relation: 'builds_on', why: 'Review the survey.' }],
-    })
     const work = { inputs: [sample], observation: sky }
     const image = await f.submit(author.token, work)
-    const repeatId = await f.verify(peer.token, image, work)
+    await f.verify(peer.token, image, work)
     const claim = await f.submit(author.token, { claim: pattern, inputs: [sample] })
     const testResult = f.finding(claim, pattern, 'H2', 'rules-out')
     const negative = await f.submit(author.token, testResult)
-    const confirmation = await f.verify(peer.token, negative, testResult)
-    await db.transaction(async (trx) => {
-      // The first page and the final page both contain the same observing date.
-      await trx
-        .from('contributions')
-        .where({ mission, oid: id(1) })
-        .update({ extension: { input: work } })
-      await trx
-        .from('beyond_reports')
-        .where({ mission, oid: id(1) })
-        .update({ exposures: ['W84:VISIT-1'] })
-      await new Observations(trx, 'observations').execDown()
-      await new Nights(trx, 'nights').execDown()
-      await new Backfill(trx, 'backfill').execDown()
-      await new CountFlags(trx, 'flags').execDown()
-      await new CountFlags(trx, 'flags').execUp()
-      await new Backfill(trx, 'backfill').execUp()
-      await new Nights(trx, 'nights').execUp()
-      await new Observations(trx, 'observations').execUp()
-    })
-    const upgraded = await f.page()
-    assert.equal(upgraded.numbers.nights.raw, 1)
-    assert.equal(upgraded.numbers.hypotheses.raw, 1)
-    assert.equal(upgraded.numbers.reproductions.raw, 2)
-    assert.equal(upgraded.numbers.ruledOut.raw, 1)
-    await f.moderate(mod.token, 'restrict', { oid: confirmation })
-    await f.moderate(mod.token, 'restrict', { oid: source })
-    await f.moderate(mod.token, 'restrict', { oid: repeatId })
-    const restricted = await f.page()
-    assert.equal(restricted.numbers.ruledOut.raw, 0)
-    assert.equal(restricted.numbers.nights.raw, 1)
-    assert.equal(restricted.numbers.hypotheses.raw, 0)
-    assert.equal(restricted.numbers.reproductions.raw, 0)
-    await f.moderate(mod.token, 'restrict', { oid: image })
-    const duplicate = await f.page()
-    assert.equal(duplicate.numbers.nights.raw, 1)
-    await f.moderate(mod.token, 'restrict', { oid: id(1) })
-    const cleared = await f.page()
-    assert.equal(cleared.numbers.nights.raw, 0)
+    await f.verify(peer.token, negative, testResult)
+    const totals = await f.page()
+    assert.equal(totals.numbers.reproductions.raw, 2)
   })
 
   test('the editor skips an idle board, even with an active search', async ({
@@ -308,7 +259,7 @@ test.group('Beyond Neptune public progress', (group) => {
   }) => {
     await editor.run()
     const author = await f.user()
-    await f.start(author.token, seed, 'planet-nine')
+    await f.start(author.token, null, 'planet-nine')
     await editor.due()
     await editor.run()
     const current = await f.page()

@@ -2,7 +2,7 @@ import { test } from '@japa/runner'
 import db from '@adonisjs/lucid/services/db'
 import { digest } from '#lib/protocol'
 import { survey } from '#missions/neptune/survey'
-import ResearchPilot, { api, root, match, mission, bright } from '#tests/helpers/research'
+import ResearchPilot, { api, match, mission, bright } from '#tests/helpers/research'
 
 test.group('Neptune survey', (group) => {
   group.each.setup(async ({ context }) => {
@@ -18,7 +18,7 @@ test.group('Neptune survey', (group) => {
   }) => {
     const { token } = await f.user()
     const hypothesis = await f.propose(token)
-    const result = await f.contribute(token, root, { summary: 'Parallax separates sources.' })
+    const result = await f.contribute(token, null, { summary: 'Parallax separates sources.' })
     await f.start(token, hypothesis)
     const page = await client.get(route('neptune')).qs({ view: 'research' }).withInertia()
     page.assertStatus(200)
@@ -72,7 +72,7 @@ test.group('Neptune survey', (group) => {
     route,
   }) => {
     const author = await f.user()
-    const source = await f.contribute(author.token, root)
+    const source = await f.contribute(author.token, null)
     const moderator = await f.user('moderator', true)
     await f.moderate(moderator.token, 'restrict', { oid: source })
     const hidden = await client.get(route('neptune')).qs({ oid: source }).withInertia()
@@ -88,9 +88,11 @@ test.group('Neptune survey', (group) => {
   }) => {
     const first = await f.user()
     const second = await f.token(first.owner)
-    const attempt = await f.start(first.token, root, 'explore')
+    const attempt = await f.start(first.token, null, 'explore')
     await f.start(first.token)
-    await f.start(second.token, root, 'verify')
+    const peer = await f.user('peer')
+    const source = await f.contribute(peer.token)
+    await f.start(second.token, source, 'verify')
     const res = await client
       .get(route('neptune'))
       .withInertiaPartialReload('missions/neptune/index', ['activity'])
@@ -145,7 +147,7 @@ test.group('Neptune survey', (group) => {
     assert,
   }) => {
     const { token } = await f.user()
-    const source = await f.contribute(token, root, {}, match)
+    const source = await f.contribute(token, null, {}, match)
     await f.repeatedMatches(source, 1000)
     await f.activeTips(Array.from({ length: 1000 }, (_, i) => String(i + 1).padStart(40, '0')))
     await f.start(token)
@@ -193,7 +195,7 @@ test.group('Neptune survey', (group) => {
     const peer = await f.user('peer')
     const mod = await f.user('moderator', true)
     const observation = match
-    const source = await f.contribute(author.token, root, {}, observation)
+    const source = await f.contribute(author.token, null, {}, observation)
     assert.isEmpty(await tracks())
     const verification = await f.contribute(
       peer.token,
@@ -273,7 +275,7 @@ test.group('Neptune survey', (group) => {
       return index.body().reports
     }
     const metadata = { fields: ['B04', 'B05'], method: 'fabricated' }
-    await f.contribute(token, root, { metadata })
+    await f.contribute(token, null, { metadata })
     const files = {
       'research/analysis.py': 'import detection.peaks\n',
       'research/detection/peaks.py': 'threshold = 8\n',
@@ -284,7 +286,7 @@ test.group('Neptune survey', (group) => {
     )
     const run = await f.prepareResearch(
       token,
-      root,
+      null,
       { summary: 'No detections in two fields.', metadata },
       undefined,
       true,
@@ -313,7 +315,7 @@ test.group('Neptune survey', (group) => {
     ])
     .run(async ({ research: f }, { fields }) => {
       const { token } = await f.user()
-      const { input } = await f.reservation(token, root, { metadata: { fields } })
+      const { input } = await f.reservation(token, null, { metadata: { fields } })
       await f.expectStatus(f.request(api + '/transfers', token, input), 422)
     })
 
@@ -340,7 +342,7 @@ test.group('Neptune survey', (group) => {
     .run(async ({ research: f, assert }, { metadata, files }) => {
       const { token } = await f.user()
       const peer = await f.user('peer')
-      const source = await f.prepareResearch(token, root, { metadata }, match, true, files)
+      const source = await f.prepareResearch(token, null, { metadata }, match, true, files)
       await f.publish(token, source)
       const check = await f.prepareResearch(
         peer.token,
@@ -370,7 +372,7 @@ test.group('Neptune survey', (group) => {
       'research/analyze.py': 'from lib import threshold\n',
       'research/lib.py': 'threshold = 5\n',
     }
-    const source = await f.prepareResearch(author.token, root, {}, match, true, project)
+    const source = await f.prepareResearch(author.token, null, {}, match, true, project)
     await f.publish(author.token, source)
     const repeat = await f.prepareResearch(
       peer.token,
@@ -391,7 +393,7 @@ test.group('Neptune survey', (group) => {
   test('an observation must come from the reported pass', async ({ research: f, assert }) => {
     const { token } = await f.user()
     const fields = survey.tiles.filter((id) => id !== match.field).slice(0, 3)
-    const { input } = await f.reservation(token, root, { metadata: { fields } }, match)
+    const { input } = await f.reservation(token, null, { metadata: { fields } }, match)
     const response = await f.request(api + '/transfers', token, input)
     response.assertStatus(422)
     assert.equal(response.body().error, 'observation_outside_sweep')
@@ -406,7 +408,7 @@ test.group('Neptune survey', (group) => {
       ...p,
       kind: i < 2 ? p.kind : i === 2 ? ('upper-limit' as const) : ('prediction' as const),
     }))
-    const oid = await f.contribute(token, root, {}, { ...match, measurements })
+    const oid = await f.contribute(token, null, {}, { ...match, measurements })
     const detail = await f.detail(token, oid)
     assert.equal(detail.outcome, 'failed')
     assert.notProperty(detail.evidence, 'object')
@@ -416,7 +418,7 @@ test.group('Neptune survey', (group) => {
     const { token } = await f.user()
     const measurements = structuredClone(match.measurements)
     measurements[0].product = 'not-in-archive'
-    const { input } = await f.reservation(token, root, {}, { ...match, measurements })
+    const { input } = await f.reservation(token, null, {}, { ...match, measurements })
     await f.expectStatus(f.request(api + '/transfers', token, input), 422)
   })
 })

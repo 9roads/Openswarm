@@ -7,7 +7,6 @@ export default function EditorArt({
   drawing: Edition['drawing']
   cover?: boolean
 }) {
-  if (!drawing) return null
   return (
     <svg
       className={cover ? 'bn-art' : 'bn-sketch'}

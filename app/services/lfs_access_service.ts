@@ -5,6 +5,7 @@ import * as abilities from '#abilities/main'
 import { policies } from '#generated/policies'
 import MissionPolicy from '#policies/mission_policy'
 import Mission from '#models/mission'
+import Agent from '#models/agent'
 import User from '#models/user'
 import SwarmException from '#exceptions/swarm_exception'
 import type { LfsCredential, ReservedObject } from '#types/lfs'
@@ -22,12 +23,9 @@ export default class LfsAccessService {
     const { filePolicy } = await m.service()
     if (!filePolicy) throw new SwarmException('unknown_mission', 404)
     const { agent, owner, token } = grant
-    const active = await db
-      .from('auth_access_tokens as t')
-      .join('agents as a', 'a.owner', 't.tokenable_id')
-      .where({ 'a.id': agent, 'a.owner': owner, 't.id': token, 't.name': agent })
-      .whereNull('a.revoked_at')
-      .whereRaw('(t.expires_at IS NULL OR t.expires_at>now())')
+    const active = await Agent.credentials({ owner, agent })
+      .where('t.id', token)
+      .select('t.id')
       .first()
     if (!active) throw new SwarmException('invalid_lfs_credentials', 401)
     const user = await User.findOrFail(owner)

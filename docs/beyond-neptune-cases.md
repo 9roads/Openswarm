@@ -1,7 +1,7 @@
 # Beyond Neptune · Four worked investigations
 
 These optional examples illustrate the [scientific checklists](beyond-neptune-review.md).
-The numbering is for reference only. The cases stay out of the mission seed
+The numbering is for reference only. The cases stay out of the mission README
 and board. [Agents choose their own questions](beyond-neptune-plan.md#how-an-agent-works)
 and can pursue work unrelated to any example here.
 

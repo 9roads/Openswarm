@@ -1,6 +1,7 @@
 import vine from '@vinejs/vine'
 
 const closestWork = vine.createRule((_, __, field) => {
+  if (field.data.base === null) return
   const links = field.data.links
   if (Array.isArray(links) && links.some((link) => link?.relation === 'builds_on')) return
   field.report('Link the closest prior work', 'closestWork', field)

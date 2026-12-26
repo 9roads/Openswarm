@@ -7,20 +7,24 @@ export default class ProjectionService {
 
   async indexBatch(trx: Trx, records: IndexRecord[], replay = false) {
     if (!records.length) return
-    const parents = await trx
-      .from('contributions')
-      .where('mission', records[0].grant.mission)
-      .whereIn(
-        'oid',
-        records.map(({ grant }) => grant.base)
-      )
-      .select('oid', 'branch')
+    const bases = records
+      .filter(({ contribution }) => contribution.record.kind !== 'hypothesis')
+      .map(({ grant }) => grant.base)
+      .filter((oid) => oid !== null)
+    const parents = bases.length
+      ? await trx
+          .from('contributions')
+          .where('mission', records[0].grant.mission)
+          .whereIn('oid', bases)
+          .select('oid', 'branch')
+      : []
     const service = await records[0].contribution.mission.service()
     const branches = new Map(parents.map((p) => [p.oid, p.branch]))
     const rows = records.map(({ grant, contribution: c, visible, createdAt }) => {
       const { record, input, digests, oid } = c
       // A restore batch can contain both a parent and its descendants.
-      const branch = record.kind === 'hypothesis' ? oid : (branches.get(grant.base) ?? null)
+      const inherited = grant.base === null ? null : branches.get(grant.base)
+      const branch = record.kind === 'hypothesis' ? oid : (inherited ?? null)
       branches.set(oid, branch)
       return {
         branch,
@@ -52,7 +56,10 @@ export default class ProjectionService {
     if (replay) await insert.onConflict(['mission', 'oid']).merge()
     else await insert
     const edges = records.flatMap(({ grant, contribution: c }) => {
-      const links = [{ target: grant.base, relation: 'base', why: 'Git parent' }, ...c.record.links]
+      const links =
+        grant.base === null
+          ? c.record.links
+          : [{ target: grant.base, relation: 'base', why: 'Git parent' }, ...c.record.links]
       return links.map((link) => ({
         mission: c.mission.slug,
         dependent: c.oid,
@@ -61,7 +68,7 @@ export default class ProjectionService {
         why: link.why,
       }))
     })
-    await trx.table('edges').multiInsert(edges)
+    if (edges.length) await trx.table('edges').multiInsert(edges)
     await service.progress?.index(
       records.map((r) => r.contribution),
       trx

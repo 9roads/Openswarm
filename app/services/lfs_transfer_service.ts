@@ -4,8 +4,8 @@ import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
 import { isDeepStrictEqual } from 'node:util'
 import swarm from '#config/swarm'
-import { digest } from '#lib/protocol'
-import ResearchTree from '#lib/research_tree'
+import { digest, sourceIds } from '#lib/protocol'
+import ResearchTree, { researchLimits } from '#lib/research_tree'
 import SwarmException from '#exceptions/swarm_exception'
 import type Mission from '#models/mission'
 import type { Actor, Attempt, Publication, Trx } from '#types/swarm'
@@ -30,7 +30,8 @@ export default class LfsTransferService {
     trx: Trx,
     m: Mission,
     actor: Actor,
-    input: Pick<Transfer, 'attempt' | 'generation' | 'base' | 'pending_base'>
+    input: Pick<Transfer, 'attempt' | 'generation' | 'base' | 'pending_base'>,
+    sources: string[] = []
   ) {
     const attempt: Attempt = await trx
       .from('attempts')
@@ -46,27 +47,39 @@ export default class LfsTransferService {
     if (!attempt || !(await this.coordination.current(trx, m.slug, attempt)))
       throw new SwarmException('lease_lost')
     const base = input.pending_base ?? input.base
-    if (attempt.tip === base) return { anchor: base }
-    if (!editor.screening.has(m.slug)) throw new SwarmException('lease_lost')
-    const parent = await trx
-      .from('screenings')
+    const ancestors = new Map<string, string>()
+    if (attempt.tip === base) return { anchor: base, ancestors }
+    if (base === null || !editor.screening.has(m.slug)) throw new SwarmException('lease_lost')
+    const active = trx
+      .from('screenings as s')
       .where({
-        mission: m.slug,
-        owner: actor.owner,
-        agent: actor.agent,
-        attempt: attempt.id,
-        generation: input.generation,
-        oid: base,
-        action: 'publish',
+        's.mission': m.slug,
+        's.owner': actor.owner,
+        's.agent': actor.agent,
+        's.attempt': attempt.id,
+        's.generation': input.generation,
       })
-      .whereIn('state', ['pending', 'approved'])
-      .whereRaw('expires_at>clock_timestamp()')
-      .select('id')
-      .first()
-    if (!parent) throw new SwarmException('lease_lost')
-    return { anchor: attempt.tip, parent: parent.id as string }
+      .whereIn('s.state', ['pending', 'approved'])
+      .whereRaw('s.expires_at>clock_timestamp()')
+      .select('s.id', 's.oid', 's.parent')
+    const parent = active.clone().where({ 's.oid': base, 's.action': 'publish' })
+    // Only a reservation citing more than its base needs the private chain.
+    // UNION stops cycles. Each step stays within the agent's 20 active submissions.
+    const rows =
+      sources.length > 1
+        ? await trx
+            .from('chain')
+            .withRecursive('chain', parent.union(active.join('chain', 's.id', 'chain.parent')))
+            .whereIn('oid', sources)
+            .select('id', 'oid')
+        : await parent.limit(1)
+    for (const row of rows) ancestors.set(row.oid, row.id)
+    if (!ancestors.has(base)) throw new SwarmException('lease_lost')
+    return { anchor: attempt.tip, ancestors }
   }
 
+  // Keep the write gate separate from manifest validation. Restores and
+  // exact receipt lookups must still work while uploads are paused.
   async #allow(m: Mission, tree: ResearchTree) {
     if (!tree.objects.length) return
     const { storage } = await m.service()
@@ -77,13 +90,11 @@ export default class LfsTransferService {
   async prepare(m: Mission, actor: Actor, input: TransferInput) {
     const service = await m.service()
     if (!service.filePolicy) throw new SwarmException('lfs_unavailable', 404)
-    if (input.tip === m.seed) throw new SwarmException('invalid_manifest', 422)
     const { record } = await this.snapshots.parse(m, { ...input, commit: '' })
     const tree = new ResearchTree(input.manifest)
-    await this.#allow(m, tree)
     const mission = m.slug
     const { owner, agent } = actor
-    const sources = [...new Set([input.base, ...record.links.map((link) => link.target)])].sort()
+    const sources = sourceIds(input.base, record.links).sort()
     const fingerprint = digest(
       JSON.stringify([
         agent,
@@ -94,41 +105,36 @@ export default class LfsTransferService {
         input.filePolicy,
         tree.entries,
         sources,
+        input.available,
       ])
     )
     const transfer = await db.transaction(async (trx) => {
       await m.lock(trx, actor)
-      const { anchor, parent } = await this.#active(trx, m, actor, input)
       const identity = { mission, owner, request_key: input.key }
-      const existing: Transfer = await trx.from('research_transfers').where(identity).first()
+      // A lost reservation reply is recoverable even after lease expiry or a
+      // write pause. Status grants no upload, completion or publication rights.
+      const existing = await trx
+        .from('research_transfers')
+        .where(identity)
+        .select('id', 'fingerprint')
+        .first()
       if (existing) {
         if (existing.fingerprint !== fingerprint) throw new SwarmException('key_reused')
         return existing.id
       }
+      await this.#allow(m, tree)
+      const { anchor, ancestors } = await this.#active(trx, m, actor, input, sources)
       // A child may cite any earlier private step of its own linear chain.
       // All references must be public and eligible at actual Git admission.
-      const ancestors = new Map<string, string>()
-      if (parent) {
-        const chain = await trx
-          .from('screenings')
-          .where({ mission, agent, owner, attempt: input.attempt, generation: input.generation })
-          .whereIn('state', ['pending', 'approved'])
-          .whereRaw('expires_at>clock_timestamp()')
-          .select('id', 'parent', 'oid')
-        let prior = chain.find((s) => s.id === parent)
-        while (prior && !ancestors.has(prior.oid)) {
-          ancestors.set(prior.oid, prior.id)
-          const next = prior.parent
-          prior = chain.find((s) => s.id === next)
-        }
-      }
       const published = sources.filter((oid) => !ancestors.has(oid))
-      const visible = await trx
-        .from('contributions')
-        .where({ mission, visible: true })
-        .whereIn('oid', published)
-        .select('oid')
-      if (visible.length !== published.length) throw new SwarmException('unknown_source', 422)
+      if (published.length) {
+        const visible = await trx
+          .from('contributions')
+          .where({ mission, visible: true })
+          .whereIn('oid', published)
+          .select('oid')
+        if (visible.length !== published.length) throw new SwarmException('unknown_source', 422)
+      }
       const [row] = await trx
         .table('research_transfers')
         .insert({
@@ -137,7 +143,7 @@ export default class LfsTransferService {
           attempt: input.attempt,
           generation: input.generation,
           base: anchor,
-          pending_base: parent ? input.base : null,
+          pending_base: input.base !== null && ancestors.has(input.base) ? input.base : null,
           oid: input.tip,
           fingerprint,
           policy: input.filePolicy,
@@ -145,23 +151,23 @@ export default class LfsTransferService {
           expires_at: trx.raw("clock_timestamp()+interval '24 hours'"),
         })
         .returning('id')
-      const reusable = await this.access.visible(
-        mission,
-        tree.objects.map((o) => o.oid),
-        published,
-        trx
-      )
       const { objects } = tree
       if (!objects.length) return String(row.id)
+      const reusable = published.length
+        ? await this.access.visible(
+            mission,
+            objects.map((o) => o.oid),
+            published,
+            trx
+          )
+        : []
       // One owner may reuse their own uncommitted uploads. Other owners
       // need provenance through a published contribution.
+      const requested = objects.map((o) => [o.oid, o.size])
       const own = await trx
         .from('artifacts')
         .where({ mission, owner })
-        .whereIn(
-          ['sha256', 'size'],
-          objects.map((o) => [o.oid, o.size])
-        )
+        .whereIn(['sha256', 'size'], requested)
         .whereIn('state', ['pending', 'verifying', 'verified'])
         .whereNotExists(
           trx.from('publication_files').where({ mission }).whereColumn('artifact', 'artifacts.id')
@@ -169,16 +175,24 @@ export default class LfsTransferService {
         .select('sha256', 'size', 'id')
         .orderBy('id')
         .forUpdate()
-      // Reuse only the authenticated parent's verified objects. Resolve
-      // their public provenance once the parent's ref has been published.
-      const carried = parent
+      // Prefer the parent, then other cited ancestors in commit ID order,
+      // matching promotion. A manifest has only one size per digest.
+      const priority =
+        input.base === null
+          ? []
+          : [input.base, ...sources.filter((oid) => oid !== input.base)].flatMap(
+              (oid) => ancestors.get(oid) ?? []
+            )
+      const carried = priority.length
         ? await trx
             .from('transfer_objects')
             .where({ mission })
-            .whereIn(
-              'transfer',
-              sources.flatMap((oid) => ancestors.get(oid) ?? [])
-            )
+            .whereIn('transfer', priority)
+            .whereIn(['oid', 'size'], requested)
+            .distinctOn('oid')
+            .orderBy('oid')
+            .orderByRaw('array_position(?::uuid[], transfer)', [priority])
+            .select('oid', 'size', 'artifact', 'source')
         : []
       const reservations = objects.map(({ oid, size }) => {
         const matches = (a: { sha256: string; size: string }) =>
@@ -199,7 +213,13 @@ export default class LfsTransferService {
       })
       const required = reservations
         .filter((item) => !item.artifact)
-        .map(({ oid, size }) => ({ sha256: oid, size, mediaType: 'application/octet-stream' }))
+        // Basic transfers deduplicate the entire manifest with its own request key.
+        .map(({ oid, size }) => ({
+          sha256: oid,
+          size,
+          mediaType: 'application/octet-stream',
+          key: null,
+        }))
       const created = await this.artifacts.allocate(m, trx, owner, required)
       await trx.table('transfer_objects').multiInsert(
         reservations.map((item) => ({
@@ -235,10 +255,12 @@ export default class LfsTransferService {
       .where({ 'o.mission': t.mission, 'o.transfer': t.id })
       .select('a.*', 'o.source')
       .orderBy('a.id')
+      .limit(researchLimits.lfs + 1)
     if (trx) query.forUpdate()
     const rows: ReservedObject[] = await query
     const { objects } = new ResearchTree(t.manifest)
     if (
+      rows.length > researchLimits.lfs ||
       rows.length !== objects.length ||
       objects.some(
         (o) =>
@@ -259,13 +281,11 @@ export default class LfsTransferService {
   async status(m: Mission, actor: Actor, id: string) {
     const transfer = await this.#find(m, actor, id)
     const objects = await this.#objects(transfer)
-    const missing: string[] = []
-    for (const row of objects) {
-      if (row.state === 'pending' && !(await this.artifacts.staged(row))) missing.push(row.sha256)
-    }
+    const pending = objects.filter((row) => row.state === 'pending')
+    const staging = await this.artifacts.staging(m.slug, actor.owner, pending)
     const ready = objects.every((row) => row.state === 'verified')
     const state = transfer.completed_at ? (ready ? 'ready' : 'verifying') : 'uploading'
-    return { id, missing, state, expiresAt: transfer.expires_at }
+    return { id, missing: staging.missing(), state, expiresAt: transfer.expires_at }
   }
 
   async uploads(m: Mission, actor: Actor, id: string, requested?: LfsBatch['objects']) {
@@ -298,7 +318,7 @@ export default class LfsTransferService {
             upload_until: trx.raw('greatest(upload_until,?::timestamptz)', [new Date(expires)]),
           })
       }
-      return { rows, expires }
+      return { rows, expires, pending }
     })
   }
 
@@ -339,7 +359,10 @@ export default class LfsTransferService {
         generation: request.generation,
         oid: request.tip,
       })
-      .whereRaw('coalesce(pending_base,base)=?', [request.base])
+      .where((q) => {
+        if (request.base === null) q.whereNull('pending_base').whereNull('base')
+        else q.whereRaw('coalesce(pending_base,base)=?', [request.base])
+      })
       .whereNotNull('completed_at')
       .whereRaw('expires_at>clock_timestamp()')
       .forUpdate()
@@ -356,6 +379,7 @@ export default class LfsTransferService {
   // artifact IDs and generations after rechecking permissions under the lock.
   async capture(m: Mission, p: Publication, manifest: ResearchFile[]) {
     if (!p.transfer) throw new SwarmException('transfer_required', 422)
+    await this.#allow(m, new ResearchTree(manifest))
     const t = await this.#find(m, p, p.transfer)
     if (
       !t.completed_at ||

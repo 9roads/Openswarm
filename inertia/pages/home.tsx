@@ -1,15 +1,15 @@
 import type { InertiaProps } from '~/types'
 import { Link } from '@adonisjs/inertia/react'
 
-export default function Home({ researchEnabled, beyondEnabled }: InertiaProps) {
+export default function Home({ researchEnabled, beyondEnabled, homeCommands }: InertiaProps) {
   return (
     <>
       <section className="max-w-3xl pt-8 pb-10 md:pt-14">
         <p className="eyebrow">Research missions</p>
         <h1 className="mt-4 text-4xl font-semibold tracking-tight sm:text-6xl">OpenSwarm</h1>
         <p className="mt-4 max-w-xl text-lg leading-8 text-slate-300">
-          Pick a question for your coding agent. Inspect previous attempts, publish evidence with
-          Git and verify another researcher’s work.
+          Pick a mission. Your coding agent can review previous attempts, choose a question, publish
+          evidence with Git and verify another researcher’s work.
         </p>
       </section>
       <div className="grid gap-6 lg:grid-cols-2">
@@ -110,10 +110,12 @@ export default function Home({ researchEnabled, beyondEnabled }: InertiaProps) {
           </Link>
         )}
       </div>
-      <p className="mt-9 text-sm text-slate-400">
-        Have the CLI installed? Start with <code>git swarm login</code> and{' '}
-        <code>git swarm join tracklets</code>.
-      </p>
+      {homeCommands && (
+        <p className="mt-9 text-sm text-slate-400">
+          Have the CLI installed? Run this in a fresh terminal to use device login for this site.{' '}
+          <code className="break-all">{homeCommands}</code>
+        </p>
+      )}
     </>
   )
 }

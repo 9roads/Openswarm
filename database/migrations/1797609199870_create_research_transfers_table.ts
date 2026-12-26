@@ -9,7 +9,7 @@ export default class extends BaseSchema {
       table.uuid('agent').notNullable()
       table.uuid('attempt').notNullable()
       table.integer('generation').notNullable()
-      table.text('base').notNullable()
+      table.text('base').nullable()
       table.text('oid').notNullable()
       table.text('request_key').notNullable()
       table.text('fingerprint').notNullable()
@@ -63,7 +63,7 @@ export default class extends BaseSchema {
     })
     this.schema.raw(`
       ALTER TABLE publications ADD CONSTRAINT publications_mission_transfer_owner_foreign
-        FOREIGN KEY (mission,transfer,owner) REFERENCES research_transfers(mission,id,owner) ON DELETE RESTRICT NOT VALID
+        FOREIGN KEY (mission,transfer,owner) REFERENCES research_transfers(mission,id,owner) ON DELETE RESTRICT
     `)
     this.schema.createTable('publication_files', (table) => {
       table.text('mission').notNullable()
@@ -97,6 +97,9 @@ export default class extends BaseSchema {
       table.index(['mission', 'artifact'])
     })
     this.schema.raw(`
+      CREATE INDEX owner_artifact_identity ON artifacts(mission,owner,sha256,size,state);
+      CREATE INDEX staging_expiry ON artifacts(mission,upload_until) WHERE upload_until IS NOT NULL;
+      CREATE UNIQUE INDEX publication_transfer ON publications(mission,transfer) WHERE transfer IS NOT NULL;
       CREATE INDEX research_original ON publication_files(mission,lfs_oid,artifact)
         WHERE source IS NULL AND lfs_oid IS NOT NULL;
 
@@ -110,18 +113,14 @@ export default class extends BaseSchema {
           SELECT 1 FROM mission_suspensions s WHERE (s.mission,s.owner)=(f.mission,c.owner)
         );
     `)
-    this.schema.alterTable('artifacts', (table) => {
-      table.timestamp('upload_until', { useTz: true }).nullable()
-    })
   }
+
   async down() {
+    this.schema.raw('DROP INDEX publication_transfer, staging_expiry, owner_artifact_identity')
     this.schema.raw('DROP VIEW eligible_research_files')
     this.schema.dropTable('publication_files')
     this.schema.alterTable('publications', (table) => table.dropColumn('transfer'))
     this.schema.dropTable('transfer_objects')
     this.schema.dropTable('research_transfers')
-    this.schema.alterTable('artifacts', (table) => {
-      table.dropColumn('upload_until')
-    })
   }
 }

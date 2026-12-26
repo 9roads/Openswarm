@@ -30,7 +30,7 @@ export type EditorialBrief = {
 export type PublicEdition = {
   id: string
   published: string
-  drawing: Edition['drawing']
+  drawing: NonNullable<Edition['drawing']>
   headline: string
   items: { title: string; description: string }[]
 }

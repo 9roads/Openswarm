@@ -25,7 +25,7 @@ export default class extends BaseSchema {
           IS NOT DISTINCT FROM (NEW.visible,NEW.kind,NEW.title,NEW.scope,NEW.summary,NEW.tags)
           THEN RETURN NULL;
         END IF;
-        IF NEW.visible AND NEW.kind<>'seed' THEN
+        IF NEW.visible THEN
           INSERT INTO contribution_embeddings (mission,oid) VALUES (NEW.mission,NEW.oid)
           ON CONFLICT (mission,oid) DO UPDATE SET embedding=NULL,claim=NULL,retry_at=now();
         ELSE

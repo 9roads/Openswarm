@@ -44,6 +44,13 @@ jobs:
             sudo apt-get install -y --no-install-recommends git-lfs
           fi
           node scripts/check_lfs_transport.mjs
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Check guest file operations and the Git transport with trusted fixtures
+        run: |
+          python3 -m unittest discover -s scripts/research -v
+          node --import=@poppinss/ts-exec --test scripts/git_bridge.test.mjs
       - name: Create a disposable screening invitation
         run: echo "SWARM_SCREENING_TOKEN_BEYOND_NEPTUNE=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - name: Compile the overlay and test the upstream server
@@ -57,18 +64,16 @@ jobs:
           sh scripts/check-local.sh full
           npm run test:browser
           node scripts/check_device.mjs
-      - name: Exercise stock Git, interrupted uploads and recovery
-        run: node scripts/check_pilot.mjs
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
+          node --test scripts/beyond-neptune/demo.test.mjs
+      - name: Exercise stock Git, interrupted uploads and recovery with the SDK fixture
+        run: node scripts/check_pilot.mjs --fixture
       - name: Check the local benchmark tools
         run: |
           python3 -m pip install --only-binary=:all: -r scripts/neptune/requirements.txt
           node --test scripts/neptune/bench.test.mjs scripts/research/worker.test.mjs
           python3 -m unittest discover -s scripts/beyond-neptune -v
-      - name: Share, reproduce and recover research files from independent checkouts
-        run: node scripts/check_research.mjs
+      - name: Share, reproduce and recover research files with the SDK fixture
+        run: node scripts/check_research.mjs --fixture
       - name: Restore a backup and repair projections in an isolated database
         run: node scripts/check_restore.mjs
       - name: Measure scoped discovery with distinct ref populations

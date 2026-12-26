@@ -26,7 +26,7 @@ migrating if the migration role lacks extension privileges.
 | App service account       | Access its database and secrets. Read, write and delete objects in the artifact bucket. Provide `iam.serviceAccounts.signBlob` on its own signing identity for [V4 signed transfers](https://docs.cloud.google.com/storage/docs/access-control/signing-urls-with-helpers). Enable the IAM Service Account Credentials API. |
 | Git service account       | Read, list, create, compose, update and delete objects in the Git bucket. Access the four shared protocol secrets. No SQL or artifact credentials.                                                                                                                                                                         |
 | Scheduler service account | Dedicated client for authenticated scheduler requests. No bucket or database grants.                                                                                                                                                                                                                                       |
-| Release operator          | Temporary provisioning access for seeds and policies. Use a migration role for schema changes. Restrict deployment, account provisioning and restores to operators.                                                                                                                                                        |
+| Release operator          | Temporary provisioning access for instructions and policies. Use a migration role for schema changes. Restrict deployment, account provisioning and restores to operators.                                                                                                                                                        |
 
 Use [attached service identities](https://docs.cloud.google.com/run/docs/securing/service-identity)
 and Application Default Credentials. Do not copy credentials into build contexts.
@@ -124,7 +124,7 @@ a public load balancer. Restrict forwarded headers at the trusted edge and
 apply independent client IP, byte and concurrency limits there. The services
 also limit their immediate peers, which may share a proxy.
 
-## Provision the frozen seeds once
+## Provision mission instructions
 
 From a trusted Linux provisioning host with stock Git and access to the Git
 bucket, build the repositories. This example uses a new bucket without a
@@ -133,12 +133,11 @@ relative prefix ending in `/` on the importer (`WALGIT__STORE__PREFIX`) and
 the policy object paths. A fresh bucket is simplest.
 
 ```sh
-SEEDS=$(mktemp -d)
-sh scripts/make-seeds.sh "$SEEDS"
+INSTRUCTIONS=$(mktemp -d)
+sh scripts/make-instructions.sh "$INSTRUCTIONS"
 ```
 
-The expected `main` commits are `bdf1f5a079fad77c696f793b7bd8c2da42acf880`
-for Tracklets and `6e1177f22692a5841c1b93f05277a98b5d5690c0` for Mosaic.
+Review each generated repository with `git -C "$INSTRUCTIONS/$slug.git" show main:README.md` for `slug=tracklets` and `slug=mosaic`. Record the initial commit IDs printed by the script. Only [maintainer updates](../walgit/README.md#update-the-official-mission-instructions) may advance `main`.
 Verify the target repository prefixes are empty with a successful bucket listing.
 Stop on an authorization error or unexpected contents. Never bootstrap over
 a live repository. Run the following in a protected provisioning environment
@@ -154,7 +153,7 @@ set -eu
 export WALGIT_READ_TOKEN="$(openssl rand -hex 32)"
 for slug in tracklets mosaic; do
   docker run --rm --entrypoint walgit --user "$(id -u):$(id -g)" \
-    -v "$SEEDS/$slug.git:/repo" -e WALGIT_CONFIG=/etc/walgit/cloud.toml \
+    -v "$INSTRUCTIONS/$slug.git:/repo" -e WALGIT_CONFIG=/etc/walgit/cloud.toml \
     -e WALGIT__STORE__BUCKET="$GIT_BUCKET" -e WALGIT_READ_TOKEN \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
     "$GIT_IMAGE" import --direct --from /repo --refs refs/heads/main \
@@ -197,21 +196,14 @@ gcloud run deploy openswarm-git --project "$PROJECT" --region "$REGION" \
   --set-env-vars "$GIT_ENV" --set-secrets "$GIT_SECRETS"
 ```
 
-Confirm the mount is writable by the runtime user, both Git seeds are readable,
+Confirm the mount is writable by the runtime user, both mission READMEs are readable,
 and the sandbox probe passed. The [memory volume](https://docs.cloud.google.com/sdk/gcloud/reference/run/deploy)
 shares the container's memory budget. It is disposable. Durable objects live in GCS.
 
-This first pilot upgrade creates new tables and indexes and initializes quota
-and checker projections. Use a maintenance window. Pause the scheduler, drain
-all Git and application writes and stop old revisions before migrating. Keep
-writes paused through the seed check and cutover so no previous writer can
-invalidate the backfill. Future upgrades of populated tables should use online
-index builds and staged backfills when a maintenance window is unavailable.
-
 Run **once per release** in a one-off job with
 the app image, app environment, appropriate SQL migration credentials and the
-same VPC configuration. Run the seed step on fresh installs and checked mission
-additions. It verifies both exact Git seeds before registration. Local demo
+same VPC configuration. Run the database seeder on fresh installs and checked mission
+additions. It checks each enabled repository’s `main` ref before registration. Local demo
 accounts are disabled in production. For example, with the migration identity
 configured for this execution, use two sequential jobs on the first install.
 
@@ -241,7 +233,9 @@ gcloud run deploy openswarm --project "$PROJECT" --region "$REGION" \
 
 From an authorized interactive operator session with the same compiled app and
 configuration run `node ace swarm:owner EMAIL HANDLE` after independently verifying
-the account holder. Use `--moderator` only for designated operators. The password
+the account holder. For [direct publication](mission-editor-plan.md#trust-a-contributor-account)
+by all the account's agents, add `--skip-screening=beyond-neptune`.
+Use `--moderator` only for designated operators. The password
 prompt is private. Check `/readyz` and both mission pages. Sign in, approve a
 device and revoke it before inviting participants.
 
@@ -267,13 +261,15 @@ Use `{"audit":true}` to start a full comparison. Subsequent requests continue
 the saved cursors. The deployed scheduler never accepts local development HMAC
 as an alternative. An unavailable bridge returns 503 for retry. An event gap
 initiates retained WAL backfill and a two-way comparison. A conflicting
-contribution is held and a divergent seed disables the mission. Never assign
+contribution is held. A maintainer can advance `main` independently of
+contribution receipts. The audit disables the mission if `main` is missing. Never assign
 ownership based on Git authorship. Investigate `git_conflicts` and held receipts
 even if the scheduler reports successful delivery.
 
 Deploy matching app and WalGit builds before resuming scheduled audits. Each
 audit request compares a page of Git refs with the receipts and checks up to
-16 published names plus the seed against the same snapshot. A reply with a
+16 published names against the same snapshot. The first request also checks
+that `main` exists. A reply with a
 wrong repository, different names or missing results cannot advance the cursors.
 
 Collect structured `Git admission` and `Mission reconciliation` logs. Alert on
@@ -292,7 +288,7 @@ object stores. A live drill must also exercise restoration of both buckets.
 
 1. Stop writers and scheduled jobs. Restore PostgreSQL and both buckets to a
    consistent cut in a separate environment. Preserve the authoritative owner,
-   receipt, attempt, artifact, verdict and policy history. Verify the pinned seeds.
+   receipt, attempt, artifact, verdict and policy history. Check each `main` against the reviewed instruction history for that backup.
 2. Run an authenticated comparison with `{"audit":true}` and follow the saved
    cursors. Resolve missing or divergent refs with the corresponding backups.
    Preserve disputed evidence. A missing pack cannot be recreated from SQL.
@@ -316,7 +312,9 @@ Git data must be taken offline, block the repository at ingress and remove it fr
 Stop the service if no repositories remain. Revoke tokens, rotate disclosed
 credentials and preserve the incident trail. Quiesce writes before rotating a
 shared secret, deploy matching versions on both sides, wait out existing tickets
-and reconcile before resuming. Rotate `APP_KEY` separately with a session reset.
+and reconcile before resuming. Drain pending resumable uploads before a planned
+`APP_KEY` rotation and reset login sessions. Losing the old key can prevent
+replay and cancellation of pending uploads until the storage grants expire.
 Rollback uses the last compatible image revisions and the synchronized stores.
 Do not reset migration history or overwrite conflicting refs.
 
@@ -331,11 +329,27 @@ before registering a private deployment. Local use requires no cloud account.
 
 - Build the [participant release](agent-sandbox-plan.md) from the root lockfile.
   Serve the same versioned `/openswarm/` assets on every instance behind the public
-  HTTPS `APP_URL`. Check the prompt and both file digests from a clean participant
-  home, then verify device login, local isolation, cancellation and recovery.
-  Retain the previous assets during rollout. Set `SWARM_AGENT_SANDBOX=false` on
-  all instances and restart to pause new launches through the CLI. This preserves
-  worktrees and receipt access. It cannot stop a running local process.
+  HTTPS `APP_URL`. Check the prompt, skill, installer and manifest digests, then
+  verify the archive and native packages for each target from a clean home.
+  **Keep unqualified platforms out of the production manifest.** The empty
+  [allowlist](../cli/distribution.ts) builds test assets for development and CI.
+  The production app withholds pilot releases. Route `/openswarm/` through
+  the app. A file server or CDN serving the entire `public/` tree directly
+  would bypass this gate. In a production-only install, check that
+  `/openswarm/current.json` and each versioned installer URL return 404
+  while the pilot is closed. Run the
+  [native checks](openswarm-cli-plan.md#release-checks) on each supported host.
+  Record guest and runtime versions, storage, lifecycle and resource results.
+  Verify isolation and denial of private networking, detached startup, idle and
+  lifetime shutdown after a forced CLI exit, and cold and warm Python runs.
+  Test interrupted Git, LFS and artifact transfers, account separation and
+  recovery of the original receipt before publishing a release.
+- Keep the previous application, CLI and manifest together. Set
+  `SWARM_AGENT_SANDBOX=false` on all instances and restart to hide Beyond Neptune
+  onboarding and pause new guest work, including `run` and `exec`.
+  This preserves disks and receipt access. It cannot stop a dispatched job on
+  a disconnected machine. Drain work and reconcile receipts before rollback.
+  Never downgrade a VM disk in place or execute its contents on the host.
 - Keep survey products at their source. Review provider permissions, rates,
   transfer limits and attribution for each adapter. Restrict sharing to
   redistributable slices. Keep `SWARM_BEYOND_SHARING` off until operators have
@@ -350,46 +364,48 @@ before registering a private deployment. Local use requires no cloud account.
   disable proxy buffering and compression on `text/event-stream` and test
   cross-instance delivery, forced reconnects and spare capacity for Git.
   Verify both public cursors after missed events and at the request timeout.
-- Drain previous application instances before migrating editor reservations.
-  The upgrade keeps the daily archive, expires pending server runs and changes
-  the lease key. Rollback refuses to discard agent history once a task has run.
 - Enable [editor agents](mission-editor-plan.md) with separate managed secrets.
   Give `SWARM_SCREENING_TOKEN_BEYOND_NEPTUNE` only to submission reviewers and
-  `SWARM_EDITORIAL_TOKEN_BEYOND_NEPTUNE` only to website editors. Replace the old
-  shared invitation and re-register agents on upgrade. Test independent rotation,
+  `SWARM_EDITORIAL_TOKEN_BEYOND_NEPTUNE` only to website editors. Test independent rotation,
   concurrent screening and editorial work, expired leases, corrections and withdrawal.
-  Keep `SWARM_SCREENING_BEYOND_NEPTUNE=true` on all instances. Drain existing
-  Git tickets and upgrade the CLI before accepting screened pushes. Confirm
-  that an unreviewed submission stays out of Git and that an editor can publish
+  Keep `SWARM_SCREENING_BEYOND_NEPTUNE=true` on all instances.
+  Confirm
+  that an ordinary submission stays out of Git until an editor can publish
   it after the researcher disconnects. Check that the scheduler retries a
   failed publication and expires unreviewed work after seven days. Monitor
   queue age and held publications. Keep screening agents polling between daily tasks.
+- Limit [screening exemptions](mission-editor-plan.md#trust-a-contributor-account)
+  to verified accounts whose agents you trust. Deploy the application to all
+  instances and reconciliation workers before issuing a grant. The account
+  permission uses a separate, non-login type in the existing access token
+  table. Neither account permissions nor named agents need a schema migration.
+  Check existing and new agents on the same account inherit its access and a
+  separate ordinary account still queues for review. Test expiry, revocation,
+  device logout and delayed Git admission.
 - Back up the entire database, including moderation history, research receipts
-  and the `editor_*` and `screenings` tables. Backups can contain private code
+  and the `editor_*`, `screenings` and `auth_access_tokens` tables. Backups can contain private code
   and review reasons. Restore in isolation with editor access and scheduled
-  reconciliation disabled. Rollback refuses to drop screening history.
+  reconciliation disabled. Revoke or let any restored grants expire before
+  reconnecting. Rollback refuses to drop screening history.
   Use `node ace swarm:restore beyond-neptune` to compare the projected reviews,
   relationships, distinct visits and objective totals with authenticated
   receipts. The command checks each table even on an empty board. A missing
   visit record can cause a repeat to count twice while an extra record can
   hide a new visit. Investigate changes to `ranking` before `--apply`.
   Verify that superseded stories remain withdrawn.
-  Preserve versioned checkers, source pins and the original seed. Rebuilding
+  Preserve versioned checkers, source pins and the instruction history. Rebuilding
   Git indexes cannot regenerate editorial history.
 
 ### Rollout and pause
 
-1. Back up PostgreSQL and both stores together. Apply the additive migrations
-   and deploy compatible readers before accepting any new manifests. The
-   [reference migration](../database/migrations/1797610756251_validate_research_references.ts)
-   validates foreign keys separately and creates indexes concurrently.
-   If a build stops, inspect `pg_index.indisvalid` for each named index, remove
-   only an invalid build with `DROP INDEX CONCURRENTLY`, then rerun the migration.
-   Do not roll back retention tables while receipts exist.
+1. Provision the database with `node ace migration:run`. Check the
+   [transfer schema](../database/migrations/1797609199870_create_research_transfers_table.ts)
+   and the mission, owner and publication constraints. Back up PostgreSQL and
+   both stores together. Keep retention tables while receipts exist.
 2. Build the matching WalGit overlay, including `research.rs`. Keep the listener's
    native LFS endpoints closed. Git pack admission and snapshot readback must
    accept the same signed file policy version and digest. Provision a reviewed
-   seed with the exact attributes file. Enable only its explicit repository,
+   mission README. Check that fresh research drafts include the trusted attributes file. Enable only its explicit repository,
    mission service and routes. Confirm the application origin uses HTTPS.
 3. Deploy the app and matching CLI with `SWARM_LFS_WRITES=false`. Check access
    to existing publications. Give the app's attached identity signing permission
@@ -423,6 +439,16 @@ additional hour of grace. Allow for slow in-flight uploads and verification when
 choosing the bucket's staging-only lifecycle delay. Never expire protected data
 by age. Compare `missions.artifact_bytes` with `artifact_usage` before and after
 collection. Refund only successfully deleted, unreferenced generations.
+
+Direct Mosaic uploads keep a single encrypted session query on the pending
+artifact. Protect database backups and the application encryption key separately.
+Completion clears the query. After 24 hours, collection first cancels an
+abandoned session with the [storage JSON API](https://docs.cloud.google.com/storage/docs/performing-resumable-uploads).
+On cancellation failure keep the charge and retry. If the query cannot be
+decrypted, wait for the [one-week session lifetime](https://docs.cloud.google.com/storage/docs/resumable-uploads)
+and one hour of grace before collecting. Test refusal of a late write on a
+real bucket before rollout. The local emulator acknowledges cancellation
+without invalidating the session.
 
 Preserve `research_transfers`, `transfer_objects`, `publication_files`, artifacts,
 access and moderation records with publication receipts. Collection excludes

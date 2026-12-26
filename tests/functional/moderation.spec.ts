@@ -3,7 +3,7 @@ import Disputes from '#tests/helpers/disputes'
 import { randomUUID } from 'node:crypto'
 import db from '@adonisjs/lucid/services/db'
 import app from '@adonisjs/core/services/app'
-import Pilot, { api, record, seed } from '#tests/helpers/pilot'
+import Pilot, { api, record, instructions } from '#tests/helpers/pilot'
 import RestoreService from '#services/git/restore_service'
 
 test.group('Policy history and projection restore', (group) => {
@@ -20,7 +20,7 @@ test.group('Policy history and projection restore', (group) => {
     const mod = await f.user('moderator', true)
     const initial = await f.request(api + '/attempts', user.token, {
       key: randomUUID(),
-      base: seed,
+      base: null,
       intent: 'Check',
     })
     initial.assertStatus(200)
@@ -84,7 +84,6 @@ test.group('Policy history and projection restore', (group) => {
     assert.isTrue(dependent.body().needsReview)
     const response = await inspect(correction.data.tip)
     assert.isFalse(response.body().needsReview)
-    assert.isEmpty(await db.from('tasks'))
     const action = { oid: source.data.tip, reason: 'Evidence reviewed by a maintainer' }
     const resolved = await f.request(api + '/moderations', mod.token, {
       ...action,
@@ -212,14 +211,13 @@ test.group('Policy history and projection restore', (group) => {
     await flag()
     assert.lengthOf(await reviewed(), 257)
     assert.lengthOf(await db.from('moderation_events').where('action', 'disputed'), 2)
-    assert.isEmpty(await db.from('tasks'))
   })
 
   test('a token without contribution ability cannot propose work', async ({ pilot: f, assert }) => {
     const user = await f.user()
     const readOnly = await f.token(user.owner, [])
     const blocked = await f.request(api + '/attempts', readOnly.token, {
-      base: seed,
+      base: null,
       key: randomUUID(),
       intent: 'Measure',
     })
@@ -246,8 +244,8 @@ test.group('Policy history and projection restore', (group) => {
   test('moderation rejects {reason} without changing policy')
     .with([
       { reason: 'a null secondary target', change: { oid: null } },
-      { reason: 'a second target', change: { oid: seed } },
-      { reason: 'a handle on a record action', change: { action: 'restrict', oid: seed } },
+      { reason: 'a second target', change: { oid: instructions } },
+      { reason: 'a handle on a record action', change: { action: 'restrict', oid: instructions } },
       { reason: 'a secret in the reason', change: { reason: 'password=abcdefghjk' } },
       { reason: 'a control character in the reason', change: { reason: 'one\0two' } },
     ])

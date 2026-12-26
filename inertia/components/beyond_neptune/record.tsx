@@ -216,18 +216,13 @@ function Reproduce({ entry: e, Heading }: { entry: EvidencePage['entry']; Headin
       <div>
         <Heading>Reproduce this work</Heading>
         <p className="bn-quiet">
-          From a joined checkout, fetch into a new directory. Inspect the files before running any
-          code. Compare the digest of each downloaded file with its SHA-256 below.
+          After joining, fetch this report into the mission’s virtual machine. Review the files
+          before running any code.
+          {e.slices.length > 0 && ' OpenSwarm checks each file against the SHA-256 below.'}
         </p>
       </div>
       <div>
-        <pre className="np-command">
-          {'git swarm inspect ' +
-            e.oid +
-            ' --json\ngit swarm fetch ' +
-            e.oid +
-            ' --dir ../review\ncd ../review'}
-        </pre>
+        <pre className="np-command">{e.checkout}</pre>
         {e.slices.map((s) => (
           <div className="bn-slice" key={s.path}>
             <p>

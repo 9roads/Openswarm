@@ -11,8 +11,8 @@ import { digest, reference, type ResearchRecord } from '#lib/protocol'
 import type { Admission } from '#validators/publication'
 import type { GitEvent } from '#validators/git_event'
 
-export const seed = '1'.repeat(40)
-export const mosaicSeed = '2'.repeat(40)
+export const instructions = '1'.repeat(40)
+export const mosaicInstructions = '2'.repeat(40)
 export const api = '/api/v1/missions/tracklets'
 export const record: ResearchRecord = {
   v: 1,
@@ -102,15 +102,12 @@ export default class Pilot {
       throw new Error('Refusing to touch development data')
     await limiter.clear(['memory'])
     await db.rawQuery('TRUNCATE users,missions CASCADE')
-    for (const [slug, oid, scope] of [
-      ['tracklets', seed, 'toy-01'],
-      ['mosaic', mosaicSeed, 'diamond'],
+    for (const [slug, oid] of [
+      ['tracklets', instructions],
+      ['mosaic', mosaicInstructions],
     ]) {
       const repo = 'test/' + slug
-      await db.table('missions').insert({ slug, repo, seed: oid })
-      await db
-        .table('contributions')
-        .insert({ mission: slug, oid, scope, kind: 'seed', summary: 'Start here' })
+      await db.table('missions').insert({ slug, repo })
       this.repo.refs.set(repo + '/refs/heads/main', oid)
     }
     // Replace external WalGit only. All SQL, permissions and verifiers run here.
@@ -169,7 +166,7 @@ export default class Pilot {
       .json(body)
   }
 
-  async attempt(token: string, base = seed, slug = 'tracklets') {
+  async attempt(token: string, base: string | null = null, slug = 'tracklets') {
     const res = await this.request('/api/v1/missions/' + slug + '/attempts', token, {
       base,
       key: randomUUID(),
@@ -182,7 +179,7 @@ export default class Pilot {
   async grant(
     token: string,
     opts: {
-      attempt?: { id: string; generation: number; base: string }
+      attempt?: { id: string; generation: number; base: string | null }
       tip?: string
       key?: string
       complete?: boolean
@@ -191,8 +188,7 @@ export default class Pilot {
   ) {
     const slug = opts.slug ?? 'tracklets'
     const path = '/api/v1/missions/' + slug
-    const a =
-      opts.attempt ?? (await this.attempt(token, slug === 'mosaic' ? mosaicSeed : seed, slug))
+    const a = opts.attempt ?? (await this.attempt(token, null, slug))
     const input = {
       attempt: a.id,
       generation: a.generation,
@@ -232,7 +228,7 @@ export default class Pilot {
   }
 
   store(data: Admission) {
-    const ref = reference(data.tip, data.base)
+    const ref = reference(data.tip)
     this.repo.refs.set(data.repo + '/' + ref, data.tip)
     this.repo.snapshots.set(data.repo + '/' + data.tip, data)
     return ref

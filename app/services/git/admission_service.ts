@@ -3,6 +3,7 @@ import SnapshotService from '#services/git/snapshot_service'
 import type { Admission } from '#validators/publication'
 import LfsTransferService from '#services/lfs_transfer_service'
 import ResearchTree from '#lib/research_tree'
+import { sourceIds } from '#lib/protocol'
 import type { ReservedObject } from '#types/lfs'
 import ArtifactVerificationService from '#services/artifact_verification_service'
 import { inject } from '@adonisjs/core'
@@ -10,6 +11,7 @@ import db from '@adonisjs/lucid/services/db'
 import { isDeepStrictEqual } from 'node:util'
 import type { Publication, Attempt } from '#types/swarm'
 import Mission from '#models/mission'
+import ScreeningGrant from '../../editorial/screening_grant.js'
 import SwarmException from '#exceptions/swarm_exception'
 import CoordinationService from '#services/coordination_service'
 
@@ -67,8 +69,8 @@ export default class AdmissionService {
       if (p.state === 'admitted' && !isDeepStrictEqual(p.submission, submission))
         throw new SwarmException('snapshot_changed')
       if (!(await m.canWrite(trx, p))) throw new SwarmException('revoked', 403)
-      // A screened push was submitted under a live lease. The editor may
-      // decide after it expires. Finalization still fences attempt completion.
+      // The exact snapshot was submitted under a live lease. A later
+      // decision cannot extend the lease or guarantee attempt completion.
       const screened = await trx
         .from('screenings')
         .where({
@@ -83,12 +85,22 @@ export default class AdmissionService {
           state: 'approved',
           action: p.action,
         })
-        .select(trx.raw("snapshot->>'commit' as commit"))
+        .select(
+          'editor',
+          trx.raw("snapshot->>'screeningGrant' as exemption, snapshot->>'commit' as commit")
+        )
         .first()
       if (screened && (screened.commit !== data.commit || p.tree !== data.tree))
         throw new SwarmException('snapshot_changed')
-      if (editor.screening.has(mission) && !screened)
+      if (editor.screening.has(mission) && !screened?.editor && !screened?.exemption)
         throw new SwarmException('screening_required', 403)
+      // A private child or a delayed send can outlive its exemption. Once
+      // admitted, exact retries must be able to recover the same Git write.
+      if (screened?.exemption && p.state === 'requested') {
+        const grant = await ScreeningGrant.active(mission, p, trx)
+        if (grant?.id !== screened.exemption)
+          throw new SwarmException('inactive_screening_grant', 403)
+      }
       const attempt: Attempt = await trx
         .from('attempts')
         .where({ mission, id: p.attempt, owner: p.owner, agent: p.agent, generation: p.generation })
@@ -102,22 +114,16 @@ export default class AdmissionService {
         throw new SwarmException('lease_lost')
       if (service.explicitScope && attempt.scope !== record.scope)
         throw new SwarmException('scope_mismatch', 422)
-      const targets = [...new Set([p.base, ...links.map((link) => link.target)])]
-      const sources = await trx
-        .from('contributions')
-        .where({ mission, visible: true })
-        .whereIn('oid', targets)
+      const targets = sourceIds(p.base, links)
+      const sources = targets.length
+        ? await trx.from('contributions').where({ mission, visible: true }).whereIn('oid', targets)
+        : []
       if (sources.length !== targets.length) throw new SwarmException('unknown_source', 422)
       if (
         links.some(
           (link) =>
             ['corrects', 'refutes'].includes(link.relation) &&
-            !sources.some(
-              (source) =>
-                source.oid === link.target &&
-                source.scope === record.scope &&
-                source.kind !== 'seed'
-            )
+            !sources.some((source) => source.oid === link.target && source.scope === record.scope)
         )
       )
         throw new SwarmException('invalid_correction', 422)
@@ -132,6 +138,7 @@ export default class AdmissionService {
       if (verifies.length) {
         const original = sources.find((row) => row.oid === verifies[0].target)
         if (
+          p.base !== original.oid ||
           !['result', 'failure', 'correction'].includes(original.kind) ||
           original.scope !== record.scope ||
           original.owner === p.owner ||

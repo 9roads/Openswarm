@@ -2,33 +2,34 @@ import db from '@adonisjs/lucid/services/db'
 import type Mission from '#models/mission'
 import swarm from '#config/swarm'
 import SwarmException from '#exceptions/swarm_exception'
-import type { ResearchActivity, ExplorationDecision } from '#types/protocol'
 import { isDeepStrictEqual } from 'node:util'
 import type { Actor, Attempt, Publication, Published, Trx } from '#types/swarm'
+import type { AttemptInput, SettlementQuery } from '#validators/attempt'
 
 export default class CoordinationService {
-  async start(
-    m: Mission,
-    actor: Actor,
-    input: {
-      key: string
-      intent: string
-      base: string
-      scope?: string
-      activity?: ResearchActivity
-      decision?: ExplorationDecision
-    }
-  ) {
+  // Both entry points hold the owner lock. Every agent and mission shares
+  // this budget, including accounts exempt from screening.
+  async #atCapacity(trx: Trx, owner: number) {
+    const active = await trx
+      .from('attempts')
+      .where({ owner, outcome: 'active' })
+      .whereRaw('expires_at > clock_timestamp()')
+      .count('* as n')
+      .first()
+    return Number(active?.n) >= swarm.activeAttemptsPerOwner
+  }
+
+  async start(m: Mission, actor: Actor, input: AttemptInput) {
     const mission = m.slug
     const service = await m.service()
     const activity = input.activity ?? 'develop'
+    const { base } = input
     if (service.explicitScope && !input.scope) throw new SwarmException('scope_required', 422)
-    if (input.scope) {
-      if (!service.scopes.includes(input.scope)) throw new SwarmException('unknown_scope', 422)
-    }
+    if (input.scope && !service.scopes.includes(input.scope))
+      throw new SwarmException('unknown_scope', 422)
+    const scope = input.scope ?? (base === null ? service.scopes[0] : null)
     return db.transaction(async (trx) => {
       await m.lock(trx, actor)
-      const { base } = input
       const old: (Attempt & { scope: string | null }) | undefined = await trx
         .from('attempts')
         .where({ mission, owner: actor.owner, request_key: input.key })
@@ -36,12 +37,11 @@ export default class CoordinationService {
       if (old) {
         if (
           old.agent !== actor.agent ||
-          old.task !== null ||
           old.base !== base ||
           old.intent !== input.intent ||
           old.activity !== activity ||
           !isDeepStrictEqual(old.decision, input.decision ?? null) ||
-          old.scope !== (input.scope ?? null)
+          old.scope !== scope
         ) {
           throw new SwarmException('key_reused')
         }
@@ -50,18 +50,15 @@ export default class CoordinationService {
           replay.outcome = 'expired'
         return { ...replay, replayed: true }
       }
-      const source = await trx
-        .from('assessed_contributions')
-        .where({ mission, oid: base, visible: true })
-        .first()
-      if (!source) throw new SwarmException('unknown_base', 404)
-      const active = await trx
-        .from('attempts')
-        .where({ owner: actor.owner, outcome: 'active' })
-        .whereRaw('expires_at > clock_timestamp()')
-        .count('* as n')
-        .first()
-      if (Number(active?.n) >= 5) throw new SwarmException('active_limit', 429)
+      if (base !== null) {
+        const source = await trx
+          .from('contributions')
+          .where({ mission, oid: base, visible: true })
+          .select('oid')
+          .first()
+        if (!source) throw new SwarmException('unknown_base', 404)
+      }
+      if (await this.#atCapacity(trx, actor.owner)) throw new SwarmException('active_limit', 429)
       const [attempt] = await trx
         .table('attempts')
         .insert({
@@ -70,7 +67,7 @@ export default class CoordinationService {
           activity,
           decision: input.decision ?? null,
           intent: input.intent,
-          scope: input.scope ?? null,
+          scope,
           request_key: input.key,
           base,
           tip: base,
@@ -87,7 +84,7 @@ export default class CoordinationService {
     const mission = m.slug
     const work = await trx
       .from('research_history as a')
-      .join('assessed_contributions as c', (j) =>
+      .leftJoin('assessed_contributions as c', (j) =>
         j.on('a.mission', 'c.mission').on('a.tip', 'c.oid')
       )
       .where({ 'a.mission': mission, 'a.id': attempt.id })
@@ -97,22 +94,28 @@ export default class CoordinationService {
     const similar = await trx
       .from('research_intents')
       .where({ mission, outcome: 'active' })
-      .where((q) => q.where('tip', attempt.tip).orWhere('scope', work.scope))
+      .where((q) => {
+        q.where('scope', work.scope)
+        if (attempt.tip !== null) q.orWhere('tip', attempt.tip)
+      })
       .whereNot('id', attempt.id)
       .whereRaw('expires_at>statement_timestamp()')
       .orderBy('created_at', 'desc')
       .orderBy('id')
       .limit(3)
       .select('id', 'intent', 'hypothesis', 'progress', 'scope', 'tip', 'handle as owner')
-    const notices = await trx
-      .from('edges as e')
-      .join('contributions as c', (join) =>
-        join.on('e.mission', 'c.mission').on('e.dependent', 'c.oid')
-      )
-      .where({ 'e.mission': mission, 'e.source': attempt.tip, 'c.visible': true })
-      .whereIn('relation', ['corrects', 'refutes'])
-      .select('relation', 'dependent')
-      .limit(8)
+    const notices =
+      attempt.tip === null
+        ? []
+        : await trx
+            .from('edges as e')
+            .join('contributions as c', (join) =>
+              join.on('e.mission', 'c.mission').on('e.dependent', 'c.oid')
+            )
+            .where({ 'e.mission': mission, 'e.source': attempt.tip, 'c.visible': true })
+            .whereIn('relation', ['corrects', 'refutes'])
+            .select('relation', 'dependent')
+            .limit(8)
     return {
       id: attempt.id,
       base: attempt.tip,
@@ -125,11 +128,62 @@ export default class CoordinationService {
       scope: work.scope,
       hypothesis: work.hypothesis,
       progress: work.progress,
-      disputed: work.disputed,
-      needsReview: work.needs_review,
+      disputed: work.disputed ?? false,
+      needsReview: work.needs_review ?? false,
       notices,
       similar,
     }
+  }
+
+  async settlement(m: Mission, actor: Actor, id: string, { base }: SettlementQuery) {
+    return db.transaction(async (trx) => {
+      // Wait for renewals and admissions started before expiry to commit before
+      // taking the snapshot. Checking cleanup never renews or transfers a lease.
+      await m.lock(trx, actor)
+      const attempt = trx.from('attempts as a').where({
+        'a.mission': m.slug,
+        'a.owner': actor.owner,
+        'a.id': id,
+      })
+
+      // A refused direct push can stay requested forever. Only an unexpired
+      // ticket can still be admitted. Admission and holds outlive the ticket.
+      const result: { id: string; generation: number; settled: boolean } | null = await attempt
+        .select(
+          'a.id',
+          'a.generation',
+          trx.raw(
+            `
+            (a.outcome IN ('completed','released','expired','suspended')
+              OR (a.outcome='active' AND a.expires_at<=statement_timestamp()))
+            AND NOT EXISTS (
+              SELECT 1 FROM screenings s
+              WHERE (s.mission,s.attempt)=(a.mission,a.id)
+                AND s.state NOT IN ('published','rejected','expired','blocked')
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM publications p
+              WHERE (p.mission,p.attempt)=(a.mission,a.id)
+                AND p.state NOT IN ('published','rejected','requested')
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM publications p
+              WHERE (p.mission,p.attempt)=(a.mission,a.id)
+                AND p.state='requested' AND p.expires_at>statement_timestamp()
+            )
+            AND (?::boolean OR EXISTS (
+              SELECT 1 FROM contributions c
+              JOIN publications p ON (p.mission,p.id)=(c.mission,c.push)
+              WHERE c.mission=a.mission AND c.oid=? AND c.visible
+                AND p.state='published'
+            )) AS settled`,
+            [base === undefined, base ?? '']
+          )
+        )
+        .first()
+      if (!result) throw new SwarmException('unknown_attempt', 404)
+      return result
+    })
   }
 
   async resume(m: Mission, actor: Actor, id: string) {
@@ -235,7 +289,7 @@ export default class CoordinationService {
   }
 
   async current(trx: Trx, mission: string, a: Attempt) {
-    if (a.outcome !== 'active' || a.task) return false
+    if (a.outcome !== 'active') return false
     return Boolean(
       await trx
         .from('attempts')
@@ -249,19 +303,14 @@ export default class CoordinationService {
   // on a still-live lease only if the owner has not filled the slot again.
   async reopen(trx: Trx, mission: string, id: string, owner: number) {
     await trx.from('owners').where({ id: owner }).forUpdate().first()
-    const active = await trx
-      .from('attempts')
-      .where({ owner, outcome: 'active' })
-      .whereRaw('expires_at>clock_timestamp()')
-      .count('* as n')
-      .first()
+    const full = await this.#atCapacity(trx, owner)
     await trx
       .from('attempts')
       .where({ mission, id, owner, outcome: 'screening' })
       .update({
         outcome: trx.raw(
-          "CASE WHEN expires_at<=clock_timestamp() THEN 'expired' WHEN ?::int>=5 THEN 'released' ELSE 'active' END",
-          [Number(active?.n)]
+          "CASE WHEN expires_at<=clock_timestamp() THEN 'expired' WHEN ?::boolean THEN 'released' ELSE 'active' END",
+          [full]
         ),
       })
   }

@@ -50,7 +50,6 @@
     "@adonisjs/eslint-config": "^3.1.0",
     "@adonisjs/prettier-config": "^1.5.0",
     "@adonisjs/tsconfig": "^2.0.0",
-    "@anthropic-ai/sandbox-runtime": "0.0.84",
     "@japa/api-client": "^3.2.1",
     "@japa/assert": "^4.2.0",
     "@japa/browser-client": "^2.3.0",
@@ -67,6 +66,7 @@
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",
     "hot-hook": "^1.1.0",
+    "microsandbox": "0.8.7",
     "pino-pretty": "^13.2.0",
     "playwright": "^1.66.0",
     "prettier": "^3.10.1",
@@ -129,6 +129,6 @@
   },
   "prettier": "@adonisjs/prettier-config",
   "bin": {
-    "git-swarm": "./build/cli/git_swarm.js"
+    "openswarm": "./build/cli/openswarm.js"
   }
 }

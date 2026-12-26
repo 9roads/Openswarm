@@ -32,7 +32,6 @@ export default class NeptuneTransformer extends BaseTransformer<{
     const reported = new Set(coverage.reports.flatMap((report) => report.fields))
     return {
       slug: mission.slug,
-      seed: mission.seed,
       cursor: String(mission.nextSeq),
       score: `${confirmed} of ${targets} objects confirmed.`,
       status: this.status(),

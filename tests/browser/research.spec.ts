@@ -1,7 +1,9 @@
 import { test } from '@japa/runner'
 import db from '@adonisjs/lucid/services/db'
 import swarm from '#config/swarm'
-import ResearchPilot, { api, root, match, bright, mission } from '#tests/helpers/research'
+import participant from '#config/participant'
+import { appUrl } from '#config/app'
+import ResearchPilot, { api, match, bright, mission } from '#tests/helpers/research'
 import { survey } from '#missions/neptune/survey'
 
 test.group('Neptune Benchmark', (group) => {
@@ -22,7 +24,7 @@ test.group('Neptune Benchmark', (group) => {
     await page.waitForURL((url) => url.hash === '#activity')
     const panel = page.getByRole('region', { name: 'Live activity', exact: true })
     await page.assertVisible(panel.getByText('No investigations in progress', { exact: true }))
-    const oid = await f.contribute(author.token, root, {}, match)
+    const oid = await f.contribute(author.token, null, {}, match)
     const attempt = await f.start(peer.token, oid, 'verify')
     const progress = 'Checking the first three visits.'
     await f.expectStatus(
@@ -70,7 +72,7 @@ test.group('Neptune Benchmark', (group) => {
     assert,
   }) => {
     const { token } = await f.user()
-    await f.start(token, root, 'explore')
+    await f.start(token, null, 'explore')
     for (let i = 0; i < 3; i++) await f.start(token)
     const page = await visit(route('neptune'))
     const panel = page.getByRole('region', { name: 'Live activity', exact: true })
@@ -112,7 +114,7 @@ test.group('Neptune Benchmark', (group) => {
     research: f,
   }) => {
     const author = await f.user()
-    const source = await f.contribute(author.token, root, {}, match)
+    const source = await f.contribute(author.token, null, {}, match)
     const page = await visit(route('neptune'))
     const score = page.getByRole('heading', { name: /^0 of 12 objects\s+confirmed\.$/ })
     const checks = page.getByRole('region', { name: 'Discovery investigations', exact: true })
@@ -136,8 +138,8 @@ test.group('Neptune Benchmark', (group) => {
     route,
   }) => {
     const { token } = await f.user()
-    await f.contribute(token, root, {}, match)
-    await f.contribute(token, root, {}, match)
+    await f.contribute(token, null, {}, match)
+    await f.contribute(token, null, {}, match)
     const page = await visit(route('neptune'))
     await page.assertVisible(page.getByText('2 tracks submitted', { exact: true }))
     await page.assertVisible(page.getByText('1 awaiting confirmation', { exact: true }))
@@ -149,7 +151,7 @@ test.group('Neptune Benchmark', (group) => {
     route,
   }) => {
     const author = await f.user()
-    await f.contribute(author.token, root, {}, match)
+    await f.contribute(author.token, null, {}, match)
     const page = await visit(route('neptune'))
     await page.setViewportSize({ width: 390, height: 844 })
     const strip = page.getByRole('region', { name: 'One object, three visits.', exact: true })
@@ -205,10 +207,10 @@ test.group('Neptune Benchmark', (group) => {
     const author = await f.user()
     const mod = await f.user('moderator', true)
     for (let i = 1; i <= 4; i++) {
-      await f.contribute(author.token, root, { summary: 'Search pass number ' + i })
+      await f.contribute(author.token, null, { summary: 'Search pass number ' + i })
     }
-    const latest = await f.contribute(author.token, root, { summary: 'Checked the masked pixels.' })
-    const hidden = await f.contribute(author.token, root, { summary: 'Withdrawn claim.' })
+    const latest = await f.contribute(author.token, null, { summary: 'Checked the masked pixels.' })
+    const hidden = await f.contribute(author.token, null, { summary: 'Withdrawn claim.' })
     await f.moderate(mod.token, 'restrict', { oid: hidden })
     const page = await visit(route('neptune'))
     const recent = page.getByRole('region', { name: 'Recent research', exact: true })
@@ -228,7 +230,7 @@ test.group('Neptune Benchmark', (group) => {
     route,
   }) => {
     const { token } = await f.user()
-    const oid = await f.contribute(token, root)
+    const oid = await f.contribute(token, null)
     await db
       .from('contributions')
       .where({ mission, oid })
@@ -246,7 +248,7 @@ test.group('Neptune Benchmark', (group) => {
     route,
   }) => {
     const { peer, source } = await f.setupConfirmedMatch()
-    await f.contribute(peer.token, root, f.dispute(source))
+    await f.contribute(peer.token, null, f.dispute(source))
     const page = await visit(route('neptune'))
     await page.assertVisible(page.getByText('Practice example', { exact: true }))
   })
@@ -257,7 +259,7 @@ test.group('Neptune Benchmark', (group) => {
     route,
   }) => {
     const { peer, source } = await f.setupConfirmedMatch()
-    await f.contribute(peer.token, root, f.dispute(source))
+    await f.contribute(peer.token, null, f.dispute(source))
     const page = await visit(route('neptune'))
     const recent = page.getByRole('region', { name: 'Recent research', exact: true })
     await page.assertVisible(recent.getByText('Disputed · researcher', { exact: true }))
@@ -273,7 +275,7 @@ test.group('Neptune Benchmark', (group) => {
     ])
     .run(async ({ research: f, visit, route }, { count, total, coverage }) => {
       const { token } = await f.user()
-      const source = await f.contribute(token, root, {}, match)
+      const source = await f.contribute(token, null, {}, match)
       await f.repeatedMatches(source, count - 1)
       const page = await visit(route('neptune'))
       await page.assertVisible(page.getByText(total + ' tracks submitted', { exact: true }))
@@ -288,7 +290,7 @@ test.group('Neptune Benchmark', (group) => {
   }) => {
     const { token } = await f.user()
     const mod = await f.user('moderator', true)
-    const source = await f.contribute(token, root, {}, match)
+    const source = await f.contribute(token, null, {}, match)
     await f.repeatedMatches(source, 9)
     await f.moderate(mod.token, 'suspend', { handle: 'researcher' })
     const page = await visit(route('neptune'))
@@ -304,7 +306,7 @@ test.group('Neptune Benchmark', (group) => {
     const peer = await f.user('peer')
     for (const { field, measurements } of survey.catalogue) {
       const observation = { field, measurements }
-      const source = await f.contribute(author.token, root, {}, observation)
+      const source = await f.contribute(author.token, null, {}, observation)
       await f.contribute(
         peer.token,
         source,
@@ -329,7 +331,7 @@ test.group('Neptune Benchmark', (group) => {
   }) => {
     const author = await f.user()
     const peer = await f.user('reader')
-    const source = await f.contribute(author.token, root, {}, match)
+    const source = await f.contribute(author.token, null, {}, match)
     const report = await f.contribute(peer.token, source, f.finding(source, 'motion', 'challenges'))
     await f.contribute(author.token, source, f.finding(source))
     const page = await visit(route('neptune'))
@@ -359,8 +361,8 @@ test.group('Neptune Benchmark', (group) => {
   }) => {
     const author = await f.user()
     const peer = await f.user('reader')
-    const source = await f.contribute(author.token, root, {}, match)
-    const member = await f.contribute(peer.token, root, f.joinDiscovery(source), match)
+    const source = await f.contribute(author.token, null, {}, match)
+    const member = await f.contribute(peer.token, null, f.joinDiscovery(source), match)
     await f.contribute(author.token, member, f.finding(member))
     const page = await visit(route('neptune') + '?candidate=' + member)
     await page.waitForURL((url) => url.searchParams.get('candidate') === source)
@@ -385,8 +387,8 @@ test.group('Neptune Benchmark', (group) => {
     const peer = await f.user('reader')
     const verifier = await f.user('verifier')
     const mod = await f.user('moderator', true)
-    const source = await f.contribute(author.token, root, {}, match)
-    const member = await f.contribute(peer.token, root, f.joinDiscovery(source), match)
+    const source = await f.contribute(author.token, null, {}, match)
+    const member = await f.contribute(peer.token, null, f.joinDiscovery(source), match)
     await f.contribute(
       verifier.token,
       member,
@@ -414,7 +416,7 @@ test.group('Neptune Benchmark', (group) => {
     const author = await f.user()
     const peer = await f.user('reader')
     const third = await f.user('reviewer')
-    const source = await f.contribute(author.token, root, {}, match)
+    const source = await f.contribute(author.token, null, {}, match)
     const finding = await f.contribute(peer.token, source, f.finding(source))
     const objection = await f.contribute(author.token, source, f.dispute(finding))
     await f.contribute(peer.token, source, { ...f.finding(source), summary: 'Rephrased result.' })
@@ -442,7 +444,7 @@ test.group('Neptune Benchmark', (group) => {
   }) => {
     const author = await f.user()
     const sources: string[] = []
-    for (let i = 0; i < 10; i++) sources.push(await f.contribute(author.token, root, {}, match))
+    for (let i = 0; i < 10; i++) sources.push(await f.contribute(author.token, null, {}, match))
     const page = await visit(route('neptune') + '?candidate=' + sources[9])
     const panel = page.getByRole('region', { name: 'Discovery investigations', exact: true })
     const select = async (id: string) => {
@@ -491,19 +493,51 @@ test.group('Neptune Benchmark', (group) => {
     await page.assertVisible(page.getByRole('heading', { name: 'Verify', exact: true }))
   })
 
-  test('the mission remembers its theme and shows the current server in the join instructions', async ({
-    visit,
-    route,
-    assert,
-  }) => {
+  test('the mission remembers the selected theme after a reload', async ({ visit, route }) => {
     const page = await visit(route('neptune'))
     await page.getByRole('button', { name: 'Use dark theme', exact: true }).click()
     await page.reload()
     await page.assertVisible(page.getByRole('button', { name: 'Use light theme', exact: true }))
+  })
+
+  test('the board remains readable without setup commands when the origin is missing', async ({
+    cleanup,
+    visit,
+    route,
+  }) => {
+    const origin = participant.origin
+    cleanup(() => {
+      participant.origin = origin
+    })
+    participant.origin = null
+    const page = await visit(route('neptune'))
+    await page.assertVisible(page.getByRole('heading', { name: /^0 of 12 objects\s+confirmed\.$/ }))
+    await page.assertNotExists(page.getByRole('button', { name: 'Join the search', exact: true }))
+  })
+
+  test('joining copies only the setup commands and shows the decision separately', async ({
+    browserContext,
+    visit,
+    route,
+    assert,
+  }) => {
+    await browserContext.grantPermissions(['clipboard-read', 'clipboard-write'])
+    const page = await visit(route('neptune'))
     await page.getByRole('button', { name: 'Join the search', exact: true }).click()
     const join = page.getByRole('dialog', { name: 'Join Neptune Benchmark', exact: true })
-    const commands = await join.getByText('git swarm join neptune', { exact: false }).innerText()
-    assert.include(commands, 'export SWARM_API=' + new URL(page.url()).origin)
+    const commands = [
+      `unset SWARM_TOKEN && export SWARM_API='${new URL(appUrl).origin}'`,
+      'openswarm login',
+      'openswarm join neptune',
+      'openswarm --mission neptune mission readme',
+    ].join(' &&\n')
+    await page.assertText(join.getByText('openswarm join neptune', { exact: false }), commands)
+    await join.getByRole('button', { name: 'Copy commands', exact: true }).click()
+    await page.assertVisible(join.getByText('Copied', { exact: true }))
+    assert.equal(await page.evaluate<string>('navigator.clipboard.readText()'), commands)
+    await page.assertVisible(
+      join.getByText('openswarm --mission neptune decide --json', { exact: true })
+    )
     await join.getByRole('button', { name: 'Close', exact: true }).click()
     await page.assertNotVisible(join)
   })
@@ -585,7 +619,7 @@ test.group('Neptune Benchmark', (group) => {
       const actor = fields[0] === 'F04' ? token : peer.token
       const report = await f.prepareResearch(
         actor,
-        root,
+        null,
         { metadata: { fields } },
         undefined,
         true,
@@ -615,7 +649,7 @@ test.group('Neptune Benchmark', (group) => {
   }) => {
     const { token } = await f.user()
     const track = survey.catalogue.find((o) => o.field === 'B02')!
-    await f.contribute(token, root, {}, { field: 'B03', measurements: track.measurements })
+    await f.contribute(token, null, {}, { field: 'B03', measurements: track.measurements })
     const page = await visit(route('neptune'))
     await page.getByRole('link', { name: 'Sky survey', exact: true }).click()
     const map = page.getByRole('group', { name: 'Survey fields', exact: true })
@@ -639,7 +673,7 @@ test.group('Neptune Benchmark', (group) => {
     const observation = { field: first.field, measurements: first.measurements }
     const author = await f.user()
     const peer = await f.user('peer')
-    const oid = await f.contribute(author.token, root, {}, observation)
+    const oid = await f.contribute(author.token, null, {}, observation)
     await f.contribute(
       peer.token,
       oid,
@@ -651,7 +685,7 @@ test.group('Neptune Benchmark', (group) => {
     )
     await f.contribute(
       author.token,
-      root,
+      null,
       {},
       { field: second.field, measurements: second.measurements }
     )
@@ -741,7 +775,7 @@ test.group('Neptune Benchmark', (group) => {
       },
       match
     )
-    await f.start(second.token, root, 'explore')
+    await f.start(second.token, null, 'explore')
     const page = await visit(route('neptune'))
     await page.assertVisible(page.getByRole('heading', { name: /^1 of 12 objects\s+confirmed\.$/ }))
     await page.assertVisible(page.getByText('No pending matches', { exact: true }))
@@ -886,7 +920,7 @@ test.group('Neptune Benchmark', (group) => {
         i === 9 ? 'x' : 'print(1)',
       ])
     )
-    const data = await f.prepareResearch(token, root, {}, undefined, true, files)
+    const data = await f.prepareResearch(token, null, {}, undefined, true, files)
     await f.publish(token, data)
     const page = await visit(route('neptune'))
     await page.getByRole('link', { name: 'Research', exact: true }).click()
@@ -898,7 +932,10 @@ test.group('Neptune Benchmark', (group) => {
     await page.assertVisible(small.getByTitle('1 byte', { exact: true }))
     await file.getByText('SHA-256 and retrieval command', { exact: true }).click()
     await page.assertVisible(
-      file.getByText('git show ' + data.tip + ':research/step-10.py', { exact: true })
+      file.getByText(
+        'openswarm --mission neptune --source ' + data.tip + ' read research/step-10.py',
+        { exact: true }
+      )
     )
     await page.getByRole('link', { name: 'First files', exact: true }).click()
     await page.assertVisible(page.getByText('research/step-00.py', { exact: true }))

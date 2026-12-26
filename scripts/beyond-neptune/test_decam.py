@@ -78,6 +78,20 @@ class DecamTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Incomplete metadata"):
                 self.command("list")
 
+    def test_read_timeout_reports_the_index_and_charges_only_received_bytes(self):
+        response = Response(b"")
+        with patch("urllib.request.OpenerDirector.open", return_value=response) as send:
+            with patch.object(response, "read1", side_effect=[b"[", TimeoutError("private reason")]):
+                with self.assertRaises(TimeoutError) as failure:
+                    self.command("list")
+        self.assertIn("astroarchive.noirlab.edu", str(failure.exception))
+        self.assertIn("index", str(failure.exception))
+        self.assertNotIn("private", str(failure.exception))
+        send.assert_called_once()
+        folder = self.directory / "alpha"
+        self.assertEqual((folder / ".bytes-a").read_text(), "1")
+        self.assertFalse([file for file in folder.iterdir() if not file.name.startswith(".")])
+
     def test_oversize_metadata_rejected_before_cache(self):
         with patch("urllib.request.OpenerDirector.open", return_value=Response(b"!"*(1024**2 + 1))):
             with self.assertRaisesRegex(ValueError, "Unexpected archive response"):

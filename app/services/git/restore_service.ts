@@ -6,7 +6,7 @@ import type {
   DatabaseQueryBuilderContract,
   RawQueryBindings,
 } from '@adonisjs/lucid/types/querybuilder'
-import { digest, reference } from '#lib/protocol'
+import { digest, reference, sourceIds } from '#lib/protocol'
 import type Mission from '#models/mission'
 import EditorialService from '#services/editorial_service'
 import type { IndexRecord, MissionService, RestoreRow, Trx } from '#types/swarm'
@@ -85,7 +85,7 @@ export default class RestoreService {
       p.receipt.oid !== p.oid ||
       p.receipt.id !== p.id ||
       p.receipt.ref !== p.ref ||
-      p.ref !== reference(p.oid, m.seed)
+      p.ref !== reference(p.oid)
     )
       throw new Error('Inconsistent SQL receipt ' + p.id)
     const raw = await this.git.request<unknown>('/_swarm/snapshot', {
@@ -98,7 +98,7 @@ export default class RestoreService {
     const snapshot = await snapshotValidator.validate(raw)
     if (snapshot.tree !== p.tree || snapshot.tip !== p.oid || snapshot.base !== p.base)
       throw new Error('Git snapshot mismatch ' + p.id)
-    const parsed = await this.snapshots.parse(m, snapshot, p.submission)
+    const parsed = await this.snapshots.parse(m, snapshot)
     if (!isDeepStrictEqual(parsed, p.submission)) throw new Error('Admission mismatch ' + p.id)
     const files = parsed.manifest ?? []
     const transfer = p.reservation
@@ -117,7 +117,7 @@ export default class RestoreService {
           transfer.request_key !== p.request_key))
     )
       throw new Error('Transfer mismatch ' + p.id)
-    const inputs = new Set([p.base, ...parsed.record.links.map((l) => l.target)])
+    const inputs = new Set(sourceIds(p.base, parsed.record.links))
     const checked = new Set<string>()
     for (const [index, file] of files.entries()) {
       const row = p.file_rows[index]
@@ -187,7 +187,7 @@ export default class RestoreService {
   async rebuild(m: Mission, apply = false) {
     const mission = m.slug
     const service = await m.service()
-    if ((await this.git.ref(m.repo, 'refs/heads/main')) !== m.seed) throw new Error('Seed mismatch')
+    await this.git.instructions(m.repo)
     const checked = createHash('sha256')
     let verified = 0
     for await (const page of this.#pages(mission)) {
@@ -198,12 +198,7 @@ export default class RestoreService {
     const trx = await db.transaction()
     try {
       const current = await m.lock(trx)
-      const indexed = await trx
-        .from('contributions')
-        .where({ mission })
-        .whereNot('oid', m.seed)
-        .count('* as n')
-        .first()
+      const indexed = await trx.from('contributions').where({ mission }).count('* as n').first()
       const linked = await trx
         .from('publications as p')
         .join('contributions as c', (j) =>

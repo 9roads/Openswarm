@@ -78,7 +78,7 @@ export default class BeyondJournalService {
       )
       .first()
     return createHash('sha256')
-      .update(JSON.stringify([m.slug, m.seed, m.version, event, suspended]))
+      .update(JSON.stringify([m.slug, m.version, event, suspended]))
       .digest('hex')
   }
 

@@ -2,20 +2,9 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 
-export default async function checkBeyond({
-  Researcher,
-  sql,
-  ace,
-  api,
-  digest,
-  sandbox,
-  contents,
-  parse,
-  origin,
-}) {
+export default async function checkBeyond({ Researcher, sql, ace, api, digest, check, origin }) {
   const mission = 'beyond-neptune'
   const endpoint = api + '/api/v1/missions/' + mission
   const screening = process.env.SWARM_SCREENING_BEYOND_NEPTUNE !== 'false'
@@ -35,7 +24,7 @@ export default async function checkBeyond({
   const editor = screening
     ? (await post('/editors', process.env.SWARM_SCREENING_TOKEN_BEYOND_NEPTUNE, {})).token
     : null
-  const approve = async (actor, dir, queued) => {
+  const approve = async (actor, attempt, queued) => {
     if (!screening) return queued
     const reservation = await post('/editor/reservations', editor, { task: 'screening' })
     assert.equal(reservation.input.oid, queued.oid)
@@ -44,18 +33,27 @@ export default async function checkBeyond({
       decision: 'approve',
     })
     assert.equal(decision.outcome, 'approved')
-    const result = actor.cli(dir, 'status', queued.id)
+    assert.equal(queued.attemptId, attempt.id)
+    const result = actor.cli('status', queued.id)
+    assert.equal(result.attemptId, undefined)
     assert.equal(result.state, 'published', JSON.stringify(result))
     return result
   }
   const alice = new Researcher('alice', mission)
   const bob = new Researcher('bob', mission)
+  const brief = alice.cli('mission', 'readme')
+  assert.equal(
+    brief.text,
+    readFileSync(
+      new URL('../../missions/beyond-neptune/fixtures/README.md', import.meta.url),
+      'utf8'
+    )
+  )
   const investigate = (actor, oid, activity, intent) => {
-    const { items, active, key, suggestion, research } = actor.cli(actor.root.path, 'decide')
+    const { items, active, key, suggestion, research } = actor.cli('decide')
     assert.ok(Array.isArray(items) && Array.isArray(active) && suggestion)
     assert.equal(research.objectives.length, 3)
     return actor.cli(
-      actor.root.path,
       'start',
       oid,
       '--key',
@@ -71,27 +69,20 @@ export default async function checkBeyond({
     )
   }
 
-  assert.deepEqual(alice.git(alice.root.path, 'ls-tree', '--name-only', 'HEAD').split('\n'), [
-    '.gitattributes',
-    'README.md',
-  ])
-  const { path } = investigate(
-    alice,
-    alice.root.seed,
-    'develop',
-    'Count samples in a synthetic control.'
-  )
-  mkdirSync(join(path, 'research'))
-  writeFileSync(
-    join(path, 'research/method.md'),
+  const trial = investigate(alice, 'fresh', 'develop', 'Count samples in a synthetic control.')
+  assert.equal(trial.base, null)
+  assert.equal(alice.git(trial, 'ls-files'), '.gitattributes')
+  assert.ok(!alice.at(trial, 'ls').entries.some((entry) => entry.path === 'README.md'))
+  alice.write(
+    trial,
+    'research/method.md',
     'Count unsigned bytes in the science plane. The mask is optional.\n'
   )
-  mkdirSync(join(path, 'data'))
   const inputs = ['science', 'mask'].map((id, i) => {
     const plane = randomBytes(16384 + i)
     const sha256 = digest(plane)
     const file = 'data/' + id + '.bin'
-    writeFileSync(join(path, file), plane)
+    alice.write(trial, file, plane)
     return {
       id,
       source: 'synthetic',
@@ -108,41 +99,51 @@ export default async function checkBeyond({
       share: { path: file, sha256, permission: 'Generated for the test and released under CC0' },
     }
   })
-  writeFileSync(join(path, 'inputs.json'), JSON.stringify({ inputs }) + '\n')
-  const original = alice.commit(path, { summary: 'Counted samples in a synthetic control.' })
-  if (screening) alice.interrupt(path, 'screened', ['push', '--json'])
-  const first = screening ? alice.cli(path, 'status') : alice.cli(path, 'push', '--complete')
+  alice.write(trial, 'inputs.json', JSON.stringify({ inputs }) + '\n')
+  const original = alice.commit(trial, { summary: 'Counted samples in a synthetic control.' })
+  assert.equal(alice.git(trial, 'rev-list', '--parents', '-1', 'HEAD'), original)
+  if (screening) alice.interruptPush(trial, 'screened', false)
+  const first = screening ? alice.at(trial, 'status') : alice.at(trial, 'push', '--complete')
   if (screening) {
     assert.equal(first.state, 'pending')
     assert.equal(first.oid, original)
-    assert.throws(() => bob.cli(bob.root.path, 'inspect', original))
-    const next = alice.commit(path, { summary: 'Checked the same bytes again.' })
-    const second = alice.cli(path, 'push', '--complete')
+    assert.throws(() => bob.cli('inspect', original))
+    const next = alice.commit(trial, { summary: 'Checked the same bytes again.' })
+    const second = alice.at(trial, 'push', '--complete')
     assert.equal(second.state, 'waiting')
     assert.equal(second.oid, next)
-    assert.equal(alice.git(path, 'rev-parse', 'HEAD'), next)
-    assert.equal(alice.cli(path, 'status').outcome, 'screening')
+    assert.equal(alice.at(trial, 'status').outcome, 'screening')
     assert.deepEqual(
-      alice.cli(path, 'status').submissions.map((s) => s.state),
+      alice.at(trial, 'status').submissions.map((s) => s.state),
       ['pending', 'waiting']
     )
-    assert.equal(alice.git(path, 'ls-remote', 'origin', 'refs/swarm/c/' + original), '')
-    assert.equal((await approve(alice, path, first)).verdict, 'unscored')
-    assert.equal((await approve(alice, path, second)).verdict, 'unscored')
-    assert.equal(alice.cli(path, 'status').outcome, 'completed')
+    const refs = execFileSync(
+      'git',
+      [
+        'ls-remote',
+        origin('walgit', 8080) + '/openswarm/beyond-neptune.git',
+        'refs/swarm/c/' + original,
+      ],
+      { cwd: check.home, env: check.env, encoding: 'utf8' }
+    )
+    assert.equal(refs, '')
+    assert.equal((await approve(alice, trial, first)).verdict, 'unscored')
+    assert.equal((await approve(alice, trial, second)).verdict, 'unscored')
+    assert.equal(alice.at(trial, 'status').outcome, 'completed')
     assert.deepEqual(
-      alice.cli(path, 'status').submissions.map((s) => s.state),
+      alice.at(trial, 'status').submissions.map((s) => s.state),
       ['published', 'published']
     )
   } else assert.equal(first.verdict, 'unscored')
-  const { files } = bob.cli(bob.root.path, 'inspect', original)
-  const check = bob.cli(bob.root.path, 'fetch', original, '--dir', join(sandbox, 'read-slice')).path
-  assert.deepEqual(parse(check, 'inputs.json'), { inputs })
+  const { files, parent } = bob.cli('inspect', original)
+  assert.equal(parent, null)
+  bob.cli('fetch', original)
+  assert.deepEqual(JSON.parse(bob.source(original, 'read', 'inputs.json').text), { inputs })
   for (const input of inputs) {
     const file = files.find((f) => f.path === input.share.path)
     assert.equal(file.sha256, input.sha256)
     assert.equal(file.bytes, input.bytes)
-    assert.ok(contents(check, file.path).length < 160)
+    assert.ok(bob.source(original, 'read', file.path).bytes < 160)
   }
   // A reader follows the same instructions as the CLI: select one named
   // slice and compare its content digest. No pre-signed download links in HTML.
@@ -160,38 +161,46 @@ export default async function checkBeyond({
     assert.equal(slice.size.label, input.bytes.toLocaleString('en-US') + ' bytes')
     assert.equal(
       slice.command,
-      'git lfs pull --include="' + slice.path + '"\nshasum -a 256 "' + slice.path + '"'
+      'openswarm --mission beyond-neptune --source ' + original + ' lfs pull ' + slice.path
     )
   }
   assert.doesNotMatch(html, /X-Goog-Signature/i)
   const [science, mask] = inputs
-  bob.git(check, 'lfs', 'pull', '--include=' + science.share.path)
-  const data = contents(check, science.share.path)
-  assert.equal(digest(data), science.sha256)
-  assert.ok(contents(check, mask.share.path).length < 160)
+  const { files: downloaded } = bob.source(original, 'lfs', 'pull', science.share.path)
+  assert.deepEqual(downloaded, [
+    {
+      path: science.share.path,
+      sha256: science.sha256,
+      size: science.bytes,
+    },
+  ])
+  const data = bob.source(original, 'ls', 'data').entries.find((e) => e.path === science.share.path)
+  assert.equal(data.bytes, science.bytes)
+  assert.ok(bob.source(original, 'read', mask.share.path).bytes < 160)
   const peer = investigate(bob, original, 'verify', 'Check the number of unsigned samples.')
-  const repeat = bob.commit(peer.path, {
+  // Use the example from the CLI's actual mission instructions. Supply the
+  // measurement and explanation for this shared plane as the guide directs.
+  const example = [...brief.text.matchAll(/```json\n([\s\S]*?)\n```/g)]
+    .map((match) => JSON.parse(match[1]))
+    .find((metadata) => metadata.repeat)
+  assert.ok(example?.repeat)
+  const repeat = bob.commit(peer, {
     summary: 'Reproduced the sample count with the shared science plane.',
     metadata: {
       repeat: {
+        ...example.repeat,
         method: 'Count bytes',
-        value: data.length,
+        value: data.bytes,
         unit: 'samples',
         denominator: 1,
-        uncertainty: 'Exact',
-        controls: 'passed',
         limitations: 'Synthetic control only',
-        access: 'shared',
-        outcome: 'agrees',
         comparison: 'The exact plane has the recorded length.',
       },
     },
   })
-  assert.equal(
-    (await approve(bob, peer.path, bob.cli(peer.path, 'push', '--complete'))).verdict,
-    'unscored'
-  )
+  assert.equal((await approve(bob, peer, bob.at(peer, 'push', '--complete'))).verdict, 'unscored')
   assert.match(original + repeat, /^[a-f0-9]{80}$/)
+  assert.equal(bob.cli('inspect', repeat).parent, original)
   assert.equal(
     sql(`select count(*), count(distinct f.artifact) from publication_files f
     join publications p on (p.mission,p.id)=(f.mission,f.push)
@@ -199,6 +208,41 @@ export default async function checkBeyond({
     and f.artifact is not null`),
     '4|2'
   )
+  if (screening) {
+    assert.equal(bob.info.editorScreening, 'required')
+    const identity = await fetch(api + '/api/v1/tokens/current', {
+      headers: { authorization: 'Bearer ' + bob.token, accept: 'application/json' },
+      redirect: 'error',
+    })
+    assert.equal(identity.status, 200)
+    const { owner } = await identity.json()
+    const access = (action) =>
+      JSON.parse(
+        ace('swarm:screening', action, mission, owner, ...(action === 'grant' ? ['--hours=1'] : []))
+      )
+    const grant = access('grant')
+    try {
+      const joined = bob.cli('join', mission)
+      assert.equal(joined.editorScreening, 'exempt')
+      assert.equal(Date.parse(joined.screeningExemptUntil), Date.parse(grant.expiresAt))
+      const attempt = investigate(bob, 'fresh', 'develop', 'Document a synthetic control.')
+      const tip = bob.commit(attempt, { summary: 'Recorded a control for the initial survey.' })
+      bob.interruptPush(attempt, 'grant')
+      const receipt = bob.at(attempt, 'status')
+      assert.equal(receipt.oid, tip)
+      assert.equal(receipt.state, 'published')
+      assert.equal(receipt.screeningSkipped, true)
+      assert.equal(receipt.completion, 'completed')
+      assert.equal(receipt.verdict, 'unscored')
+      assert.equal(alice.cli('inspect', tip).oid, tip)
+    } finally {
+      assert.equal(access('revoke').status, 'revoked')
+    }
+    assert.equal(bob.cli('join', mission).editorScreening, 'required')
+    console.log(
+      'Recovered a trusted publication without an editor and restored screening on revoke.'
+    )
+  }
   const restored = JSON.parse(ace('swarm:restore', mission))
   assert.deepEqual(restored.changes, [])
   const compiled = execFileSync(
@@ -206,12 +250,11 @@ export default async function checkBeyond({
     ['--env-file=.env.example', 'build/ace.js', 'swarm:restore', mission],
     {
       env: {
-        HOME: sandbox,
+        HOME: check.home,
         PATH: process.env.PATH,
         SWARM_BEYOND_NEPTUNE: 'true',
         DB_PORT: new URL(origin('postgres', 5432)).port,
-        WALGIT_INTERNAL_URL: new URL(alice.git(alice.root.path, 'remote', 'get-url', 'origin'))
-          .origin,
+        WALGIT_INTERNAL_URL: origin('walgit', 8080),
         SWARM_ARTIFACT_EMULATOR: origin('gcs', 4443),
         APP_KEY: randomBytes(32).toString('base64url'),
       },

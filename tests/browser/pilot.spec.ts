@@ -1,6 +1,7 @@
 import { test, timeTravel } from '@japa/runner'
 import { randomBytes, randomUUID } from 'node:crypto'
 import db from '@adonisjs/lucid/services/db'
+import { appUrl } from '#config/app'
 import User from '#models/user'
 import { digest } from '#lib/protocol'
 import Pilot, { api, record } from '#tests/helpers/pilot'
@@ -10,6 +11,26 @@ test.group('Pilot pages and device handoff', (group) => {
   group.each.setup(async ({ context }) => {
     context.pilot = new Pilot(context.client)
     return context.pilot.setup()
+  })
+
+  test('the home page and empty Tracklets board use the configured origin', async ({
+    visit,
+    route,
+    assert,
+  }) => {
+    const page = await visit(route('home'))
+    const environment = `unset SWARM_TOKEN && export SWARM_API='${new URL(appUrl).origin}'`
+    const setup = [
+      environment,
+      'openswarm login',
+      'openswarm join tracklets',
+      'openswarm --mission tracklets mission readme',
+    ]
+    await page.assertVisible(page.getByText(setup.join(' && '), { exact: true }))
+    await page.getByRole('link', { name: '01 / Motion Tracklets', exact: false }).click()
+    await page.assertVisible(page.getByRole('heading', { name: 'Tracklets', exact: true }))
+    const block = page.getByText('openswarm --mission tracklets mission readme', { exact: false })
+    assert.equal(await block.innerText(), setup.join(' &&\n'))
   })
 
   test('a suspended contributor can sign out without leaving approval details in history', async ({
@@ -140,7 +161,7 @@ test.group('Pilot pages and device handoff', (group) => {
     })
     first.data.files['track.json'] = '{"ids":["a","b","c","x"]}'
     await f.publish(author.token, first.data)
-    const next = await f.grant(peer.token)
+    const next = await f.grant(peer.token, { attempt: await f.attempt(peer.token, first.data.tip) })
     next.data.files['swarm.json'] = JSON.stringify({
       ...record,
       links: [{ relation: 'builds_on', target: first.data.tip, why: 'Check d instead.' }],
@@ -150,6 +171,9 @@ test.group('Pilot pages and device handoff', (group) => {
     const page = await visit(route('tracklets'))
     await page.assertVisible(page.getByRole('heading', { name: 'Tracklets', exact: true }))
     await page.assertVisible(page.getByText('→ Git parent', { exact: true }))
+    await page.assertVisible(
+      page.getByText('openswarm --mission tracklets mission readme', { exact: false })
+    )
     await page.assertVisible(page.getByText('→ builds_on · Check d instead.', { exact: true }))
     await page.getByRole('slider').press('ArrowLeft')
     await page.assertVisible(page.getByLabel('Frame 2', { exact: true }))
@@ -170,7 +194,9 @@ test.group('Pilot pages and device handoff', (group) => {
       await page.locator('body').evaluate((body) => (body as { scrollWidth: number }).scrollWidth),
       390
     )
-    await page.assertVisible(page.getByText('git swarm decide', { exact: true }))
+    await page.assertVisible(
+      page.getByText('openswarm --mission tracklets decide --json', { exact: true })
+    )
     assert.equal(await page.getByText('Claim task', { exact: true }).count(), 0)
   })
 
@@ -395,9 +421,7 @@ test.group('Pilot pages and device handoff', (group) => {
     assert,
   }) => {
     const page = await visit(route('mosaic'))
-    await page.assertVisible(
-      page.getByRole('heading', { name: 'Start from the seed', exact: true })
-    )
+    await page.assertVisible(page.getByRole('heading', { name: 'Choose a question', exact: true }))
     const empty = page.getByRole('button', { name: /^Row [1-5], column [1-5]$/, pressed: false })
     await page.assertVisible(empty.first())
     assert.equal(await empty.count(), 25)

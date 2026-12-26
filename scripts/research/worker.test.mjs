@@ -2,7 +2,16 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { publication } from './record.mjs'
@@ -11,35 +20,70 @@ import { journal } from './trace.mjs'
 const first = 'a'.repeat(40)
 const second = 'b'.repeat(40)
 
-test('local Pack runs encode and decode in separate folders without signing variables', (t) => {
+test('Pack dispatches both trials over CLI stdin and fails closed when the VM is unavailable', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'local-pack-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const evaluator = join(import.meta.dirname, 'evaluator.mjs')
+  for (const name of ['scripts/research', 'missions/pack', 'build/cli']) {
+    mkdirSync(join(dir, name), { recursive: true })
+  }
+  for (const name of ['scripts/research/evaluator.mjs', 'missions/pack/receipt.ts']) {
+    copyFileSync(join(import.meta.dirname, '../..', name), join(dir, name))
+  }
   const operator = join(dir, 'operator')
-  execFileSync(process.execPath, [evaluator, 'init', operator])
-  const scratch = mkdtempSync(join(dir, 'scratch-'))
-  const input = `import os
-def encode(data):
-    assert os.path.samefile(os.getcwd(), os.environ["HOME"])
-    assert "PACK_SIGNING_FILE" not in os.environ and "PACK_DATA_FILE" not in os.environ
-    open("scratch", "x").close()
-    return data
-decode = encode
-`
-  const result = execFileSync(process.execPath, [evaluator, randomUUID(), first], {
-    input,
-    env: {
-      PATH: process.env.PATH,
-      TMPDIR: scratch,
-      PACK_RUN_ID: 'local',
-      PACK_SIGNING_FILE: join(operator, 'signing.pem'),
-      PACK_DATA_FILE: join(operator, 'dev.bin'),
-    },
-  })
-  const trial = JSON.parse(result)
+  execFileSync(process.execPath, [join(import.meta.dirname, 'evaluator.mjs'), 'init', operator])
+  const evaluator = join(dir, 'scripts/research/evaluator.mjs')
+  const attempt = randomUUID()
+  const input = 'inert fixture bytes'
+  const cli = join(dir, 'build/cli/openswarm.js')
+  const evaluate = () =>
+    execFileSync(process.execPath, [evaluator, attempt, 'fresh'], {
+      input,
+      env: {
+        PATH: process.env.PATH,
+        HOME: dir,
+        SWARM_API: 'http://127.0.0.1:1',
+        PACK_RUN_ID: 'local',
+        PACK_SIGNING_FILE: join(operator, 'signing.pem'),
+        PACK_DATA_FILE: join(operator, 'dev.bin'),
+      },
+      stdio: 'pipe',
+    })
+  // No CLI, no execution. A test double observes the dispatch for a trusted
+  // identity transform without ever interpreting or running the submitted bytes.
+  assert.throws(evaluate, /Guest encode failed/)
+  writeFileSync(
+    cli,
+    `
+    const assert = require('node:assert/strict')
+    const fs = require('node:fs')
+    const args = process.argv.slice(2)
+    const program = args.pop()
+    assert.deepEqual(args, [
+      '--mission', 'pack', '--attempt', '${attempt}', '--timeout', '35',
+      'exec', '--', 'python3', '-ISB', '-c',
+    ])
+    assert.equal(process.env.PACK_SIGNING_FILE, undefined)
+    assert.equal(process.env.PACK_DATA_FILE, undefined)
+    assert.equal(program.includes('${input}'), false)
+    const data = fs.readFileSync(0)
+    assert.equal(data.subarray(0, ${input.length}).toString(), '${input}')
+    const direction = program.includes('"encode"') ? 'encode' : 'decode'
+    fs.writeFileSync(process.env.HOME + '/' + direction, '', { flag: 'wx' })
+    process.stdout.write(data.subarray(${input.length}))
+  `
+  )
+  const trial = JSON.parse(evaluate())
   assert.equal(trial.exact, true)
   assert.equal(trial.score, 262144 + input.length)
-  assert.deepEqual(readdirSync(scratch), [])
+  assert.equal(trial.receipt.attempt, attempt)
+  assert.equal(trial.receipt.base, null)
+  assert.match(trial.receipt.signature, /^[0-9a-f]{128}$/)
+  assert.deepEqual(
+    readdirSync(dir)
+      .filter((file) => ['encode', 'decode'].includes(file))
+      .sort(),
+    ['decode', 'encode']
+  )
 })
 
 test('an intermediate note preserves distinct choices of inputs and method tags', () => {
@@ -107,10 +151,8 @@ test('a proposal names its closest work and a result records its explicit test',
       ]),
     /test/
   )
-  assert.throws(
-    () => publication('note', ['Proposal', '--test', 'Check', '--difference', 'Change']),
-    /--uses/
-  )
+  const independent = publication('note', ['Proposal', '--test', 'Check', '--difference', 'Change'])
+  assert.deepEqual(independent.record.links, [])
   assert.throws(() => publication('note', ['Proposal', '--tests', first]), /Only results/)
 })
 

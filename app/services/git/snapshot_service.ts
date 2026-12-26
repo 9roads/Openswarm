@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util'
 import { proposalValidator } from '#validators/proposal'
 import ResearchTree from '#lib/research_tree'
 import { secretPattern } from '#lib/protocol'
@@ -14,8 +13,7 @@ import type { Submission } from '#types/swarm'
 export default class SnapshotService {
   async parse(
     m: Mission,
-    data: Pick<Admission, 'files' | 'commit' | 'filePolicy' | 'manifest'>,
-    archived?: Submission
+    data: Pick<Admission, 'files' | 'commit' | 'filePolicy' | 'manifest' | 'base'>
   ): Promise<Submission> {
     const service = await m.service()
     const files = Object.keys(data.files)
@@ -24,10 +22,8 @@ export default class SnapshotService {
       throw new SwarmException('invalid_snapshot', 422)
     }
     const record = await new RecordFile(raw).validate(recordValidator)
-    // Archived questions may predate proposal metadata. Only honor an exact
-    // match with the admitted record. Restore also checks the entire submission.
-    if (record.kind === 'hypothesis' && !isDeepStrictEqual(archived?.record, record))
-      await proposalValidator.validate(record)
+    if (record.kind === 'hypothesis')
+      await proposalValidator.validate({ ...record, base: data.base })
     if (!service.filePolicy && files.length < 2) throw new SwarmException('invalid_snapshot', 422)
     const inputs: Record<string, Record<string, unknown>> = {}
     const digests: Record<string, string> = {}
@@ -51,7 +47,7 @@ export default class SnapshotService {
       submission.manifest = tree.entries
       // Bind evaluation history to every input without duplicating long paths.
       digests.manifest = tree.identity
-      service.validateManifest?.(submission, Boolean(archived))
+      service.validateManifest?.(submission)
     }
     if (service.proofPath && inputs[service.proofPath]) {
       submission.proof = inputs[service.proofPath]

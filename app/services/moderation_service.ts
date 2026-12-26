@@ -9,7 +9,6 @@ export default class ModerationService {
     const { action, reason } = input
     const mission = m.slug
     const oid = 'oid' in input ? input.oid : undefined
-    if (oid === m.seed) throw new SwarmException('invalid_moderation', 422)
     return db.transaction(async (trx) => {
       await m.lock(trx, actor)
       const moderator = await trx.from('owners').where({ id: actor.owner, moderator: true }).first()

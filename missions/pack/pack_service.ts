@@ -20,7 +20,7 @@ const proofValidator = vine.create({
   nonce: vine.string().uuid({ version: [4] }),
   issued: vine.number({ strict: true }).withoutDecimals().range([1, Number.MAX_SAFE_INTEGER]),
   attempt: vine.string().uuid(),
-  base: vine.string().regex(oidPattern),
+  base: vine.string().regex(oidPattern).nullable(),
   target: vine.string().regex(oidPattern).nullable(),
   signature: vine.string().regex(/^[0-9a-f]{128}$/),
 })

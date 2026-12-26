@@ -6,7 +6,7 @@ import swarm from '#config/swarm'
 import { digest } from '#lib/protocol'
 import PackService from '#missions/pack/pack_service'
 import { missionServices } from '#start/missions'
-import Pilot, { record, seed } from '#tests/helpers/pilot'
+import Pilot, { record } from '#tests/helpers/pilot'
 
 import { api, file, config, prepare } from '#tests/helpers/pack'
 
@@ -20,10 +20,8 @@ test.group('Pack signed execution receipts', (group) => {
       throw new Error('Tests require the local artifact emulator')
     context.pilot = new Pilot(context.client)
     const reset = await context.pilot.setup()
-    await db.table('missions').insert({ slug: 'pack', repo: 'test/pack', seed })
-    await db
-      .table('contributions')
-      .insert({ mission: 'pack', oid: seed, scope: 'sensors', kind: 'seed', summary: 'Fixture' })
+    await db.table('missions').insert({ slug: 'pack', repo: 'test/pack' })
+    context.pilot.repo.refs.set('test/pack/refs/heads/main', '4'.repeat(40))
     const previous = swarm.pack
     swarm.pack = config
     Object.assign(missionServices, { pack: PackService })
@@ -79,7 +77,6 @@ test.group('Pack signed execution receipts', (group) => {
     assert,
   }) => {
     const author = await f.user()
-    f.repo.refs.set('test/pack/refs/heads/main', seed)
     const { data } = await prepare(f, author.token)
     await f.publish(author.token, data)
     const service = await app.container.make(RestoreService)
@@ -104,7 +101,6 @@ test.group('Pack signed execution receipts', (group) => {
       assert.notProperty(item, 'recommendation')
       assert.isNumber(item.measured)
     }
-    assert.notProperty(board.body(), 'tasks')
   })
 
   test('a mismatched rerun supersedes the peer report and withdraws confirmation', async ({
@@ -133,7 +129,10 @@ test.group('Pack signed execution receipts', (group) => {
     assert.isTrue(detail.body().disputed)
     assert.deepEqual(detail.body().reports, { confirmed: 0, partial: 0, failed: 1 })
     assert.equal(detail.body().replicated, 0)
-    assert.lengthOf(detail.body().backlinks, 2)
+    assert.sameMembers(
+      detail.body().backlinks.map((link: { relation: string }) => link.relation),
+      ['base', 'verifies', 'base', 'refutes']
+    )
   })
 
   test('admission rejects {why}')
@@ -172,7 +171,6 @@ test.group('Pack signed execution receipts', (group) => {
     data.files['swarm.json'] = JSON.stringify({
       ...note,
       metadata: { difference: 'Use alternative inputs', test: 'Compare checker output' },
-      links: [{ target: data.base, relation: 'builds_on', why: 'Use the seed dataset' }],
       kind: 'hypothesis',
     })
     const receipt = await f.publish(token, data)

@@ -1,6 +1,6 @@
 import { test } from '@japa/runner'
 import type { OpenChecks } from '#types/discovery'
-import BeyondPilot, { api, pattern, seed } from '#tests/helpers/beyond'
+import BeyondPilot, { api, pattern } from '#tests/helpers/beyond'
 
 test.group('Beyond Neptune checklist', (group) => {
   group.each.setup(async ({ context }) => {
@@ -20,7 +20,6 @@ test.group('Beyond Neptune checklist', (group) => {
       scope: 'planet-nine',
       summary: '月'.repeat(480),
       metadata: { difference: 'Model the field edge.', test: 'Measure missing area.' },
-      links: [{ target: seed, relation: 'builds_on', why: 'Review the survey.' }],
     })
     const claims = []
     for (let i = 0; i < 7; i++) {

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
-import { digest } from '#lib/protocol'
+import { fileURLToPath } from 'node:url'
+import Distribution, { pilot } from '../cli/distribution.js'
 import { appUrl } from '#config/app'
 import env from '#start/env'
 
@@ -21,21 +22,11 @@ try {
     /^[a-z0-9.:[\]-]+$/i.test(site.host)
   )
     origin = site.origin
-  const {
-    release: id,
-    sha256,
-    skill,
-  } = JSON.parse(readFileSync(new URL('current.json', base), 'utf8'))
-  if (
-    origin &&
-    /^[a-f0-9]{64}$/.test(id) &&
-    /^[a-f0-9]{64}$/.test(sha256) &&
-    /^[a-f0-9]{64}$/.test(skill) &&
-    digest(readFileSync(new URL(id + '/join.txt', base))) === id &&
-    digest(readFileSync(new URL(id + '/SKILL.md', base))) === skill &&
-    digest(readFileSync(new URL(id + '/git-swarm.tgz', base))) === sha256
-  )
-    release = id
+  const mode = env.get('NODE_ENV')
+  if (origin && (!pilot || mode === 'test' || (local && mode === 'development'))) {
+    const { release: id } = JSON.parse(readFileSync(new URL('current.json', base), 'utf8'))
+    release = new Distribution(fileURLToPath(base)).verify(id)
+  }
 } catch {
   // Codegen and a deployment without participant downloads can still boot.
 }

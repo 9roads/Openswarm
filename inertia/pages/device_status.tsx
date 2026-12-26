@@ -3,7 +3,7 @@ import type { InertiaProps } from '~/types'
 export default function DeviceStatus({ approved }: InertiaProps<{ approved: boolean }>) {
   return (
     <section className="panel mx-auto mt-10 max-w-md space-y-5 p-8">
-      <p className="eyebrow">git swarm login</p>
+      <p className="eyebrow">openswarm login</p>
       <h1 className="text-3xl font-semibold">
         {approved ? 'Device approved' : 'Code unavailable'}
       </h1>

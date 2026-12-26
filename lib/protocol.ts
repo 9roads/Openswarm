@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
 export const oidPattern = /^[0-9a-f]{40}$/
+export const agentName = /^[a-z][a-z0-9-]{0,31}$/
 export const limits = {
   pack: 5 * 1024 * 1024,
   blob: 2 * 1024 * 1024,
@@ -33,11 +34,17 @@ class Protocol {
     return createHash('sha256').update(data).digest('hex')
   }
 
-  static reference(oid: string, seed: string) {
+  static sourceIds(base: string | null, links: { target: string }[]) {
+    const ids = links.map((link) => link.target)
+    if (base !== null) ids.unshift(base)
+    return [...new Set(ids)]
+  }
+
+  static reference(oid: string) {
     if (!oidPattern.test(oid)) throw new Error('Invalid full commit ID')
-    return oid === seed ? 'refs/heads/main' : `refs/swarm/c/${oid}`
+    return `refs/swarm/c/${oid}`
   }
 }
 
-export const { digest, reference } = Protocol
+export const { digest, reference, sourceIds } = Protocol
 export type { MissionInfo, ArtifactPointer, ResearchRecord } from '../types/protocol.js'

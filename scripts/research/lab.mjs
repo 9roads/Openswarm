@@ -1,59 +1,72 @@
 #!/usr/bin/env node
-// Run from a joined Pack repository or one of its native attempt worktrees.
+// Host-side protocol and bookkeeping. Worktrees, codecs and execution stay in the VM.
 import { spawnSync } from 'node:child_process'
-import {
-  closeSync,
-  constants,
-  existsSync,
-  fstatSync,
-  openSync,
-  readFileSync,
-  unlinkSync,
-} from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { Git, read, save } from '../../build/cli/git.js'
+import { State, hash, stateHome, uuid } from '../../build/cli/workspace.js'
 import { digest, secretPattern } from '../../build/lib/protocol.js'
 import { oid, publication } from './record.mjs'
 import { journal } from './trace.mjs'
 
-const cli = resolve(import.meta.dirname, '../../build/cli/git_swarm.js')
-const { PACK_RUN_ID: run, LAB_READER: reader } = process.env
-const git = new Git()
-const codecLimit = 16384
+const cli = resolve(import.meta.dirname, '../../build/cli/openswarm.js')
+const {
+  PACK_RUN_ID: run,
+  LAB_READER: reader,
+  PATH,
+  HOME,
+  SWARM_API,
+  SWARM_TOKEN,
+  DBUS_SESSION_BUS_ADDRESS,
+} = process.env
+const client = { PATH, HOME, SWARM_API, SWARM_TOKEN, DBUS_SESSION_BUS_ADDRESS }
 
-function sourceBytes(path) {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-  try {
-    const stat = fstatSync(fd)
-    if (!stat.isFile() || !stat.size || stat.size > codecLimit)
-      throw new Error('Expected a 1–16384 byte codec')
-    const bytes = readFileSync(fd)
-    if (stat.size !== bytes.length || secretPattern.test(bytes.toString())) {
-      throw new Error('Codec changed or may contain credentials')
-    }
-    return bytes
-  } finally {
-    closeSync(fd)
-  }
+function invoke(args, input) {
+  const result = spawnSync(process.execPath, [cli, ...args], {
+    input,
+    env: client,
+    encoding: 'utf8',
+    timeout: 240000,
+    maxBuffer: 8 * 1024 * 1024,
+    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'inherit'],
+  })
+  if (result.status !== 0)
+    throw new Error('OpenSwarm command failed. Inspect the attempt before retrying.')
+  return result.stdout
+}
+
+function scratch(path) {
+  if (!path?.startsWith('scratch/')) throw new Error('Use a guest path under scratch/')
+  return path
+}
+
+function sourceBytes(file) {
+  const bytes = Buffer.from(file.text)
+  if (file.truncated || !bytes.length || bytes.length > 16384)
+    throw new Error('Expected a 1–16384 byte UTF-8 codec')
+  if (digest(bytes) !== file.sha256 || secretPattern.test(file.text))
+    throw new Error('Codec changed or may contain credentials')
+  return bytes
 }
 
 function evaluator(state, bytes, target) {
   const file = process.env.PACK_EVALUATOR
   if (!file || !isAbsolute(file))
     throw new Error('Set PACK_EVALUATOR to a trusted absolute executable')
-  const args = [state.id, state.base]
+  const args = [state.id, state.base ?? 'fresh']
   if (target) args.push(target)
-  const { PATH, HOME, PACK_SIGNING_FILE, PACK_DATA_FILE } = process.env
+  const { PACK_SIGNING_FILE, PACK_DATA_FILE } = process.env
+  // Only the built-in operator tool needs to dispatch to this participant VM.
+  // Never send a participant credential to an external evaluator.
+  const bundled = realpathSync(file) === realpathSync(join(import.meta.dirname, 'evaluator.mjs'))
   const result = spawnSync(file, args, {
     cwd: tmpdir(),
     input: bytes,
-    timeout: 100000,
+    timeout: 240000,
     maxBuffer: 16384,
     encoding: 'utf8',
     env: {
-      PATH,
-      HOME,
+      ...(bundled ? client : { PATH, HOME }),
       PACK_RUN_ID: run,
       PACK_SIGNING_FILE,
       PACK_DATA_FILE,
@@ -76,22 +89,50 @@ function evaluator(state, bytes, target) {
   return trial
 }
 
-function main([command, ...args]) {
+function main(argv) {
+  let attempt
+  if (argv[0] === '--attempt') {
+    attempt = argv[1]
+    if (!uuid.test(attempt)) throw new Error('Use --attempt ID before the lab command')
+    argv = argv.slice(2)
+  }
+  const [command, ...args] = argv
   if (!command || command === 'help') return { guide: join(import.meta.dirname, 'README.md') }
-  if (git.connection().slug !== 'pack') throw new Error('Run inside a joined Pack repository')
-  const trace = journal(git.common, run, reader)
+  const workspace = JSON.parse(invoke(['workspace', '--json'])).workspaces.find(
+    (entry) => entry.slug === 'pack'
+  )
+  if (!workspace?.joined || !hash.test(workspace.id))
+    throw new Error('Run openswarm join pack first')
+  const trace = journal(State.privateDirectory(join(stateHome, 'pack', workspace.id)), run, reader)
+  const mission = ['--mission', 'pack']
+  const selected = () => {
+    if (!attempt) throw new Error('Specify --attempt ID before the lab command')
+    return [...mission, '--attempt', attempt]
+  }
+  const exec = (...args) => invoke([...selected(), 'exec', '--', ...args]).trim()
+  const git = (...args) => exec('git', ...args)
   const swarm = (verb, ...params) => {
-    const result = spawnSync(process.execPath, [cli, verb, ...params, '--json'], {
-      encoding: 'utf8',
-      timeout: 240000,
-      maxBuffer: 65536,
-      stdio: ['ignore', 'pipe', 'inherit'],
-    })
-    if (result.status !== 0) throw new Error('git swarm ' + verb + ' failed')
-    const data = JSON.parse(result.stdout)
+    const selector = [
+      'progress',
+      'status',
+      'heartbeat',
+      'release',
+      'artifact',
+      'ls',
+      'read',
+      'push',
+    ].includes(verb)
+      ? selected()
+      : mission
+    const data = JSON.parse(invoke([...selector, verb, ...params, '--json']))
     trace(verb, data)
     return data
   }
+  const write = (path, value, expect) =>
+    invoke(
+      [...selected(), 'write', path, ...(expect ? ['--expect', expect] : []), '--json'],
+      JSON.stringify(value) + '\n'
+    )
   const [arg, other] = args
   switch (command) {
     case 'decide':
@@ -109,7 +150,7 @@ function main([command, ...args]) {
     case 'start':
       return swarm('start', ...args, '--scope', 'sensors')
     case 'fetch': {
-      if (!other) throw new Error('Specify an unused destination outside the worktree')
+      scratch(other)
       const detail = swarm('inspect', oid(arg))
       if (!detail.artifact || !detail.evidence?.source) throw new Error('No recorded codec')
       const result = swarm('artifact', 'get', detail.artifact, '--output', other)
@@ -122,29 +163,39 @@ function main([command, ...args]) {
 
   const draft = command === 'run' ? { source: arg } : publication(command, args)
   if (secretPattern.test(JSON.stringify(draft.record ?? {}))) throw new Error('Potential secret')
-  if (resolve(process.cwd()) !== git.root)
-    throw new Error('Run from the root of your attempt worktree')
-  const state = read(git.path)
-  if (state.outcome !== 'active' || state.pending || git.head !== state.base) {
-    throw new Error('Use an active, unpublished draft. Check git swarm status before retrying')
+  const state = workspace.attempts.find((entry) => entry.id === attempt)
+  if (
+    state?.outcome !== 'active' ||
+    !state.activeAgent ||
+    state.pending ||
+    // An unborn branch has no revision. The first commit closes that draft.
+    (git('rev-parse', '--revs-only', 'HEAD') || null) !== state.base
+  ) {
+    throw new Error(
+      'Use an active, unpublished draft. Check openswarm --attempt ID status before retrying'
+    )
   }
   swarm('heartbeat')
   // Re-read live work immediately before expensive operations. Avoid advancing
   // the reader's changes cursor, which belongs to the worker.
   const active = swarm('active')
-  const base = swarm('inspect', state.base)
+  const base = state.base === null ? null : swarm('inspect', state.base)
   process.stderr.write(
     JSON.stringify({
       active,
-      disputed: base.disputed,
-      needsReview: base.needsReview,
-      notices: base.backlinks.filter((edge) => ['corrects', 'refutes'].includes(edge.relation)),
+      disputed: base?.disputed ?? false,
+      needsReview: base?.needsReview ?? false,
+      notices:
+        base?.backlinks.filter((edge) => ['corrects', 'refutes'].includes(edge.relation)) ?? [],
     }) + '\n'
   )
   const { record, complete, verify, source } = draft
+  if (base && record?.kind === 'hypothesis' && !record.links.length) {
+    throw new Error('Cite the closest contribution with --uses OID --why explanation')
+  }
   let trial
   if (source) {
-    const bytes = sourceBytes(source)
+    const bytes = sourceBytes(swarm('read', scratch(source)))
     const rerun =
       verify ??
       (record?.kind === 'dispute'
@@ -190,27 +241,35 @@ function main([command, ...args]) {
     swarm('heartbeat')
   } else if (command === 'run') throw new Error('Expected codec path')
 
-  // Only replace an unchanged pointer or receipt produced by an earlier push.
-  for (const name of ['receipt.json', 'evidence.json']) {
-    const path = join(git.root, name)
-    if (!existsSync(path)) continue
-    git.run(['diff', '--quiet', 'HEAD', '--', name])
-    git.run(['ls-files', '--error-unmatch', '--', name])
-    unlinkSync(path)
+  // Replace only unchanged, tracked evidence. Git rejects changed or untracked
+  // records and our file writes also require the digest read from this worktree.
+  const listing = swarm('ls', '.')
+  if (listing.truncated) throw new Error('Review the guest worktree before publishing.')
+  const present = (path) => listing.entries.some((e) => e.path === path)
+  const records = ['swarm.json', 'trial.json']
+  const expected = records.map((path) => (present(path) ? swarm('read', path).sha256 : undefined))
+  const old = ['receipt.json', 'evidence.json'].filter(present)
+  if (old.length) {
+    git('diff', '--quiet', 'HEAD', '--', ...old)
+    git('ls-files', '--error-unmatch', '--', ...old)
+    git('rm', '--quiet', '--', ...old)
   }
-  const files = ['swarm.json', 'trial.json']
   if (trial) {
     const pointer = swarm('artifact', 'add', source)
     if (pointer.sha256 !== trial.input.source) throw new Error('Source changed after evaluation')
-    save(join(git.root, 'receipt.json'), trial.receipt)
-    files.push('receipt.json', 'evidence.json')
+    write('receipt.json', trial.receipt)
+    records.push('receipt.json', 'evidence.json')
   }
-  save(join(git.root, 'trial.json'), trial?.input ?? {})
-  save(join(git.root, 'swarm.json'), record)
-  git.run(['rm', '--cached', '--ignore-unmatch', '--', 'receipt.json', 'evidence.json'])
-  git.run(['add', '--', ...files])
-  git.run(['commit', '-qm', 'Pack ' + record.kind])
-  trace('commit', { id: state.id, base: state.base, oid: git.head, links: record.links })
+  write('trial.json', trial?.input ?? {}, expected[1])
+  write('swarm.json', record, expected[0])
+  git('add', '--', ...records)
+  git('commit', '-qm', 'Pack ' + record.kind)
+  trace('commit', {
+    id: state.id,
+    base: state.base,
+    oid: git('rev-parse', 'HEAD'),
+    links: record.links,
+  })
   return swarm('push', ...(complete ? ['--complete'] : []))
 }
 

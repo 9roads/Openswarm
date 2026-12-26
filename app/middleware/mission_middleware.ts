@@ -2,8 +2,10 @@ import '#types/http'
 import editor from '#config/editor'
 import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
-import db from '@adonisjs/lucid/services/db'
 import Mission from '#models/mission'
+import Agent from '#models/agent'
+import { agentHeaderValidator } from '#validators/agent'
+import ScreeningGrant from '../editorial/screening_grant.js'
 import MissionPolicy from '#policies/mission_policy'
 import SwarmException from '#exceptions/swarm_exception'
 
@@ -46,15 +48,28 @@ export default class MissionMiddleware {
       if (ctx.auth.authenticatedViaGuard === 'api' && !contributor)
         throw new SwarmException('missing_ability', 403)
     }
-    const name = token?.name
-    const agent = await db
-      .from('agents')
-      .where({ owner })
-      .whereNull('revoked_at')
-      .where(ctx.auth.authenticatedViaGuard === 'api' ? { id: name ?? null } : { name: 'browser' })
-      .first()
-    if (!agent) throw new SwarmException('revoked_agent', 403)
-    ctx.actor = { owner, agent: agent.id }
+    // flow-allow request.md — Resolve the actor before action validation so a
+    // revoked or foreign device cannot reach a mission's payload checks.
+    const { headers } = await ctx.request.validateUsing(agentHeaderValidator)
+    const selected = headers['x-openswarm-agent']
+    const api = ctx.auth.authenticatedViaGuard === 'api'
+    if (selected && (!api || !contributor || options?.editor))
+      throw new SwarmException('missing_ability', 403)
+    if (api && !token?.name) throw new SwarmException('revoked_agent', 403)
+    ctx.actor = await Agent.actor(owner, api ? token!.name : null, selected)
+    if (
+      token &&
+      editor.screening.has(mission.slug) &&
+      ['missions.show', 'missions.push'].includes(ctx.route?.name ?? '') &&
+      contributor
+    ) {
+      const grant = await ScreeningGrant.active(mission.slug, ctx.actor)
+      if (
+        grant &&
+        (await ctx.bouncer.with(MissionPolicy).allows('skipScreening', mission, token, grant))
+      )
+        ctx.screeningGrant = grant
+    }
     return next()
   }
 }

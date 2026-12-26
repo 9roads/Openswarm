@@ -1,6 +1,6 @@
 import { test } from '@japa/runner'
 import db from '@adonisjs/lucid/services/db'
-import Pilot, { api, record, seed } from '#tests/helpers/pilot'
+import Pilot, { api, record } from '#tests/helpers/pilot'
 
 test.group('Discovery and changes', (group) => {
   group.each.setup(async ({ context }) => {
@@ -13,8 +13,13 @@ test.group('Discovery and changes', (group) => {
     .run(async ({ pilot: f, assert }, resource) => {
       const { token } = await f.user()
       const oids: string[] = []
+      const source = resource === 'backlinks' ? await f.grant(token, { complete: true }) : null
+      if (source) await f.publish(token, source.data)
       for (let i = 0; i < 17; i++) {
-        const { data } = await f.grant(token, { complete: true })
+        const { data } = await f.grant(token, {
+          complete: true,
+          attempt: source ? await f.attempt(token, source.data.tip) : undefined,
+        })
         const links =
           i === 16
             ? oids.map((target) => ({ target, why: '文'.repeat(160), relation: 'builds_on' }))
@@ -62,7 +67,7 @@ test.group('Discovery and changes', (group) => {
           ? collect('/search?q=velocity', 'items')
           : sources
             ? collect('/contributions/' + oids[16], 'links', 'nextLinks')
-            : collect('/contributions/' + seed, 'backlinks'))
+            : collect('/contributions/' + source!.data.tip, 'backlinks'))
       assert.isAtLeast(result.pages, sources ? 2 : 3)
       assert.sameMembers(result.found, sources ? oids.slice(0, 16) : oids)
     })

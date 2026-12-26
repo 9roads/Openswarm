@@ -218,7 +218,7 @@ export default class BeyondProgress extends BeyondReviewService {
         ) ranges ORDER BY part,oid LIMIT :take
       ), live AS MATERIALIZED (
         SELECT id,unnest(ARRAY[base,tip]) AS oid FROM attempts
-        WHERE mission=:mission AND outcome='active' AND task IS NULL AND expires_at>statement_timestamp()
+        WHERE mission=:mission AND outcome='active' AND expires_at>statement_timestamp()
       ), matches AS MATERIALIZED (
         -- Look up live endpoints by ID instead of enumerating each claim's history.
         SELECT r.claim,a.oid,a.id FROM live a

@@ -21,7 +21,7 @@ export function openGoal(page: Page, name: string) {
 
 export const mission = 'beyond-neptune'
 export const api = '/api/v1/missions/' + mission
-export const seed = '5'.repeat(40)
+export const instructions = '5'.repeat(40)
 export const sample: Input = {
   id: 'calibration',
   source: 'control',
@@ -249,15 +249,8 @@ export default class BeyondPilot extends Pilot {
     }
     try {
       const repo = 'test/' + mission
-      await db.table('missions').insert({ slug: mission, repo, seed })
-      await db.table('contributions').insert({
-        mission,
-        oid: seed,
-        scope: 'icy-bodies',
-        kind: 'seed',
-        summary: 'Search the archives.',
-      })
-      this.repo.refs.set(repo + '/refs/heads/main', seed)
+      await db.table('missions').insert({ slug: mission, repo })
+      this.repo.refs.set(repo + '/refs/heads/main', instructions)
       return cleanup
     } catch (error) {
       cleanup()
@@ -265,7 +258,12 @@ export default class BeyondPilot extends Pilot {
     }
   }
 
-  async start(token: string, base = seed, scope = 'icy-bodies', activity = 'develop') {
+  async start(
+    token: string,
+    base: string | null = null,
+    scope = 'icy-bodies',
+    activity = 'develop'
+  ) {
     const r = await this.request(api + '/attempts', token, {
       base,
       scope,
@@ -278,7 +276,7 @@ export default class BeyondPilot extends Pilot {
   }
 
   async prepare(token: string, work: Work = {}, status: number | null = 200) {
-    const { base = seed, claim, observation, inputs, extra, attemptScope, ...change } = work
+    const { base = null, claim, observation, inputs, extra, attemptScope, ...change } = work
     const record: ResearchRecord = {
       v: 1,
       scope: 'icy-bodies',

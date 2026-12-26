@@ -12,7 +12,6 @@ export default class NeptuneResultTransformer extends BaseTransformer<{
     const { mission, progress } = this.resource
     return {
       slug: mission.slug,
-      seed: mission.seed,
       cursor: String(mission.nextSeq),
       objects: progress.objects.map(({ id, field, source, verification }) => ({
         id,

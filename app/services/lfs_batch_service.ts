@@ -17,7 +17,7 @@ export default class LfsBatchService {
 
   async actions(mission: Mission, grant: LfsCredential, input: LfsBatch) {
     if (input.operation !== grant.operation) throw new SwarmException('wrong_lfs_scope', 403)
-    const { rows, expires } =
+    const { rows, expires, pending } =
       grant.operation === 'upload'
         ? await this.transfers.uploads(mission, grant, grant.transfer, input.objects)
         : {
@@ -26,7 +26,9 @@ export default class LfsBatchService {
               input.objects.map((o) => o.oid)
             ),
             expires: 0,
+            pending: [],
           }
+    const staging = await this.artifacts.staging(mission.slug, grant.owner, pending)
     const objects = []
     for (const object of input.objects) {
       const row = rows.find((r) => r.sha256 === object.oid && Number(r.size) === object.size)
@@ -40,7 +42,7 @@ export default class LfsBatchService {
         const action =
           grant.operation === 'download'
             ? await this.artifacts.readAction(row)
-            : await this.artifacts.writeAction(row, expires)
+            : await this.artifacts.writeAction(row, expires, staging)
         objects.push(
           action
             ? { ...object, authenticated: true, actions: { [grant.operation]: action } }

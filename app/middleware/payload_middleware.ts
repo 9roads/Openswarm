@@ -31,29 +31,29 @@ export default class PayloadMiddleware {
 
   private parser = new BodyParser(bodyParserConfig)
 
-  // Control files are exact Git bytes. Normalizing the outer request's
-  // strings would change their blob identities before preflight.
-  private transferParser = new BodyParser({
-    ...bodyParserConfig,
-    json: { ...bodyParserConfig.json, trimWhitespaces: false, limit: '128kb' },
-  })
+  // Only an explicit null base starts a new history. Keep control files
+  // byte-for-byte intact when parsing transfers and screened snapshots.
+  private gitParser(limit = bodyParserConfig.json.limit) {
+    const exact = { trimWhitespaces: false, convertEmptyStringsToNull: false }
+    return new BodyParser({
+      ...bodyParserConfig,
+      form: { ...bodyParserConfig.form, ...exact },
+      multipart: { ...bodyParserConfig.multipart, ...exact },
+      json: { ...bodyParserConfig.json, ...exact, limit },
+    })
+  }
 
-  // Only a screened push may carry a complete 1 MiB UTF-8 snapshot.
-  private snapshotParser = new BodyParser({
-    ...bodyParserConfig,
-    json: {
-      ...bodyParserConfig.json,
-      trimWhitespaces: false,
-      convertEmptyStringsToNull: false,
-      limit: '2304kb',
-    },
-  })
+  private baseParser = this.gitParser()
+  private transferParser = this.gitParser('128kb')
+  private snapshotParser = this.gitParser('2304kb')
 
   async handle(ctx: HttpContext, next: NextFn) {
     const { request } = ctx
     const path = ctx.route?.pattern
     if (ctx.route?.name === 'missions.push' && editor.screening.has(ctx.params.mission))
       return this.snapshotParser.handle(ctx, next)
+    if (ctx.route?.name === 'missions.start' || ctx.route?.name === 'missions.push')
+      return this.baseParser.handle(ctx, next)
     if (ctx.route?.name === 'missions.transfers') return this.transferParser.handle(ctx, next)
     if (!path?.startsWith('/internal/')) return this.parser.handle(ctx, next)
 

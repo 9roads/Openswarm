@@ -3,6 +3,7 @@ import db from '@adonisjs/lucid/services/db'
 import PeerService from '#services/peer_service'
 import ResearchDiscoveryService from '#services/research_discovery_service'
 import SearchService from '#services/search_service'
+import ContributionCommands from '../git/contribution_commands.js'
 import { researchProjection, sources, summaryProjection } from '../values/discovery_projection.js'
 import BoundPage from '#lib/bound_page'
 import type Mission from '#models/mission'
@@ -89,13 +90,12 @@ export default class DiscoveryService {
       }
     }
     const references = incoming.filter((e) => e.relation !== 'base').slice(links)
+    const commands = new ContributionCommands(mission, oid)
     const details = {
       research: await this.research.inspect(m, oid, summary.replicated),
       discovery: await service.progress?.review?.(mission, oid),
       metadata: extension.metadata,
-      checkout: extension.files?.length
-        ? 'git swarm fetch ' + oid + ' --dir evidence-' + oid.slice(0, 8)
-        : undefined,
+      checkout: extension.files?.length ? commands.fetch() : undefined,
       ...summary,
       reports: await this.#reports(mission, oid),
       parent: incoming.find((e) => e.relation === 'base')?.oid ?? null,
@@ -114,7 +114,7 @@ export default class DiscoveryService {
         storage: lfs ? 'lfs' : 'git',
         bytes: lfs?.size ?? bytes,
         sha256: lfs?.oid ?? sha256,
-        command: lfs ? 'git lfs pull --include="' + path + '"' : 'git show ' + oid + ':' + path,
+        command: lfs ? commands.pull(path) : commands.read(path),
       }))
     // Leave room for one entry from each remaining nonempty list. A fixed
     // fraction can reject a single long path even when the response fits.
@@ -150,7 +150,6 @@ export default class DiscoveryService {
     return {
       selection,
       board,
-      seed: m.seed,
       slug: m.slug,
       query: q ?? '',
       offset,

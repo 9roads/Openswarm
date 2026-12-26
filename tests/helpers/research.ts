@@ -11,7 +11,7 @@ import { survey } from '#missions/neptune/survey'
 import type { Observation } from '#types/neptune'
 import type { ResearchChange } from '#tests/helpers/types'
 
-export const root = '3'.repeat(40)
+export const instructions = '3'.repeat(40)
 export const mission = 'neptune'
 export const api = '/api/v1/missions/' + mission
 export const bright = survey.catalogue.find(
@@ -37,11 +37,8 @@ export default class ResearchPilot extends Pilot {
   override async setup() {
     const cleanup = await super.setup()
     const repo = 'test/neptune'
-    await db.table('missions').insert({ slug: mission, repo, seed: root })
-    await db
-      .table('contributions')
-      .insert({ mission, oid: root, scope: record.scope, kind: 'seed', summary: 'Explore the sky' })
-    this.repo.refs.set(repo + '/refs/heads/main', root)
+    await db.table('missions').insert({ slug: mission, repo })
+    this.repo.refs.set(repo + '/refs/heads/main', instructions)
     return cleanup
   }
 
@@ -62,7 +59,7 @@ export default class ResearchPilot extends Pilot {
     )
   }
 
-  async start(token: string, base = root, activity: ResearchActivity = 'develop') {
+  async start(token: string, base: string | null = null, activity: ResearchActivity = 'develop') {
     const response = await this.request(api + '/attempts', token, {
       base,
       activity,
@@ -75,7 +72,7 @@ export default class ResearchPilot extends Pilot {
 
   async reservation(
     token: string,
-    base: string,
+    base: string | null,
     { activity, ...change }: ResearchChange,
     observation?: Observation,
     extra: Record<string, string> = {},
@@ -140,7 +137,7 @@ export default class ResearchPilot extends Pilot {
 
   async prepareResearch(
     token: string,
-    base = root,
+    base: string | null = null,
     change: ResearchChange = {},
     observation?: Observation,
     complete = true,
@@ -220,7 +217,7 @@ export default class ResearchPilot extends Pilot {
 
   async contribute(
     token: string,
-    base = root,
+    base: string | null = null,
     change: ResearchChange = {},
     observation?: Observation
   ) {
@@ -232,7 +229,7 @@ export default class ResearchPilot extends Pilot {
   async setupConfirmedMatch() {
     const author = await this.user()
     const peer = await this.user('peer')
-    const source = await this.contribute(author.token, root, {}, match)
+    const source = await this.contribute(author.token, null, {}, match)
     await this.contribute(
       peer.token,
       source,
@@ -247,9 +244,9 @@ export default class ResearchPilot extends Pilot {
 
   async propose(
     token: string,
-    base = root,
+    base: string | null = null,
     activity: ResearchActivity = 'explore',
-    buildsOn = [base]
+    buildsOn = base ? [base] : []
   ) {
     return this.contribute(token, base, {
       activity,
@@ -362,7 +359,7 @@ export default class ResearchPilot extends Pilot {
     const { token } = await this.user()
     const peer = await this.user('peer')
     const mod = await this.user('moderator', true)
-    const source = await this.contribute(token, root, {}, match)
+    const source = await this.contribute(token, null, {}, match)
     const descriptions = Array.from({ length: 9 }, (_, i) => 'Reproduction ' + i)
     for (const summary of descriptions) {
       await this.contribute(

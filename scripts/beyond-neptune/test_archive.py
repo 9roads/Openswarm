@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 import zipfile
 
 import archive
@@ -55,6 +56,26 @@ class ArchiveTests(unittest.TestCase):
                 archive.read_products(self.directory, [self.name], True, "a")
         self.assertFalse(self.path.exists())
         self.assertGreater(int((self.directory / ".bytes-a").read_text()), 0)
+
+    def test_failed_cutout_identifies_the_product_without_replaying_or_echoing_the_response(self):
+        import io
+        body = io.BytesIO(b"private provider response")
+        unavailable = HTTPError("https://unused.invalid/?private", 500, "private reason", {}, body)
+        name = "392753-science"
+        for error, detail in [(unavailable, "HTTP 500"), (URLError("private reason"), "unreachable"),
+                              (URLError(TimeoutError("private reason")), "timed out")]:
+            with self.subTest(detail=detail), patch("urllib.request.OpenerDirector.open", side_effect=error) as send:
+                with self.assertRaises(OSError) as failure:
+                    archive.read_products(self.directory, [name], True, "cold")
+                message = str(failure.exception)
+                self.assertIn(name, message)
+                self.assertIn("datalab.noirlab.edu", message)
+                self.assertIn(detail, message)
+                self.assertNotIn("private", message)
+                send.assert_called_once()
+                self.assertEqual((self.directory / ".bytes-cold").read_text(), "0")
+                self.assertFalse((self.directory / archive.PRODUCTS[name][1]["sha256"]).exists())
+        self.assertTrue(body.closed)
 
     @unittest.skipUnless(os.environ.get("BEYOND_LIVE") == "1", "needs public archives")
     def test_public_recovery(self):

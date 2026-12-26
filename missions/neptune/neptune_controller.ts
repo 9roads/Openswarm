@@ -44,8 +44,8 @@ export default class NeptuneController {
           )
         }
 
-        const { slug, seed, nextSeq } = mission
-        if (view === 'checks') return { slug, seed, cursor: String(nextSeq) }
+        const { slug, nextSeq } = mission
+        if (view === 'checks') return { slug, cursor: String(nextSeq) }
         if (view === 'survey' || view === 'results') {
           const progress = await service.progress.read(slug)
           const results = NeptuneResultTransformer.transform({
@@ -74,7 +74,6 @@ export default class NeptuneController {
               db
                 .from('contributions')
                 .where({ mission: slug, visible: true })
-                .whereNot('kind', 'seed')
                 .select('oid')
                 .limit(limit + 1)
                 .as('records')
@@ -85,7 +84,6 @@ export default class NeptuneController {
             .from('assessed_contributions as c')
             .leftJoin('owners as o', 'o.id', 'c.owner')
             .where({ 'c.mission': slug, 'c.visible': true })
-            .whereNot('c.kind', 'seed')
             .select(
               'c.oid',
               'c.kind',

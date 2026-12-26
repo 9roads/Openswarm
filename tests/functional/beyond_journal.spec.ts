@@ -8,7 +8,6 @@ import BeyondPilot, {
   pattern,
   repeat,
   survey,
-  seed,
   track,
 } from '#tests/helpers/beyond'
 
@@ -290,7 +289,7 @@ test.group('Beyond Neptune journal', (group) => {
     const { token } = await f.user()
     const empty = await f.page()
     assert.equal(empty.overview, '')
-    await f.start(token, seed, 'planet-nine')
+    await f.start(token, null, 'planet-nine')
     const active = await f.page()
     assert.equal(active.overview, 'The search for Planet Nine is still open.')
     const peer = await f.user('peer')

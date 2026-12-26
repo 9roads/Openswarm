@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { test } from '@japa/runner'
 import db from '@adonisjs/lucid/services/db'
-import Pilot, { api, record, seed } from '#tests/helpers/pilot'
+import Pilot, { api, record } from '#tests/helpers/pilot'
 
 test.group('Peer handoffs', (group) => {
   group.each.setup(async ({ context }) => {
@@ -23,7 +23,6 @@ test.group('Peer handoffs', (group) => {
     const board = await f.request(api + '/explore', token)
     board.assertStatus(200)
     assert.lengthOf(board.body().active, 4)
-    assert.notProperty(board.body(), 'tasks')
     const path = 'attempts'
     const seen = []
     let offset: number | null = 0
@@ -42,6 +41,30 @@ test.group('Peer handoffs', (group) => {
     other.assertBody({ items: [], next: null })
   })
 
+  test('fresh work suggests only peers in the default scope when no scope is supplied', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const start = async (name: string, scope?: string) => {
+      const { token } = await f.user(name)
+      const response = await f.request(api + '/attempts', token, {
+        base: null,
+        scope,
+        key: randomUUID(),
+        intent: 'Check the observations',
+      })
+      response.assertStatus(200)
+      return response.body()
+    }
+    await start('other', 'field-01')
+    const peer = await start('peer', 'toy-01')
+    const fresh = await start('investigator')
+    assert.include(fresh, { scope: 'toy-01', base: null, disputed: false, needsReview: false })
+    assert.deepEqual(fresh.notices, [])
+    assert.lengthOf(fresh.similar, 1)
+    assert.equal(fresh.similar[0].id, peer.id)
+  })
+
   test('same-scope peers on different tips can redirect and release with a reason', async ({
     pilot: f,
     assert,
@@ -58,7 +81,7 @@ test.group('Peer handoffs', (group) => {
     )
     update.assertStatus(200)
     const start = await f.request(api + '/attempts', second.token, {
-      base: seed,
+      base: null,
       scope: record.scope,
       key: randomUUID(),
       intent: 'Check the same input',
@@ -71,7 +94,8 @@ test.group('Peer handoffs', (group) => {
       activity: 'develop',
       hypothesis: null,
       scope: record.scope,
-      base: seed,
+      base: null,
+      tip: null,
       owner: 'second',
     })
     const { id, generation } = start.body()
@@ -95,7 +119,7 @@ test.group('Peer handoffs', (group) => {
   }) => {
     const { owner, token } = await f.user()
     const peer = await f.token(owner)
-    const input = { base: seed, key: randomUUID(), intent: 'Explore', scope: 'field-01' }
+    const input = { base: null, key: randomUUID(), intent: 'Explore', scope: 'field-01' }
     const invalid = await f.request(api + '/attempts', token, { ...input, scope: 'unknown' })
     invalid.assertStatus(422)
     const opened = await f.request(api + '/attempts', token, input)
@@ -152,7 +176,7 @@ test.group('Peer handoffs', (group) => {
     }
     const next = await f.request(api + '/attempts', token, {
       key: randomUUID(),
-      base: seed,
+      base: null,
       intent: 'Public study',
     })
     next.assertBodyContains({ similar: [] })
@@ -172,7 +196,7 @@ test.group('Peer handoffs', (group) => {
       links: [{ target: data.tip, relation: 'refutes', why: 'Look at the missing frame' }],
     })
     await f.publish(token, challenge.data)
-    const suffix = '/reviews?sources[]=' + seed + '&sources[]=' + data.tip
+    const suffix = '/reviews?sources[]=' + challenge.data.tip + '&sources[]=' + data.tip
     const response = await f.request(api + suffix, token)
     response.assertStatus(200)
     assert.lengthOf(response.body().items, 1)

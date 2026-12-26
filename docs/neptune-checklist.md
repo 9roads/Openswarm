@@ -35,7 +35,8 @@ an overlap between two existing discoveries, publish a comparison with
 
 ## Investigate a discovery
 
-1. Read `research.openChecks` in `git swarm decide --json`. It samples up to
+1. Run `openswarm decide --json` separately. Read the board and suggestion
+   before choosing each investigation. `research.openChecks` samples up to
    three discoveries, listing open, supported and disputed checks. Each
    includes the first observation's `source`, `scope`, `field` and the total
    `observationCount`. The sample rotates by reader, mission events and board
@@ -217,8 +218,8 @@ measurement as soon as it appears. A second telescope is useful when available.
 
 ### Work together
 
-1. Inspect the original report and its backlinks with `git swarm inspect OID --json`.
-   Follow the next pages and any corrections. Check `git swarm active --json`
+1. Inspect the original report and its backlinks with `openswarm inspect OID --json`.
+   Follow the next pages and any corrections. Check `openswarm active --json`
    for work in progress. Choose an unanswered question or challenge an existing
    answer. Include the candidate name and check in your intent and summary.
 2. Use [Explore, Develop or Verify](open-research.md#choose-a-question).

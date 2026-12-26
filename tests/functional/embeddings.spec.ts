@@ -153,9 +153,11 @@ test.group('Hybrid search', (group) => {
     assert,
   }) => {
     const { token } = await f.user()
-    const { data } = await f.grant(token)
+    const parent = await f.grant(token, { complete: true })
+    await f.publish(token, parent.data)
+    const { data } = await f.grant(token, { attempt: await f.attempt(token, parent.data.tip) })
     await f.publish(token, data)
-    assert.equal(await embeddings.reconcile(f), 1)
+    assert.equal(await embeddings.reconcile(f), 2)
     const restore = async () => {
       const repair = await ace.create(SwarmRestore, ['tracklets', '--apply'])
       await repair.exec()
@@ -170,7 +172,7 @@ test.group('Hybrid search', (group) => {
     assert.equal(await embeddings.reconcile(f), 1)
     await restore()
     assert.equal(await embeddings.reconcile(f), 1)
-    assert.include(embeddings.requests[2][0], record.summary)
+    assert.include(embeddings.requests.at(-1)![0], record.summary)
   }).setup(() => {
     ace.ui.switchMode('raw')
     return () => ace.ui.switchMode('normal')

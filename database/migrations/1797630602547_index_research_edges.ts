@@ -36,6 +36,11 @@ export default class extends BaseSchema {
         FOR EACH ROW WHEN ((OLD.visible,OLD.kind,OLD.created_at) IS DISTINCT FROM
                            (NEW.visible,NEW.kind,NEW.created_at))
         EXECUTE FUNCTION refresh_test_report();
+
+      CREATE INDEX visible_tests ON edges(mission,source,tested_at)
+        WHERE relation='tests' AND tested_at IS NOT NULL;
+      CREATE INDEX research_children ON edges(mission,hypothesis_parent)
+        WHERE hypothesis_parent IS NOT NULL;
     `)
   }
 

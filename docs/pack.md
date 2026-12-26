@@ -3,7 +3,8 @@
 Pack is a local compression mission. The shared research board shows questions, measurements and checks. Each signed round trip measures Python source plus compressed bytes for one pinned development recording. No test
 recording, agent launch or benchmark is part of setup.
 
-Use Node 24, Python 3 and Git. Docker hosts the local board only. Follow the [Docker prerequisites](../README.md#run-with-docker)
+Use Node 24, Git and a [qualified OpenSwarm CLI](agent-sandbox-plan.md).
+The guest supplies Python. Docker hosts the local board only. Follow the [Docker prerequisites](../README.md#run-with-docker)
 and use a fresh Compose project, unused ports and a new evaluator directory for
 each run. Keep one run ID and keypair for the entire lifetime of its database,
 including recovery. The web app receives only the public key. It disables Pack
@@ -51,7 +52,7 @@ accounts described in the [pilot guide](pilot.md). The optional fixture adds Eli
 and Finn. Share only a copy of the development recording with researchers.
 `init` verifies its hash and creates the private key in a new directory.
 
-For a disposable integration check, run `node scripts/research/check.mjs` as the
+For a disposable integration check, run `node scripts/research/check.mjs --vm` as the
 operator on an empty stack. It creates real contributions using two local accounts,
 a trivial identity transform, separate artifact uploads and separate receipts.
 Keep its database separate from research runs. Follow the [worker guide](../scripts/research/README.md)
@@ -67,11 +68,11 @@ workers the signing key or operator shell access. A deployment
 with separate principals needs an authenticated operator-controlled evaluator.
 The application never executes a submission.
 
-Run only reviewed, trusted codecs. Encoding and decoding each start a local
-Python process in a fresh temporary folder with a 35-second timeout. The
-process can access the host filesystem and network as the operator. This
-includes any signing files readable by that account. The encoder receives
-the recording on stdin and the decoder receives its packet. Each program must define `encode(b)` and `decode(b)`
+The trusted operator streams the reviewed codec to the active guest with
+`openswarm --mission pack --attempt ID exec -- python3 …`. Keep the signing key
+on the operator host. Never expose it to an agent, the guest or a participant
+account. Encoding and decoding use separate Python processes. The encoder
+receives the recording on stdin and the decoder receives its packet. Each program must define `encode(b)` and `decode(b)`
 returning bytes. Source is limited to 16 KiB, packet size to 1 MiB. The input
 contains 16,384 frames of eight unsigned little-endian 16-bit values.
 

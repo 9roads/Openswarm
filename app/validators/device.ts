@@ -1,4 +1,5 @@
 import vine from '@vinejs/vine'
+
 const challenge = vine.string().regex(/^[a-f0-9]{64}$/)
 export const loginPageValidator = vine.create({ challenge: challenge.clone().optional() })
 export const loginValidator = vine.create({

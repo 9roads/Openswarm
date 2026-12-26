@@ -1,19 +1,12 @@
 // Disposable integration check. No agent, optimization, or unseen measurement.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
+import { Participant, Participants } from './cli_fixture.mjs'
 
-const {
-  COMPOSE_PROJECT_NAME,
-  PACK_EVALUATOR,
-  PACK_RUN_ID,
-  PACK_SIGNING_FILE,
-  PACK_DATA_FILE,
-  PATH,
-} = process.env
+assert.deepEqual(process.argv.slice(2), ['--vm'], 'Pack trials require a native VM')
+const { COMPOSE_PROJECT_NAME, PACK_EVALUATOR, PACK_RUN_ID, PACK_SIGNING_FILE, PACK_DATA_FILE } =
+  process.env
 assert.match(
   COMPOSE_PROJECT_NAME ?? '',
   /^openswarm-check-[a-z0-9-]+$/,
@@ -25,105 +18,97 @@ const compose = (...args) =>
 const port = compose('port', 'app', '3333')
 assert.match(port, /^127\.0\.0\.1:[0-9]+$/)
 const api = 'http://' + port
-const scratch = mkdtempSync(join(tmpdir(), 'pack-check-'))
-const work = join(homedir(), '.codex', 'worktrees', 'research-' + randomUUID())
-const cli = resolve(import.meta.dirname, '../../build/cli/git_swarm.js')
+const check = new Participants(api, 'pack-check-')
 const lab = join(import.meta.dirname, 'lab.mjs')
 
-function client(reader) {
-  const token = compose('exec', '-T', 'app', 'node', 'ace', 'swarm:token', reader)
-  if (!token.startsWith('oat_')) throw new Error('Missing local token')
-  const env = {
-    PATH,
-    HOME: homedir(),
-    SWARM_API: api,
-    LAB_READER: reader,
-    SWARM_TOKEN: token,
-    PACK_EVALUATOR,
-    PACK_RUN_ID,
-    PACK_SIGNING_FILE,
-    PACK_DATA_FILE,
+class Worker extends Participant {
+  constructor(name) {
+    super(check, name, compose('exec', '-T', 'app', 'node', 'ace', 'swarm:token', name), 'pack')
+    this.join()
   }
-  function call(script, cwd, ...args) {
-    const child = spawnSync(process.execPath, [script, ...args], {
-      cwd,
-      env,
+
+  run(...args) {
+    if (['start', 'resume', '--attempt'].includes(args[0])) check.select(this)
+    const child = spawnSync(process.execPath, [lab, ...args], {
+      cwd: this.home,
+      env: {
+        ...this.env,
+        LAB_READER: this.name,
+        PACK_EVALUATOR,
+        PACK_RUN_ID,
+        PACK_SIGNING_FILE,
+        PACK_DATA_FILE,
+      },
       encoding: 'utf8',
-      timeout: 240000,
+      timeout: 600000,
     })
     if (child.status !== 0)
-      throw new Error(reader + ' ' + args[0] + ': ' + child.stderr.slice(-500))
+      throw new Error(this.name + ' ' + args[0] + ' failed. ' + child.stderr.slice(-500))
     return JSON.parse(child.stdout)
   }
-  const repo = call(cli, scratch, 'join', 'pack', '--dir', reader, '--json')
-  return {
-    ...repo,
-    run: (...args) => call(lab, repo.path, ...args),
-    at: (attempt, ...args) => call(lab, attempt.path, ...args),
-    board: async () => {
-      const response = await fetch(api + '/api/v1/missions/pack/explore', {
-        headers: { authorization: 'Bearer ' + token },
-        redirect: 'error',
-        signal: AbortSignal.timeout(10000),
-      })
-      assert.ok(response.ok)
-      return response.json()
-    },
+
+  trial(attempt, ...args) {
+    return this.run('--attempt', attempt.id, ...args)
   }
 }
 
-async function checkResearch(alice, bob) {
+function checkResearch(alice) {
   const board = alice.run('decide')
   assert.equal(board.policy, 'research')
-  assert.equal(board.tasks, undefined)
   if (!board.items.length) assert.equal(board.research.exploration.probability, 1)
   if (!board.items.length) assert.equal(board.suggestion, 'explore')
   const proposal = alice.run(
     'start',
-    alice.seed,
+    'fresh',
     '--key',
     board.key,
     '--activity',
     'explore',
-    '--dir',
-    join(work, 'idea'),
     '--intent',
     'Check the identity transform as a control'
   )
   assert.deepEqual(proposal.decision, board.decision)
   assert.equal(proposal.activity, 'explore')
-  const idea = alice.at(
+  assert.equal(proposal.base, null)
+  const idea = alice.trial(
     proposal,
     'note',
     'Can the raw recording pass unchanged?',
-    '--uses',
-    alice.seed,
-    '--why',
-    'Start from the supplied format',
     '--difference',
     'Transmit all samples verbatim',
     '--test',
     'Restore the raw bytes exactly',
     '--complete'
   )
+  const next = alice.run('decide')
+  assert.ok(next.suggestion && next.items.some((item) => item.oid === idea.oid))
   const experiment = alice.run(
     'start',
     idea.oid,
     '--key',
-    alice.run('decide').key,
+    next.key,
     '--activity',
     'develop',
-    '--dir',
-    join(work, 'test'),
     '--intent',
     'Measure the control'
   )
   assert.equal(experiment.branch, idea.oid)
+  const bob = new Worker('bob')
   const review = bob.run('decide')
   assert.ok(review.research.exploration.sample >= 1)
-  const source = join(scratch, 'control.py')
-  writeFileSync(source, 'def encode(b): return b\ndef decode(b): return b\n')
-  const result = alice.at(
+  const source = 'scratch/control.py'
+  const code = `import os
+def encode(data):
+    assert os.geteuid() == 1000
+    assert os.path.samefile(os.getcwd(), os.environ["HOME"])
+    assert "PACK_SIGNING_FILE" not in os.environ and "PACK_DATA_FILE" not in os.environ
+    assert "SWARM_TOKEN" not in os.environ
+    open("scratch", "x").close()
+    return data
+decode = encode
+`
+  alice.write(experiment, source, code)
+  const result = alice.trial(
     experiment,
     'post',
     source,
@@ -134,7 +119,7 @@ async function checkResearch(alice, bob) {
     'Check the identity prediction',
     '--complete'
   )
-  assert.equal(result.measured, 262144 + readFileSync(source).length)
+  assert.equal(result.measured, 262144 + Buffer.byteLength(code))
   assert.equal(bob.run('inspect', idea.oid).research.tests, 1)
   const updated = bob.run('decide', '--key', review.key)
   assert.deepEqual(updated.decision, review.decision)
@@ -146,15 +131,13 @@ async function checkResearch(alice, bob) {
     updated.key,
     '--activity',
     'verify',
-    '--dir',
-    join(work, 'verify'),
     '--intent',
     'Check a separately fetched codec'
   )
-  const copy = join(scratch, 'copy.txt')
-  bob.at(peer, 'fetch', result.oid, copy)
-  assert.deepEqual(readFileSync(copy), readFileSync(source))
-  bob.at(
+  const copy = 'scratch/copy.txt'
+  bob.trial(peer, 'fetch', result.oid, copy)
+  assert.equal(bob.read(peer, copy).text, code)
+  bob.trial(
     peer,
     'verify',
     result.oid,
@@ -175,9 +158,8 @@ async function checkResearch(alice, bob) {
 }
 
 try {
-  mkdirSync(work, { recursive: true, mode: 0o700 })
-  await checkResearch(client('alice'), client('bob'))
+  check.install()
+  checkResearch(new Worker('alice'))
 } finally {
-  rmSync(scratch, { recursive: true, force: true })
-  rmSync(work, { recursive: true, force: true })
+  check.close()
 }

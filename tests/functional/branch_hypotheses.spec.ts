@@ -2,7 +2,7 @@ import { test } from '@japa/runner'
 import ace from '@adonisjs/core/services/ace'
 import db from '@adonisjs/lucid/services/db'
 import SwarmRestore from '../../commands/swarm_restore.js'
-import ResearchPilot, { api, root, mission } from '#tests/helpers/research'
+import ResearchPilot, { api, mission } from '#tests/helpers/research'
 
 test.group('Branch hypotheses', (group) => {
   group.each.setup(async ({ context }) => {
@@ -35,7 +35,6 @@ test.group('Branch hypotheses', (group) => {
     assert.equal(inherited.hypothesis, original.summary)
     const attempt = await f.start(token, result)
     assert.include(attempt, { branch: fork, hypothesis: text })
-    assert.notProperty(attempt, 'direction')
     const other = await f.start(peer.token, result)
     assert.equal(other.similar[0].hypothesis, text)
     const search = await f.request(api + '/search?q=stacked', token)
@@ -64,11 +63,10 @@ test.group('Branch hypotheses', (group) => {
   }) => {
     const { token } = await f.user()
     const text = 'Check ' + '\u0001'.repeat(474)
-    const question = await f.contribute(token, root, {
+    const question = await f.contribute(token, null, {
       kind: 'hypothesis',
       summary: text,
       metadata: { difference: 'Slow objects', test: 'Change the filter' },
-      links: [{ target: root, relation: 'builds_on', why: 'Analyze seed frames.' }],
     })
     const child = await f.contribute(token, question, { summary: 'A slow track.' })
     const started = await f.start(token, child)

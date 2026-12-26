@@ -35,7 +35,7 @@ export class ArtifactUsageSchema extends BaseModel {
 }
 
 export class ArtifactSchema extends BaseModel {
-  static $columns = ['createdAt', 'error', 'generation', 'id', 'mediaType', 'mission', 'objectKey', 'owner', 'retryAt', 'sha256', 'size', 'staging', 'stagingGeneration', 'state', 'uploadUntil'] as const
+  static $columns = ['createdAt', 'error', 'generation', 'id', 'mediaType', 'mission', 'objectKey', 'owner', 'requestKey', 'retryAt', 'sha256', 'size', 'staging', 'stagingGeneration', 'state', 'uploadSession', 'uploadUntil'] as const
   $columns = ArtifactSchema.$columns
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
@@ -53,6 +53,8 @@ export class ArtifactSchema extends BaseModel {
   declare objectKey: string
   @column()
   declare owner: number
+  @column()
+  declare requestKey: string | null
   @column.dateTime()
   declare retryAt: DateTime
   @column({ columnName: 'sha256' })
@@ -65,19 +67,21 @@ export class ArtifactSchema extends BaseModel {
   declare stagingGeneration: string | null
   @column()
   declare state: string
+  @column()
+  declare uploadSession: string | null
   @column.dateTime()
   declare uploadUntil: DateTime | null
 }
 
 export class AttemptSchema extends BaseModel {
-  static $columns = ['activity', 'agent', 'base', 'createdAt', 'decision', 'expiresAt', 'generation', 'id', 'intent', 'mission', 'outcome', 'owner', 'progress', 'requestKey', 'scope', 'slot', 'task', 'tip'] as const
+  static $columns = ['activity', 'agent', 'base', 'createdAt', 'decision', 'expiresAt', 'generation', 'id', 'intent', 'mission', 'outcome', 'owner', 'progress', 'requestKey', 'scope', 'tip'] as const
   $columns = AttemptSchema.$columns
   @column()
-  declare activity: string | null
+  declare activity: string
   @column()
   declare agent: string
   @column()
-  declare base: string
+  declare base: string | null
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
   @column()
@@ -103,11 +107,7 @@ export class AttemptSchema extends BaseModel {
   @column()
   declare scope: string | null
   @column()
-  declare slot: number | null
-  @column()
-  declare task: string | null
-  @column()
-  declare tip: string
+  declare tip: string | null
 }
 
 export class AuthAccessTokenSchema extends BaseModel {
@@ -354,12 +354,10 @@ export class EdgeSchema extends BaseModel {
 }
 
 export class EditorBlockSchema extends BaseModel {
-  static $columns = ['body', 'category', 'drawing', 'edition', 'headline', 'kind', 'limitation', 'mission', 'position', 'previous', 'reason', 'scope', 'story', 'withdrawnAt'] as const
+  static $columns = ['body', 'drawing', 'edition', 'headline', 'kind', 'mission', 'position', 'story', 'withdrawnAt'] as const
   $columns = EditorBlockSchema.$columns
   @column()
   declare body: string
-  @column()
-  declare category: string | null
   @column()
   declare drawing: Record<string, unknown> | null
   @column()
@@ -368,18 +366,10 @@ export class EditorBlockSchema extends BaseModel {
   declare headline: string | null
   @column()
   declare kind: string
-  @column()
-  declare limitation: string | null
   @column({ isPrimary: true })
   declare mission: string
   @column()
   declare position: number
-  @column()
-  declare previous: string | null
-  @column()
-  declare reason: string | null
-  @column()
-  declare scope: string | null
   @column()
   declare story: string | null
   @column.dateTime()
@@ -387,7 +377,7 @@ export class EditorBlockSchema extends BaseModel {
 }
 
 export class EditorEditionSchema extends BaseModel {
-  static $columns = ['id', 'mission', 'publishedAt', 'revision', 'seed', 'task', 'through', 'version'] as const
+  static $columns = ['id', 'mission', 'publishedAt', 'revision', 'task', 'through', 'version'] as const
   $columns = EditorEditionSchema.$columns
   @column()
   declare id: string
@@ -397,8 +387,6 @@ export class EditorEditionSchema extends BaseModel {
   declare publishedAt: DateTime
   @column()
   declare revision: bigint | number
-  @column()
-  declare seed: string
   @column()
   declare task: string
   @column()
@@ -423,10 +411,10 @@ export class EditorInputSchema extends BaseModel {
 }
 
 export class EditorRunSchema extends BaseModel {
-  static $columns = ['agent', 'finishedAt', 'firstSeq', 'id', 'lastSeq', 'mission', 'model', 'outcome', 'promptVersion', 'seed', 'snapshot', 'startedAt', 'task', 'tokens', 'version'] as const
+  static $columns = ['agent', 'finishedAt', 'firstSeq', 'id', 'lastSeq', 'mission', 'outcome', 'promptVersion', 'snapshot', 'startedAt', 'task', 'version'] as const
   $columns = EditorRunSchema.$columns
   @column()
-  declare agent: string | null
+  declare agent: string
   @column.dateTime()
   declare finishedAt: DateTime | null
   @column()
@@ -438,21 +426,15 @@ export class EditorRunSchema extends BaseModel {
   @column({ isPrimary: true })
   declare mission: string
   @column()
-  declare model: string | null
-  @column()
   declare outcome: string
   @column()
   declare promptVersion: number
-  @column()
-  declare seed: string
   @column()
   declare snapshot: string | null
   @column.dateTime()
   declare startedAt: DateTime
   @column()
   declare task: string
-  @column()
-  declare tokens: number | null
   @column()
   declare version: number
 }
@@ -477,22 +459,18 @@ export class EditorSourceSchema extends BaseModel {
 }
 
 export class EditorStateSchema extends BaseModel {
-  static $columns = ['dueAt', 'expiresAt', 'failures', 'lease', 'mission', 'processed', 'seed', 'task', 'version'] as const
+  static $columns = ['dueAt', 'expiresAt', 'lease', 'mission', 'processed', 'task', 'version'] as const
   $columns = EditorStateSchema.$columns
   @column.dateTime()
   declare dueAt: DateTime
   @column.dateTime()
   declare expiresAt: DateTime | null
   @column()
-  declare failures: number
-  @column()
   declare lease: string | null
   @column({ isPrimary: true })
   declare mission: string
   @column()
   declare processed: bigint | number
-  @column()
-  declare seed: string
   @column()
   declare task: string
   @column()
@@ -532,49 +510,6 @@ export class EvaluationSchema extends BaseModel {
   declare parameters: Record<string, unknown>
   @column()
   declare superseded: string | null
-}
-
-export class FrontierInputSchema extends BaseModel {
-  static $columns = ['mission', 'revision', 'vectors'] as const
-  $columns = FrontierInputSchema.$columns
-  @column({ isPrimary: true })
-  declare mission: string
-  @column()
-  declare revision: bigint | number
-  @column()
-  declare vectors: boolean
-}
-
-export class FrontierItemSchema extends BaseModel {
-  static $columns = ['descendants', 'family', 'familySize', 'mission', 'oid', 'reuseOwners', 'score'] as const
-  $columns = FrontierItemSchema.$columns
-  @column()
-  declare descendants: number
-  @column()
-  declare family: number | null
-  @column()
-  declare familySize: number
-  @column({ isPrimary: true })
-  declare mission: string
-  @column()
-  declare oid: string
-  @column()
-  declare reuseOwners: number
-  @column()
-  declare score: number
-}
-
-export class FrontierSnapshotSchema extends BaseModel {
-  static $columns = ['generation', 'landscape', 'mission', 'policy'] as const
-  $columns = FrontierSnapshotSchema.$columns
-  @column()
-  declare generation: string
-  @column()
-  declare landscape: Record<string, unknown>
-  @column({ isPrimary: true })
-  declare mission: string
-  @column()
-  declare policy: string
 }
 
 export class GitConflictSchema extends BaseModel {
@@ -646,7 +581,7 @@ export class MissionSuspensionSchema extends BaseModel {
 }
 
 export class MissionSchema extends BaseModel {
-  static $columns = ['artifactBytes', 'auditAfter', 'auditFrom', 'auditSeen', 'dirty', 'editionRevision', 'enabled', 'nextSeq', 'repo', 'seed', 'slug', 'version'] as const
+  static $columns = ['artifactBytes', 'auditAfter', 'auditFrom', 'auditSeen', 'dirty', 'editionRevision', 'enabled', 'nextSeq', 'repo', 'slug', 'version'] as const
   $columns = MissionSchema.$columns
   @column()
   declare artifactBytes: bigint | number
@@ -666,8 +601,6 @@ export class MissionSchema extends BaseModel {
   declare nextSeq: bigint | number
   @column()
   declare repo: string
-  @column()
-  declare seed: string
   @column({ isPrimary: true })
   declare slug: string
   @column()
@@ -724,7 +657,7 @@ export class NeptuneMatchSchema extends BaseModel {
 }
 
 export class OwnerSchema extends BaseModel {
-  static $columns = ['handle', 'id', 'moderator', 'suspended', 'verifiedAt'] as const
+  static $columns = ['handle', 'id', 'moderator', 'suspended', 'verifiedAt', 'workspaceId'] as const
   $columns = OwnerSchema.$columns
   @column()
   declare handle: string
@@ -736,6 +669,8 @@ export class OwnerSchema extends BaseModel {
   declare suspended: boolean
   @column.dateTime()
   declare verifiedAt: DateTime | null
+  @column()
+  declare workspaceId: string
 }
 
 export class PackReceiptSchema extends BaseModel {
@@ -788,7 +723,7 @@ export class PublicationSchema extends BaseModel {
   @column()
   declare attempt: string
   @column()
-  declare base: string
+  declare base: string | null
   @column()
   declare bytes: number | null
   @column.dateTime({ autoCreate: true })
@@ -848,7 +783,7 @@ export class ResearchTransferSchema extends BaseModel {
   @column()
   declare attempt: string
   @column()
-  declare base: string
+  declare base: string | null
   @column.dateTime()
   declare completedAt: DateTime | null
   @column.dateTime({ autoCreate: true })
@@ -887,7 +822,7 @@ export class ScreeningSchema extends BaseModel {
   @column()
   declare attempt: string
   @column()
-  declare base: string
+  declare base: string | null
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
   @column.dateTime()
@@ -922,63 +857,6 @@ export class ScreeningSchema extends BaseModel {
   declare snapshot: Record<string, unknown> | null
   @column()
   declare state: string
-}
-
-export class TaskInputSchema extends BaseModel {
-  static $columns = ['mission', 'oid', 'task'] as const
-  $columns = TaskInputSchema.$columns
-  @column({ isPrimary: true })
-  declare mission: string
-  @column()
-  declare oid: string
-  @column()
-  declare task: string
-}
-
-export class TaskSlotSchema extends BaseModel {
-  static $columns = ['attempt', 'completedBy', 'expiresAt', 'generation', 'mission', 'ordinal', 'task'] as const
-  $columns = TaskSlotSchema.$columns
-  @column()
-  declare attempt: string | null
-  @column()
-  declare completedBy: number | null
-  @column.dateTime()
-  declare expiresAt: DateTime | null
-  @column()
-  declare generation: number
-  @column({ isPrimary: true })
-  declare mission: string
-  @column()
-  declare ordinal: number
-  @column()
-  declare task: string
-}
-
-export class TaskSchema extends BaseModel {
-  static $columns = ['createdAt', 'dedupe', 'goal', 'id', 'mission', 'origin', 'output', 'owner', 'rule', 'scope', 'status'] as const
-  $columns = TaskSchema.$columns
-  @column.dateTime({ autoCreate: true })
-  declare createdAt: DateTime
-  @column()
-  declare dedupe: string
-  @column()
-  declare goal: string
-  @column()
-  declare id: string
-  @column({ isPrimary: true })
-  declare mission: string
-  @column()
-  declare origin: string
-  @column()
-  declare output: string
-  @column()
-  declare owner: number | null
-  @column()
-  declare rule: string
-  @column()
-  declare scope: string
-  @column()
-  declare status: string
 }
 
 export class TrackSchema extends BaseModel {

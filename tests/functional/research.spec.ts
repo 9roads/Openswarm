@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { test } from '@japa/runner'
 import db from '@adonisjs/lucid/services/db'
-import { api as tracklets, record as legacyRecord, seed } from '#tests/helpers/pilot'
+import { api as tracklets, record as trackletsRecord } from '#tests/helpers/pilot'
 import ResearchPilot, {
   api,
-  root,
   record,
   match,
   mission,
@@ -19,31 +18,34 @@ test.group('Open research', (group) => {
     return context.research.setup()
   })
 
-  test('an empty board offers exploration, hides task surfaces and keeps its cursor on repeated reads', async ({
+  test('Neptune allows guest research', async ({ research: f }) => {
+    const { token } = await f.user()
+    const response = await f.request(api, token)
+    response.assertStatus(200)
+    response.assertBodyContains({ guest: { workspace: true, exec: true, run: true } })
+  })
+
+  test('Neptune identifies the LFS transfer origin and bucket', async ({ research: f }) => {
+    const { token } = await f.user()
+    const response = await f.request(api, token)
+    response.assertStatus(200)
+    response.assertBodyContains({
+      storage: { origin: new URL(swarm.emulatorPublic).origin, bucket: swarm.bucket },
+    })
+  })
+
+  test('an empty board offers exploration and keeps its cursor on repeated reads', async ({
     research: f,
     assert,
   }) => {
     const { token } = await f.user()
     const board = await f.board(token)
     assert.equal(board.policy, 'research')
-    assert.notProperty(board, 'tasks')
     assert.equal(board.research.exploration.probability, 1)
     assert.isNull(board.research.progress.confirmed)
     assert.lengthOf(board.research.objectives, 3)
     assert.deepEqual(board, await f.board(token))
   })
-
-  test('research missions disable {operation}')
-    .with([
-      { operation: 'the task list', path: 'tasks', body: undefined },
-      { operation: 'task creation', path: 'tasks', body: {} },
-      { operation: 'task claims', path: 'tasks/' + randomUUID() + '/claims', body: {} },
-    ])
-    .run(async ({ research: f }, { path, body }) => {
-      const { token } = await f.user()
-      const response = await f.request(api + '/' + path, token, body)
-      response.assertStatus(404)
-    })
 
   test('a new question can branch from a finding while several people use that same base', async ({
     research: f,
@@ -87,7 +89,6 @@ test.group('Open research', (group) => {
     assert.isTrue(inspected.disputed)
     assert.equal(inspected.research.checks, 0)
     assert.isTrue(inspected.backlinks.some((l: { oid: string }) => l.oid === dispute))
-    assert.isEmpty(await db.from('tasks').where({ mission }))
   })
 
   test('a note or ordinary citation leaves the hypothesis open until an explicit test and a restriction reopens it', async ({
@@ -138,7 +139,7 @@ test.group('Open research', (group) => {
     const question = await f.propose(token)
     await f.start(token, question, 'verify')
     await f.start(token, question, 'explore')
-    await f.start(token, root)
+    await f.start(token, null)
     assert.include(await f.exploration(token), {
       sample: 0,
       branches: 0,
@@ -189,7 +190,7 @@ test.group('Open research', (group) => {
     assert,
   }) => {
     const { token } = await f.user()
-    const parent = await f.propose(token, root, 'develop')
+    const parent = await f.propose(token, null, 'develop')
     const unanchored = await f.exploration(token)
     assert.equal(unanchored.sample, 0)
     await f.start(token, parent)
@@ -624,7 +625,6 @@ test.group('Open research', (group) => {
     const latest = changes.body().events.at(-1).latest
     assert.deepEqual(latest.decision, decision)
     assert.equal(latest.branch, h)
-    assert.notProperty(latest, 'task')
   })
 
   test('progress requires a peer check of trusted observations and deduplicates classifications and alternate tracks', async ({
@@ -642,7 +642,7 @@ test.group('Open research', (group) => {
       confirmed: true,
       metric: { name: 'precision', conditions: ['field-a', true, null] },
     }
-    const note = await f.contribute(author.token, root, { metadata })
+    const note = await f.contribute(author.token, null, { metadata })
     assert.deepInclude(await f.detail(peer.token, note), { metadata })
     assert.include(await progress(), { confirmed: null })
     const source = await f.contribute(author.token, note, {}, match)
@@ -670,10 +670,10 @@ test.group('Open research', (group) => {
         },
       ],
     })
-    await f.contribute(author.token, root, {}, otherTrack)
+    await f.contribute(author.token, null, {}, otherTrack)
     await f.contribute(
       author.token,
-      root,
+      null,
       {},
       { ...otherTrack, measurements: otherTrack.measurements.map((p) => ({ ...p, sigma: 0.2 })) }
     )
@@ -703,7 +703,7 @@ test.group('Open research', (group) => {
     ])
     .run(async ({ research: f, assert }, { metadata }) => {
       const { token } = await f.user()
-      const { input } = await f.reservation(token, root, { metadata })
+      const { input } = await f.reservation(token, null, { metadata })
       const rejected = await f.request(api + '/transfers', token, input)
       rejected.assertStatus(422)
       assert.equal(rejected.body().errors[0].rule, 'invalidMetadata')
@@ -728,8 +728,8 @@ test.group('Open research', (group) => {
         reason: 'an inappropriate testing claim',
         change: {
           links: [
-            { target: root, relation: 'builds_on', why: 'Closest work.' },
-            { target: root, relation: 'tests', why: 'No result yet.' },
+            { target: 'e'.repeat(40), relation: 'builds_on', why: 'Closest work.' },
+            { target: 'e'.repeat(40), relation: 'tests', why: 'No result yet.' },
           ],
         },
         rule: 'invalidLinks',
@@ -737,11 +737,12 @@ test.group('Open research', (group) => {
     ])
     .run(async ({ research: f, assert }, { change, rule }) => {
       const { token } = await f.user()
-      const { input } = await f.reservation(token, root, {})
+      const source = await f.contribute(token)
+      const { input } = await f.reservation(token, source, {})
       input.files['swarm.json'] = JSON.stringify({
         ...record,
         kind: 'hypothesis',
-        links: [{ target: root, relation: 'builds_on', why: 'Closest work.' }],
+        links: [{ target: source, relation: 'builds_on', why: 'Closest work.' }],
         metadata: { difference: 'Different filter', test: 'Compare sensitivities' },
         ...change,
       })
@@ -794,7 +795,7 @@ test.group('Open research', (group) => {
     ])
     .run(async ({ research: f, assert }, { observation, rule }) => {
       const { token } = await f.user()
-      const { input } = await f.reservation(token, root, {}, match)
+      const { input } = await f.reservation(token, null, {}, match)
       input.files['observation.json'] = JSON.stringify(observation)
       f.rebuildManifest(input)
       const response = await f.request(api + '/transfers', token, input)
@@ -809,7 +810,7 @@ test.group('Open research', (group) => {
     const { token } = await f.user()
     const peer = await f.user('peer')
     const other = await f.user('other')
-    const oid = await f.contribute(token, root, { summary: 'Orbital observation' }, match)
+    const oid = await f.contribute(token, null, { summary: 'Orbital observation' }, match)
     for (const author of [peer, peer, other]) {
       await f.contribute(
         author.token,
@@ -841,7 +842,7 @@ test.group('Open research', (group) => {
     const { token } = await f.user()
     const tip = await f.contribute(
       token,
-      root,
+      null,
       {},
       {
         ...match,
@@ -863,7 +864,7 @@ test.group('Open research', (group) => {
       const { token } = await f.user()
       const peer = await f.user('peer')
       const mod = await f.user('moderator', true)
-      const oid = await f.contribute(token, root, {}, match)
+      const oid = await f.contribute(token, null, {}, match)
       const check = await f.contribute(
         peer.token,
         oid,
@@ -895,7 +896,7 @@ test.group('Open research', (group) => {
     const author = await f.user()
     const first = await f.user('first')
     const second = await f.user('second')
-    const source = await f.contribute(author.token, root, {}, match)
+    const source = await f.contribute(author.token, null, {}, match)
     const verify = (token: string) =>
       f.contribute(
         token,
@@ -920,7 +921,7 @@ test.group('Open research', (group) => {
     const author = await f.user()
     const other = await f.user('other')
     const mod = await f.user('moderator', true)
-    const source = await f.contribute(author.token, root, {}, match)
+    const source = await f.contribute(author.token, null, {}, match)
     await f.repeatedMatches(source, 96)
     const report = await f.contribute(
       other.token,
@@ -931,7 +932,7 @@ test.group('Open research', (group) => {
       },
       match
     )
-    const fallback = await f.contribute(other.token, root, {}, match)
+    const fallback = await f.contribute(other.token, null, {}, match)
     const initial = await f.board(other.token)
     assert.equal(initial.research.progress.objects[0].verification, report)
     await f.moderate(mod.token, 'suspend', { handle: 'researcher' })
@@ -996,7 +997,7 @@ test.group('Open research', (group) => {
   }) => {
     const author = await f.user()
     const other = await f.user('other')
-    const source = await f.contribute(author.token, root, {}, match)
+    const source = await f.contribute(author.token, null, {}, match)
     const report = await f.contribute(
       other.token,
       source,
@@ -1038,15 +1039,14 @@ test.group('Open research', (group) => {
     const { token } = await f.user()
     const h = await f.grant(token, { complete: true })
     h.data.files['swarm.json'] = JSON.stringify({
-      ...legacyRecord,
+      ...trackletsRecord,
       kind: 'hypothesis',
       metadata: { difference: 'Model acceleration', test: 'Compare residuals' },
-      links: [{ target: seed, relation: 'builds_on', why: 'Use the seed field' }],
     })
     await f.publish(token, h.data)
     const { data } = await f.grant(token, { complete: true })
     data.files['swarm.json'] = JSON.stringify({
-      ...legacyRecord,
+      ...trackletsRecord,
       links: [{ target: h.data.tip, relation: 'tests', why: 'Check a research hypothesis.' }],
     })
     const response = await f.admit(data)
@@ -1061,7 +1061,7 @@ test.group('Open research', (group) => {
     const peer = await f.user('peer')
     const older = await f.contribute(token)
     const latest = await f.contribute(token)
-    await f.contribute(peer.token, root, {
+    await f.contribute(peer.token, null, {
       summary: 'Checked for sensor noise.',
       links: [{ target: older, relation: 'uses_data', why: 'Used the first frame.' }],
     })
@@ -1073,13 +1073,13 @@ test.group('Open research', (group) => {
     )
   })
 
-  test('the retired research activity is rejected', async ({ research: f }) => {
+  test('an unknown investigation activity is rejected', async ({ research: f }) => {
     const { token } = await f.user()
     const response = await f.request(api + '/attempts', token, {
-      base: root,
+      base: null,
       key: randomUUID(),
       intent: 'Test the slow tracks.',
-      activity: 'research',
+      activity: 'unknown',
     })
     response.assertStatus(422)
   })
@@ -1088,7 +1088,7 @@ test.group('Open research', (group) => {
     research: f,
   }) => {
     const { token } = await f.user()
-    const input = { base: root, key: randomUUID(), intent: 'Test the slow tracks.' }
+    const input = { base: null, key: randomUUID(), intent: 'Test the slow tracks.' }
     const started = await f.request(api + '/attempts', token, input)
     started.assertStatus(200)
     started.assertBodyContains({ activity: 'develop' })
@@ -1112,7 +1112,7 @@ test.group('Open research', (group) => {
       const { token } = await f.user()
       await f.expectStatus(
         f.request(api + '/attempts', token, {
-          base: root,
+          base: null,
           key: randomUUID(),
           intent: 'Look for alternatives',
           decision: { probability: 0.2, sample: 1, draw: 0.4, ...change },
@@ -1128,8 +1128,10 @@ test.group('Open research', (group) => {
     ])
     .run(async ({ research: f }, { field, value }) => {
       const { token } = await f.user()
+      const original = await f.grant(token, { complete: true })
+      await f.publish(token, original.data)
       const response = await f.request(tracklets + '/attempts', token, {
-        base: seed,
+        base: original.data.tip,
         key: randomUUID(),
         intent: 'Check an input',
         [field]: value,
@@ -1170,7 +1172,6 @@ test.group('Open research', (group) => {
     assert.isNull(work.branch)
     assert.isNull(work.hypothesis)
     assert.equal(work.activity, 'develop')
-    assert.notProperty(work, 'task')
     const events = await f.request(api + '/changes', token)
     const latest = events
       .body()
@@ -1178,7 +1179,6 @@ test.group('Open research', (group) => {
     assert.isNull(latest.branch)
     assert.isNull(latest.hypothesis)
     assert.equal(latest.activity, 'develop')
-    assert.notProperty(latest, 'task')
     const board = await f.board(token)
     assert.include(board.research.exploration, { branches: 1, sample: 2 })
   })
@@ -1212,7 +1212,7 @@ test.group('Open research', (group) => {
     })
     const second = await f.contribute(token)
     const disputed = await f.contribute(token)
-    await f.contribute(token, root, {
+    await f.contribute(token, null, {
       kind: 'dispute',
       links: [{ target: disputed, relation: 'refutes', why: 'Unstable control.' }],
     })
@@ -1239,8 +1239,16 @@ test.group('Open research', (group) => {
     )
     const data = await f.prepareResearch(
       token,
-      root,
-      { links: [{ target: root, relation: 'builds_on', why: 'Source of the frames.' }] },
+      null,
+      {
+        links: [
+          {
+            target: await f.contribute(token),
+            relation: 'builds_on',
+            why: 'Source of the frames.',
+          },
+        ],
+      },
       undefined,
       true,
       files
@@ -1271,11 +1279,10 @@ test.group('Open research', (group) => {
   }) => {
     const { token } = await f.user()
     const summary = '星'.repeat(480)
-    const question = await f.contribute(token, root, {
+    const question = await f.contribute(token, null, {
       kind: 'hypothesis',
       summary,
       metadata: { difference: 'Use stacking', test: 'Measure recovery' },
-      links: [{ target: root, relation: 'builds_on', why: 'Survey data' }],
     })
     const path = 'research/' + 'a'.repeat(228) + '.py'
     const run = await f.prepareResearch(

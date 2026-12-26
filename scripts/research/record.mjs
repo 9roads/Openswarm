@@ -77,8 +77,8 @@ export function publication(action, args) {
   if (links.length > 16 || new Set(values.uses).size !== values.uses.length) {
     throw new Error('Up to 16 unique links')
   }
-  if (action === 'note' && (!proposal || values.uses.length === 0)) {
-    throw new Error('Research notes require --difference, --test and --uses OID --why explanation')
+  if (action === 'note' && !proposal) {
+    throw new Error('Research notes require --difference and --test')
   }
   const tags = values.tag
   if (

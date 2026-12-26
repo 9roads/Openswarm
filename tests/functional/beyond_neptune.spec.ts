@@ -2,11 +2,12 @@ import type { Finding } from '#types/beyond_neptune'
 import type { OpenChecks } from '#types/discovery'
 import { test } from '@japa/runner'
 import participant from '#config/participant'
+import swarm from '#config/swarm'
 import { api as tracklets } from '#tests/helpers/pilot'
 import { randomUUID } from 'node:crypto'
 import BeyondPilot, {
   api,
-  seed,
+  instructions,
   sample,
   track,
   position,
@@ -35,10 +36,10 @@ test.group('Beyond Neptune research', (group) => {
     const account = await f.user()
     const joined = await f.request(api, account.token)
     joined.assertStatus(200)
-    joined.assertBodyContains({ slug: 'beyond-neptune', seed })
+    joined.assertBodyContains({ slug: 'beyond-neptune', instructions })
   })
 
-  test('the CLI sees sandbox availability when enabled is {enabled}')
+  test('the CLI sees the current launch and execution policy when enabled is {enabled}')
     .with([{ enabled: true }, { enabled: false }])
     .run(async ({ beyond: f, cleanup }, { enabled }) => {
       const previous = participant.enabled
@@ -49,15 +50,60 @@ test.group('Beyond Neptune research', (group) => {
       const account = await f.user()
       const response = await f.request(api, account.token)
       response.assertStatus(200)
-      response.assertBodyContains({ sandbox: enabled })
+      response.assertHeader('cache-control', 'private, no-store')
+      response.assertBodyContains({ guest: { workspace: enabled, exec: enabled, run: enabled } })
     })
 
-  test('Tracklets does not advertise the Beyond Neptune sandbox', async ({ beyond: f, assert }) => {
-    const account = await f.user()
-    const response = await f.request(tracklets, account.token)
+  test('a Beyond Neptune pause leaves {slug} guest Git available')
+    .with([
+      { slug: 'tracklets', path: tracklets },
+      { slug: 'mosaic', path: '/api/v1/missions/mosaic' },
+    ])
+    .run(async ({ beyond: f, cleanup }, { path }) => {
+      const previous = participant.enabled
+      cleanup(() => {
+        participant.enabled = previous
+      })
+      participant.enabled = false
+      const account = await f.user()
+      const response = await f.request(path, account.token)
+      response.assertStatus(200)
+      response.assertBodyContains({ guest: { workspace: true, exec: true, run: false } })
+    })
+
+  test('Tracklets has no artifact or LFS destination', async ({ beyond: f, assert }) => {
+    const { token } = await f.user()
+    const response = await f.request(tracklets, token)
     response.assertStatus(200)
-    assert.notProperty(response.body(), 'sandbox')
+    assert.notProperty(response.body(), 'storage')
   })
+
+  test('Mosaic advertises the public artifact destination', async ({ beyond: f }) => {
+    const { token } = await f.user()
+    const response = await f.request('/api/v1/missions/mosaic', token)
+    response.assertStatus(200)
+    response.assertBodyContains({
+      storage: { origin: new URL(swarm.emulatorPublic).origin, bucket: swarm.bucket },
+    })
+  })
+
+  test('Beyond Neptune advertises the public LFS destination for {service}')
+    .with([
+      { service: 'the emulator', emulator: 'http://gcs:4443', origin: 'http://127.0.0.1:53443' },
+      { service: 'Cloud Storage', emulator: undefined, origin: 'https://storage.googleapis.com' },
+    ])
+    .run(async ({ beyond: f, cleanup, assert }, { emulator, origin }) => {
+      const { token } = await f.user()
+      const previous = { emulator: swarm.emulator, emulatorPublic: swarm.emulatorPublic }
+      cleanup(() => {
+        Object.assign(swarm, previous)
+      })
+      swarm.emulator = emulator
+      swarm.emulatorPublic = 'http://127.0.0.1:53443'
+      const response = await f.request(api, token)
+      response.assertStatus(200)
+      assert.deepEqual(response.body().storage, { origin, bucket: swarm.bucket })
+    })
 
   test('the former public registration endpoint cannot issue a credential', async ({ client }) => {
     const response = await client
@@ -94,7 +140,7 @@ test.group('Beyond Neptune research', (group) => {
   test('starting an investigation requires an objective', async ({ beyond: f }) => {
     const author = await f.user()
     const invalid = await f.request(api + '/attempts', author.token, {
-      base: seed,
+      base: null,
       key: randomUUID(),
       intent: 'No scope',
     })
@@ -108,7 +154,7 @@ test.group('Beyond Neptune research', (group) => {
     const author = await f.user()
     const starts = await Promise.all(
       objectives.map(({ scope }, i) =>
-        f.start(author.token, seed, scope, i ? 'explore' : 'develop')
+        f.start(author.token, null, scope, i ? 'explore' : 'develop')
       )
     )
     assert.sameMembers(
@@ -166,7 +212,7 @@ test.group('Beyond Neptune research', (group) => {
     const board = await checklist(f)
     const finding = await board.finding(1)
     assert.include(await board.preview(), challenger)
-    const expire = await board.lease(seed, finding)
+    const expire = await board.lease(null, finding)
     assert.notInclude(await board.preview(), challenger)
     await expire()
     assert.include(await board.preview(), challenger)
@@ -235,7 +281,6 @@ test.group('Beyond Neptune research', (group) => {
     const proposal = await f.submit(token, {
       kind: 'hypothesis',
       metadata: { difference: 'Model the field edge.', test: 'Measure missing area.' },
-      links: [{ target: seed, relation: 'builds_on', why: 'Review the survey.' }],
     })
     const { ra, dec, frame, sigmaArcsec, publishedSource, ...visit } = position
     await f.submit(token, {

@@ -2,6 +2,7 @@ import vine from '@vinejs/vine'
 import type { Infer } from '@vinejs/vine/types'
 
 export const artifactValidator = vine.create({
+  key: vine.string().uuid(),
   sha256: vine.string().regex(/^[a-f0-9]{64}$/),
   size: vine
     .number({ strict: true })

@@ -40,7 +40,7 @@ test.group('Beyond Neptune measurement admission', (group) => {
     })
     const response = await f.admit(data)
     response.assertStatus(422)
-    response.assertBodyContains({ error: 'verify_exact_base' })
+    response.assertBodyContains({ error: 'verification_mismatch' })
   })
 
   test('a direct candidate cannot rely on {reason}')

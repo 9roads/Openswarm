@@ -1,14 +1,20 @@
 import { test } from '@japa/runner'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import db from '@adonisjs/lucid/services/db'
 import swarm from '#config/swarm'
 import ace from '@adonisjs/core/services/ace'
+import encryption from '@adonisjs/core/services/encryption'
 import SwarmRestore from '../../commands/swarm_restore.js'
 import Pilot, { api } from '#tests/helpers/pilot'
 import { digest } from '#lib/protocol'
-
-const path = '/api/v1/missions/mosaic/artifacts'
-const mediaType = 'application/octet-stream'
+import {
+  mediaType,
+  path,
+  pendingUpload,
+  reservedBytes,
+  useArtifactStorage,
+  verifiedReplay,
+} from '#tests/helpers/artifact_storage'
 
 test.group('Direct artifacts on the isolated GCS emulator', (group) => {
   group.each.setup(async ({ context }) => {
@@ -32,6 +38,368 @@ test.group('Direct artifacts on the isolated GCS emulator', (group) => {
     }
   })
 
+  test('a repeated reservation recovers the original upload session', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const bytes = randomBytes(64)
+    const file = { sha256: digest(bytes), size: bytes.length, mediaType }
+    const request = { ...file, key: randomUUID() }
+    const initial = await f.request(path, token, request)
+    initial.assertStatus(200)
+    const retry = await f.request(path, token, request)
+    retry.assertStatus(200)
+    retry.assertHeader('cache-control', 'no-store')
+    const { id, url } = retry.body()
+    assert.equal(id, initial.body().id)
+    assert.equal(url, initial.body().url)
+    const result = await fetch(url.replace(swarm.emulatorPublic, swarm.emulator!), {
+      method: 'PUT',
+      body: new Uint8Array(bytes),
+    })
+    assert.isTrue(result.ok)
+    const verified = await f.request(path + '/' + id + '/complete', token, {})
+    verified.assertStatus(200)
+    verified.assertBody({ v: 1, artifact: id, ...file })
+  })
+
+  test('a failed session initiation can retry against the committed reservation', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { token, owner } = await f.user()
+    const input = { sha256: digest('a'), size: 1, mediaType, key: randomUUID() }
+    // Make storage refuse the initial request after PostgreSQL commits.
+    const bucket = swarm.bucket
+    try {
+      swarm.bucket = 'missing-' + randomUUID()
+      const failed = await f.request(path, token, input)
+      failed.assertStatus(503)
+      failed.assertBody({ error: 'artifact_unavailable' })
+    } finally {
+      swarm.bucket = bucket
+    }
+    const reserved = await db
+      .from('artifacts')
+      .where({ mission: 'mosaic', owner, request_key: input.key })
+      .firstOrFail()
+    const retry = await f.request(path, token, input)
+    retry.assertStatus(200)
+    assert.equal(retry.body().id, reserved.id)
+    const upload = await fetch(retry.body().url.replace(swarm.emulatorPublic, swarm.emulator!), {
+      method: 'PUT',
+      body: 'a',
+    })
+    assert.isTrue(upload.ok)
+    const verified = await f.request(path + '/' + reserved.id + '/complete', token, {})
+    verified.assertStatus(200)
+    const mission = await f.mission('mosaic')
+    assert.equal(Number(mission.artifactBytes), 1)
+  })
+
+  test('a concurrent retry cannot recreate staging after verification', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { row, replay } = await verifiedReplay(f)
+    const late = await replay()
+    assert.equal(late.status, 404)
+    const staged = await fetch(
+      swarm.emulator + '/storage/v1/b/' + swarm.bucket + '/o/' + encodeURIComponent(row.staging)
+    )
+    assert.equal(staged.status, 404)
+  })
+
+  test('concurrent collectors refund a retried upload once', async ({ pilot: f, assert }) => {
+    const { key, row } = await verifiedReplay(f)
+    const object =
+      swarm.emulator + '/storage/v1/b/' + swarm.bucket + '/o/' + encodeURIComponent(row.object_key)
+    const before = await fetch(object)
+    assert.equal(before.status, 200)
+    assert.deepEqual(await reservedBytes(f, key.owner), { owner: 1, mission: 1 })
+    await db
+      .from('artifacts')
+      .where(key)
+      .update({ created_at: new Date(0) })
+    const passes = await Promise.all([
+      f.internal('/internal/reconcile', {}),
+      f.internal('/internal/reconcile', {}),
+    ])
+    for (const pass of passes) pass.assertStatus(200)
+    const after = await fetch(object)
+    assert.equal(after.status, 404)
+    assert.deepEqual(await reservedBytes(f, key.owner), { owner: 0, mission: 0 })
+  })
+
+  test('a session issued after collection cannot escape to the client', async ({
+    pilot: f,
+    assert,
+    cleanup,
+  }) => {
+    const storage = await useArtifactStorage(cleanup, { delayIssuance: true })
+    const { token, owner } = await f.user()
+    const input = { sha256: digest('a'), size: 1, mediaType, key: randomUUID() }
+    const pending = f.request(path, token, input).send()
+    try {
+      const staging = await Promise.race([storage.issued, pending])
+      if (typeof staging !== 'string') throw new Error('Expected a pending storage request')
+      await db
+        .from('artifacts')
+        .where({ mission: 'mosaic', owner, staging, request_key: input.key })
+        .update({ created_at: new Date(0) })
+      const sweep = await f.internal('/internal/reconcile', {})
+      sweep.assertStatus(200)
+      const result = sweep.body().results.find((r: { mission: string }) => r.mission === 'mosaic')
+      assert.equal(result.collected, 1)
+    } finally {
+      storage.release()
+    }
+    const response = await pending
+    response.assertStatus(409)
+    response.assertBody({ error: 'reservation_closed' })
+  })
+
+  test('competing retries consume the owner quota once', async ({ pilot: f, assert }) => {
+    const { token } = await f.user()
+    const input = { sha256: digest('first'), size: 512 * 1024 * 1024, mediaType, key: randomUUID() }
+    const [first, retry] = await Promise.all([
+      f.request(path, token, input),
+      f.request(path, token, input),
+    ])
+    first.assertStatus(200)
+    retry.assertStatus(200)
+    assert.equal(first.body().id, retry.body().id)
+    const second = await f.request(path, token, { ...input, key: randomUUID() })
+    second.assertStatus(200)
+    const over = await f.request(path, token, { ...input, key: randomUUID(), size: 1 })
+    over.assertStatus(429)
+    over.assertBody({ error: 'artifact_quota' })
+  })
+
+  test('a reservation key belongs to one owner', async ({ pilot: f, assert }) => {
+    const alice = await f.user('alice')
+    const bob = await f.user('bob')
+    const input = { sha256: digest('a'), size: 1, mediaType, key: randomUUID() }
+    const first = await f.request(path, alice.token, input)
+    first.assertStatus(200)
+    const other = await f.request(path, bob.token, input)
+    other.assertStatus(200)
+    assert.notEqual(first.body().id, other.body().id)
+  })
+
+  test('a {problem} key fails before reserving storage')
+    .with([
+      { problem: 'missing', key: undefined },
+      { problem: 'malformed', key: 'not-a-uuid' },
+    ])
+    .run(async ({ pilot: f, assert }, { key }) => {
+      const { token, owner } = await f.user()
+      const response = await f.request(path, token, {
+        sha256: digest('a'),
+        size: 1,
+        mediaType,
+        key,
+      })
+      response.assertStatus(422)
+      assert.isEmpty(await db.from('artifacts').where({ owner }))
+    })
+
+  test('the original reservation key cannot authorize another {field}')
+    .with([
+      { field: 'digest', changed: { sha256: digest('b') } },
+      { field: 'byte count', changed: { size: 2 } },
+      { field: 'media type', changed: { mediaType: 'text/plain' } },
+    ])
+    .run(async ({ pilot: f }, { changed }) => {
+      const { token } = await f.user()
+      const input = { sha256: digest('a'), size: 1, mediaType, key: randomUUID() }
+      const first = await f.request(path, token, input)
+      first.assertStatus(200)
+      const conflict = await f.request(path, token, { ...input, ...changed })
+      conflict.assertStatus(409)
+      conflict.assertBody({ error: 'key_reused' })
+    })
+
+  test('a verified artifact cannot issue another upload session', async ({ pilot: f, assert }) => {
+    const { token } = await f.user()
+    const input = { sha256: digest('a'), size: 1, mediaType, key: randomUUID() }
+    const start = await f.request(path, token, input)
+    start.assertStatus(200)
+    const { id, url } = start.body()
+    const result = await fetch(url.replace(swarm.emulatorPublic, swarm.emulator!), {
+      method: 'PUT',
+      body: 'a',
+    })
+    assert.isTrue(result.ok)
+    const completed = await f.request(path + '/' + id + '/complete', token, {})
+    completed.assertStatus(200)
+    const retry = await f.request(path, token, input)
+    retry.assertStatus(409)
+    retry.assertBody({ error: 'reservation_closed' })
+  })
+
+  test('a collected reservation cannot reopen a retired staging key', async ({ pilot: f }) => {
+    const { token } = await f.user()
+    const input = { sha256: digest('a'), size: 1, mediaType, key: randomUUID() }
+    const first = await f.request(path, token, input)
+    first.assertStatus(200)
+    await db
+      .from('artifacts')
+      .where({ mission: 'mosaic', id: first.body().id })
+      .update({ created_at: new Date(0) })
+    const collected = await f.internal('/internal/reconcile', {})
+    collected.assertStatus(200)
+    const retry = await f.request(path, token, input)
+    retry.assertStatus(409)
+    retry.assertBody({ error: 'reservation_closed' })
+  })
+
+  test('an expired session cannot be replayed while waiting for collection', async ({
+    pilot: f,
+  }) => {
+    const { token, owner } = await f.user()
+    const input = { sha256: digest('a'), size: 1, mediaType, key: randomUUID() }
+    const start = await f.request(path, token, input)
+    start.assertStatus(200)
+    await db
+      .from('artifacts')
+      .where({ mission: 'mosaic', owner, id: start.body().id })
+      .update({ created_at: new Date(0), upload_until: new Date(0) })
+    const replay = await f.request(path, token, input)
+    replay.assertStatus(409)
+    replay.assertBody({ error: 'reservation_closed' })
+  })
+
+  test('the pending grant is encrypted for its owner and object', async ({ pilot: f, assert }) => {
+    const { key, url } = await pendingUpload(f)
+    const pending = await db.from('artifacts').where(key).firstOrFail()
+    assert.isString(pending.upload_session)
+    const grant = new URL(url).searchParams.get('upload_id')!
+    assert.notInclude(JSON.stringify(pending), grant)
+    const purpose = `swarm-upload:${swarm.bucket}:${key.owner}:${pending.staging}`
+    assert.equal(encryption.decrypt<string>(pending.upload_session, purpose), new URL(url).search)
+    assert.isNull(encryption.decrypt(pending.upload_session, purpose + '-other'))
+  })
+
+  test('completion discards the stored grant', async ({ pilot: f, assert }) => {
+    const { key, url, token } = await pendingUpload(f)
+    const upload = await fetch(url.replace(swarm.emulatorPublic, swarm.emulator!), {
+      method: 'PUT',
+      body: 'a',
+    })
+    assert.isTrue(upload.ok)
+    const completed = await f.request(path + '/' + key.id + '/complete', token, {})
+    completed.assertStatus(200)
+    const verified = await db.from('artifacts').where(key).firstOrFail()
+    assert.isNull(verified.upload_session)
+  })
+
+  test('a {condition} stored session cannot authorize a replacement grant')
+    .with([
+      { condition: 'missing', session: null },
+      { condition: 'corrupt', session: 'unreadable' },
+    ])
+    .run(async ({ pilot: f }, { session }) => {
+      const { token, key, input } = await pendingUpload(f)
+      await db.from('artifacts').where(key).update({ upload_session: session })
+      const replay = await f.request(path, token, input)
+      replay.assertStatus(503)
+      replay.assertBody({ error: 'artifact_unavailable' })
+    })
+
+  test('collecting an abandoned upload revokes the original session', async ({
+    pilot: f,
+    cleanup,
+    assert,
+  }) => {
+    await useArtifactStorage(cleanup)
+    const { key, url } = await pendingUpload(f)
+    assert.equal(new URL(url).origin, swarm.emulator)
+    await db
+      .from('artifacts')
+      .where(key)
+      .update({ created_at: new Date(0) })
+    const sweep = await f.internal('/internal/reconcile', {})
+    sweep.assertStatus(200)
+    const late = await fetch(url, { method: 'PUT', body: 'a', redirect: 'manual' })
+    assert.equal(late.status, 410)
+  })
+
+  test('a storage outage during cancellation keeps the live session charged', async ({
+    pilot: f,
+    cleanup,
+    assert,
+  }) => {
+    await useArtifactStorage(cleanup, { failCancellation: true })
+    const { key, url } = await pendingUpload(f)
+    assert.equal(new URL(url).origin, swarm.emulator)
+    await db
+      .from('artifacts')
+      .where(key)
+      .update({ created_at: new Date(0) })
+    const sweep = await f.internal('/internal/reconcile', {})
+    sweep.assertStatus(503)
+    const late = await fetch(url, { method: 'PUT', body: 'a', redirect: 'manual' })
+    assert.equal(late.status, 200)
+    assert.deepEqual(await reservedBytes(f, key.owner), { owner: 1, mission: 1 })
+  })
+
+  test('collection retains an unreadable session while it could still accept writes', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { key } = await pendingUpload(f)
+    await db
+      .from('artifacts')
+      .where(key)
+      .update({ upload_session: 'unreadable', created_at: new Date(0) })
+    const blocked = await f.internal('/internal/reconcile', {})
+    blocked.assertStatus(503)
+    assert.deepEqual(await reservedBytes(f, key.owner), { owner: 1, mission: 1 })
+  })
+
+  test('an unreadable session stays charged during the grace period after expiry', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { key } = await pendingUpload(f)
+    await db
+      .from('artifacts')
+      .where(key)
+      .update({
+        upload_session: 'unreadable',
+        created_at: new Date(0),
+        upload_until: db.raw("clock_timestamp() - interval '30 minutes'"),
+        retry_at: new Date(0),
+      })
+    const blocked = await f.internal('/internal/reconcile', {})
+    blocked.assertStatus(503)
+    assert.deepEqual(await reservedBytes(f, key.owner), { owner: 1, mission: 1 })
+  })
+
+  test('a collector can refund an unreadable session after provider expiry and grace', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { key } = await pendingUpload(f)
+    await db
+      .from('artifacts')
+      .where(key)
+      .update({ upload_session: 'unreadable', created_at: new Date(0) })
+    const blocked = await f.internal('/internal/reconcile', {})
+    blocked.assertStatus(503)
+    await db
+      .from('artifacts')
+      .where(key)
+      .update({ upload_until: new Date(0), retry_at: new Date(0) })
+    const expired = await f.internal('/internal/reconcile', {})
+    expired.assertStatus(200)
+    assert.deepEqual(await reservedBytes(f, key.owner), { owner: 0, mission: 0 })
+    const deleted = await db.from('artifacts').where(key).firstOrFail()
+    assert.isNull(deleted.upload_session)
+  })
+
   test('a direct upload can pause, resume and bind a tiny pointer to the authenticated owner', async ({
     pilot: f,
     assert,
@@ -40,9 +408,9 @@ test.group('Direct artifacts on the isolated GCS emulator', (group) => {
     const peer = await f.user('peer')
     const file = randomBytes(1024 * 1024)
     const input = { sha256: digest(file), size: file.length, mediaType }
-    const disabled = await f.request(api + '/artifacts', token, input)
+    const disabled = await f.request(api + '/artifacts', token, { ...input, key: randomUUID() })
     disabled.assertStatus(403)
-    const start = await f.request(path, token, input)
+    const start = await f.request(path, token, { ...input, key: randomUUID() })
     start.assertStatus(200)
     start.assertHeader('cache-control', 'no-store')
     const { id, url } = start.body()
@@ -121,6 +489,7 @@ test.group('Direct artifacts on the isolated GCS emulator', (group) => {
     const { token } = await f.user()
     const data = randomBytes(8192)
     const start = await f.request(path, token, {
+      key: randomUUID(),
       sha256: '0'.repeat(64),
       size: data.length,
       mediaType,
@@ -150,6 +519,7 @@ test.group('Direct artifacts on the isolated GCS emulator', (group) => {
     const { token } = await f.user()
     const data = Buffer.alloc(17 * 1024 * 1024, 27)
     const start = await f.request(path, token, {
+      key: randomUUID(),
       sha256: digest(data),
       size: data.length,
       mediaType,
@@ -170,9 +540,9 @@ test.group('Direct artifacts on the isolated GCS emulator', (group) => {
     verified.assertStatus(200)
     verified.assertBodyContains({ sha256: digest(data), size: data.length, artifact: id })
     const large = { sha256: digest('x'), size: 512 * 1024 * 1024, mediaType }
-    const reservation = await f.request(path, token, large)
+    const reservation = await f.request(path, token, { ...large, key: randomUUID() })
     reservation.assertStatus(200)
-    const excess = await f.request(path, token, large)
+    const excess = await f.request(path, token, { ...large, key: randomUUID() })
     excess.assertStatus(429)
   })
 
@@ -183,7 +553,7 @@ test.group('Direct artifacts on the isolated GCS emulator', (group) => {
     const { token, owner } = await f.user()
     const input = { sha256: digest('a'), size: 1, mediaType }
     const replies = await Promise.all(
-      Array.from({ length: 5 }, () => f.request(path, token, input))
+      Array.from({ length: 5 }, () => f.request(path, token, { ...input, key: randomUUID() }))
     )
     assert.lengthOf(
       replies.filter((r) => r.status() === 200),
@@ -206,7 +576,7 @@ test.group('Direct artifacts on the isolated GCS emulator', (group) => {
     ])
     for (const run of runs) run.assertStatus(200)
     assert.deepEqual(await totals(), [0, 0])
-    const allowed = await f.request(path, token, input)
+    const allowed = await f.request(path, token, { ...input, key: randomUUID() })
     allowed.assertStatus(200)
     assert.deepEqual(await totals(), [1, 1])
   })
@@ -220,7 +590,7 @@ test.group('Direct artifacts on the isolated GCS emulator', (group) => {
     const input = { sha256: digest(bytes), size: bytes.length, mediaType }
     const ids = []
     for (let i = 0; i < 3; i++) {
-      const reservation = await f.request(path, token, input)
+      const reservation = await f.request(path, token, { ...input, key: randomUUID() })
       reservation.assertStatus(200)
       const { id, url } = reservation.body()
       ids.push(id)
@@ -268,7 +638,9 @@ test.group('Direct artifacts on the isolated GCS emulator', (group) => {
       .where('slug', 'mosaic')
       .update({ artifact_bytes: limit - 1 })
     const replies = await Promise.all(
-      [a, b].map(({ token }) => f.request(path, token, { sha256: digest('a'), size: 1, mediaType }))
+      [a, b].map(({ token }) =>
+        f.request(path, token, { key: randomUUID(), sha256: digest('a'), size: 1, mediaType })
+      )
     )
     assert.sameMembers(
       replies.map((r) => r.status()),
@@ -289,6 +661,7 @@ test.group('Direct artifacts on the isolated GCS emulator', (group) => {
     const { token, owner } = await f.user()
     const bytes = Buffer.from('abc')
     const corrupt = await f.request(path, token, {
+      key: randomUUID(),
       sha256: digest(bytes),
       size: bytes.length,
       mediaType,
@@ -301,7 +674,12 @@ test.group('Direct artifacts on the isolated GCS emulator', (group) => {
     assert.isTrue(uploaded.ok)
     const verified = await f.request(path + '/' + id + '/complete', token, {})
     verified.assertStatus(200)
-    const other = await f.request(path, token, { sha256: digest('x'), size: 1, mediaType })
+    const other = await f.request(path, token, {
+      key: randomUUID(),
+      sha256: digest('x'),
+      size: 1,
+      mediaType,
+    })
     other.assertStatus(200)
     await db
       .from('artifacts')
@@ -331,7 +709,12 @@ test.group('Direct artifacts on the isolated GCS emulator', (group) => {
     .with([{ ledger: 'owner' }, { ledger: 'mission' }])
     .run(async ({ pilot: f, assert }, { ledger }) => {
       const { token, owner } = await f.user()
-      const start = await f.request(path, token, { sha256: digest('b'), size: 1, mediaType })
+      const start = await f.request(path, token, {
+        key: randomUUID(),
+        sha256: digest('b'),
+        size: 1,
+        mediaType,
+      })
       start.assertStatus(200)
       const id = start.body().id
       const balance = () => db.from('artifact_usage').where({ mission: 'mosaic', owner })
@@ -372,6 +755,7 @@ test.group('Direct artifacts on the isolated GCS emulator', (group) => {
       const { token } = await f.user()
       const bytes = Buffer.from('abc')
       const start = await f.request(path, token, {
+        key: randomUUID(),
         sha256: digest(bytes),
         size: bytes.length,
         mediaType,
@@ -414,6 +798,7 @@ test.group('Direct artifacts on the isolated GCS emulator', (group) => {
     for (let i = 0; i < 9; i++) {
       const bytes = Buffer.from([i])
       const start = await f.request(path, token, {
+        key: randomUUID(),
         sha256: digest(bytes),
         size: bytes.length,
         mediaType,

@@ -11,6 +11,7 @@ import type { Checklist, ResearchProgress, DiscoveryReview } from '#types/discov
 import type Mission from '#models/mission'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import type { ResearchRecord, ArtifactPointer } from '#lib/protocol'
+import type { ArtifactInput } from '#validators/artifact'
 export type Trx = TransactionClientContract
 // A transaction-bound query keeps large sets of affected receipts in PostgreSQL.
 export type ReviewSelection = { query: ReturnType<Trx['knexRawQuery']> } | null
@@ -48,7 +49,7 @@ export interface Publication extends Actor {
   request_key: string
   transfer: string | null
   fingerprint: string
-  base: string
+  base: string | null
   oid: string
   ref: string
   attempt: string
@@ -63,13 +64,12 @@ export interface Publication extends Actor {
 }
 export interface Attempt extends Actor {
   scope?: string | null
-  activity: ResearchActivity | null
+  activity: ResearchActivity
   decision: ExplorationDecision | null
   id: string
-  base: string
-  tip: string
+  base: string | null
+  tip: string | null
   intent: string
-  task: string | null
   generation: number
   outcome: string
   expires_at: Date
@@ -78,7 +78,7 @@ export interface Attempt extends Actor {
 export interface MissionService {
   filePolicy?: FilePolicy
   storage?: { owner: number; mission: number; alert: number; sharing: boolean }
-  validateManifest?(submission: Submission, restoring: boolean): void
+  validateManifest?(submission: Submission): void
   editorial?: import('#types/editor').EditorialBrief
   explicitScope?: boolean
   research: ResearchPolicy
@@ -129,11 +129,15 @@ export interface MissionService {
   projectBatch?(contributions: Published[], trx: Trx): Promise<boolean | void>
   onPublished(contribution: Published, trx: Trx): Promise<void>
 }
+// Basic transfers reserve a manifest together. Only direct uploads use a key per artifact.
+export type ArtifactAllocation = Omit<ArtifactInput, 'key'> & { key: string | null }
+
 export interface Artifact {
   id: string
   mission: string
   owner: number
   staging: string
+  upload_session: string | null
   upload_until: Date | null
   staging_generation: string | null
   error: string | null

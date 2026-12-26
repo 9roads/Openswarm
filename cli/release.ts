@@ -1,145 +1,174 @@
-import { execFileSync } from 'node:child_process'
 import {
-  chmodSync,
-  copyFileSync,
-  cpSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import ts from 'typescript'
 import { digest } from '../lib/protocol.js'
+import Distribution, { pilot, targets } from './distribution.js'
+import { helpers, native, sdkVersion } from './native.js'
 
-// Assembler hook for dev, tests, codegen and builds. Publish only the participant
-// client and its bundled dependency closure. No application settings or server code.
-class ParticipantRelease {
-  static build() {
-    const root = join(import.meta.dirname, '..')
-    mkdirSync(join(root, 'tmp'), { recursive: true })
-    const staging = mkdtempSync(join(root, 'tmp', 'cli-'))
-    const output = join(root, 'public', 'openswarm')
-    try {
-      const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'))
-      const runtime = '@anthropic-ai/sandbox-runtime'
-      const { version, dependencies } = lock.packages['node_modules/' + runtime]
-      const manifest = {
+// Assembler hook for dev, tests, codegen and builds. Assemble all supported
+// platforms offline, even on an application builder for a different CPU.
+export class ParticipantRelease {
+  #files = new Map<string, string>()
+
+  constructor(private root: string) {}
+
+  static assemble() {
+    new ParticipantRelease(join(import.meta.dirname, '..')).build()
+  }
+
+  #read(file: string) {
+    const path = join(this.root, file)
+    if (!lstatSync(path).isFile()) throw new Error('Invalid release input ' + file)
+    return readFileSync(path, 'utf8')
+  }
+
+  #compile(file: string) {
+    const source = this.#read(file)
+    return ts.transpileModule(source, {
+      compilerOptions: { target: ts.ScriptTarget.ES2024, module: ts.ModuleKind.ESNext },
+    }).outputText
+  }
+
+  // Follow the standalone entry point, never a repository-wide *.ts glob.
+  #include(path: string) {
+    if (this.#files.has(path)) return
+    if (!/^(?:cli|lib)\/[a-z_0-9]+\.js$/.test(path))
+      throw new Error('Unexpected CLI import ' + path)
+    const source = this.#compile(path.slice(0, -3) + '.ts')
+    this.#files.set(path, source)
+    for (const { fileName } of ts.preProcessFile(source, true, true).importedFiles) {
+      if (fileName.startsWith('node:') || fileName === 'microsandbox') continue
+      if (!fileName.startsWith('.')) throw new Error('Unexpected CLI dependency ' + fileName)
+      this.#include(join(dirname(path), fileName))
+    }
+  }
+
+  #sdk(name: string) {
+    const base = 'node_modules/' + name
+    const metadata = this.#read(base + '/package.json')
+    const pkg = JSON.parse(metadata)
+    if (pkg.name !== name || pkg.version !== sdkVersion)
+      throw new Error('Wrong SDK package ' + name)
+    this.#files.set(base + '/package.json', metadata)
+    // Only the SDK's JavaScript is portable. The matching native package is
+    // selected from the lockfile below, then verified during installation.
+    const scripts = readdirSync(join(this.root, base, 'dist'), {
+      recursive: true,
+      encoding: 'utf8',
+    })
+    for (const file of scripts.sort()) {
+      if (!file.endsWith('.js')) continue
+      const path = base + '/dist/' + file
+      this.#files.set(path, this.#read(path))
+    }
+    if (!this.#files.has(join(base, pkg.main))) throw new Error('Incomplete SDK package ' + name)
+  }
+
+  build() {
+    this.#files.clear()
+    const lock = JSON.parse(this.#read('package-lock.json'))
+    this.#include('cli/openswarm.js')
+    this.#files.set(
+      'package.json',
+      JSON.stringify({
         name: 'openswarm-cli',
         version: lock.version,
         type: 'module',
         license: 'MIT',
+        bin: { openswarm: './cli/openswarm.js' },
         engines: { node: '24.x' },
-        files: ['cli', 'lib', 'openswarm', 'LICENSE'],
-        dependencies: { [runtime]: version },
-        bundleDependencies: [runtime],
-      }
-      // The local pilot runs with umask 077. Keep generated archive entries
-      // reproducible without changing the app process's permissions.
-      const emit = (file: string, contents: string | Buffer) => {
-        writeFileSync(file, contents)
-        chmodSync(file, 0o644)
-      }
-      emit(join(staging, 'package.json'), JSON.stringify(manifest))
-      for (const [dir, names] of Object.entries({
-        cli: [
-          'artifacts',
-          'client',
-          'editor',
-          'git',
-          'git_swarm',
-          'install',
-          'investigation',
-          'lfs',
-          'runtime',
-          'sandbox',
-          'workspace',
-        ],
-        lib: ['protocol', 'research_tree', 'record_metadata'],
-      })) {
-        mkdirSync(join(staging, dir))
-        for (const name of names) {
-          const source = readFileSync(join(root, dir, name + '.ts'), 'utf8')
-          const { outputText } = ts.transpileModule(source, {
-            compilerOptions: { target: ts.ScriptTarget.ES2024, module: ts.ModuleKind.ESNext },
+      })
+    )
+    const skill = this.#read('cli/openswarm/SKILL.md')
+    this.#files.set('openswarm/SKILL.md', skill)
+    this.#files.set('LICENSE', this.#read('LICENSE'))
+    for (const file of helpers) this.#files.set('cli/' + file, this.#read('cli/' + file))
+    for (const name of ['microsandbox', '@microsandbox/core', '@microsandbox/types'])
+      this.#sdk(name)
+    const binding = 'node_modules/microsandbox/native/index.cjs'
+    this.#files.set(binding, this.#read(binding))
+    // The pinned SDK tarballs omit their Apache 2.0 license text. The same
+    // standard terms are shipped by the project's pinned TypeScript compiler.
+    this.#files.set('LICENSE-APACHE-2.0', this.#read('node_modules/typescript/LICENSE.txt'))
+    const archives = new Map<string, Buffer>()
+    const platforms: Record<string, { file: string; sha256: string }> = {}
+    for (const platform of targets) {
+      const dependency = lock.packages['node_modules/@superradcompany/microsandbox-' + platform]
+      if (
+        dependency.version !== sdkVersion ||
+        !/^sha512-[A-Za-z0-9+/]{86}==$/.test(dependency.integrity)
+      )
+        throw new Error('Missing native lockfile pin for ' + platform)
+      // No archive paths from an untrusted extraction tool. Each entry is
+      // exactly a UTF-8 regular file, with paths validated by the installer.
+      const bytes = gzipSync(
+        Buffer.from(
+          JSON.stringify({
+            platform,
+            integrity: dependency.integrity,
+            native: native[platform],
+            files: [...this.#files],
           })
-          emit(join(staging, dir, name + '.js'), outputText)
-        }
-      }
-      mkdirSync(join(staging, 'openswarm'))
-      const skill = readFileSync(join(root, 'cli', 'openswarm', 'SKILL.md'))
-      emit(join(staging, 'openswarm', 'SKILL.md'), skill)
-      copyFileSync(join(root, 'cli', 'runner.py'), join(staging, 'cli', 'runner.py'))
-      emit(
-        join(staging, 'cli', 'beyond-neptune.md'),
-        readFileSync(join(root, 'cli', 'beyond-neptune.md'))
-      )
-      copyFileSync(join(root, 'LICENSE'), join(staging, 'LICENSE'))
-      // npm pack can resolve nested dependencies through a node_modules symlink
-      // into ../ paths. Stage real directories for SRT and its hoisted packages.
-      const sandbox = 'node_modules/' + runtime
-      const packages = [sandbox]
-      for (const name of Object.keys(dependencies)) {
-        const path = 'node_modules/' + name
-        if (!lock.packages[sandbox + '/' + path]) packages.push(path)
-      }
-      for (const path of packages)
-        cpSync(join(root, path), join(staging, path), { recursive: true })
-      const [archive] = JSON.parse(
-        execFileSync('npm', ['pack', '--json', '--offline', '--ignore-scripts'], {
-          cwd: staging,
-          encoding: 'utf8',
-        })
-      )
-      const assets = new Set<string>(archive.files.map(({ path }: { path: string }) => path))
-      for (const path of assets)
-        if (path.startsWith('/') || path.split('/').includes('..'))
-          throw new Error('Invalid participant archive path ' + path)
-      for (const asset of [
-        'dist/index.js',
-        'vendor/seccomp/x64/apply-seccomp',
-        'vendor/seccomp/arm64/apply-seccomp',
-      ]) {
-        if (!assets.has('node_modules/' + runtime + '/' + asset))
-          throw new Error('Missing sandbox asset ' + asset)
-      }
-      const bytes = readFileSync(join(staging, archive.filename))
-      const sha256 = digest(bytes)
-      const skillHash = digest(skill)
-      const instructions = readFileSync(join(root, 'cli', 'join.txt'), 'utf8')
-        .replace('{{skill}}', skillHash)
-        .replace('{{archive}}', sha256)
-      const release = digest(instructions)
-      const folder = join(output, release)
-      mkdirSync(folder, { recursive: true })
-      const publish = (file: string, value: string | Buffer) => {
-        const temp = file + '.' + process.pid
-        writeFileSync(temp, value)
-        renameSync(temp, file)
-      }
-      publish(join(folder, 'git-swarm.tgz'), bytes)
-      publish(join(folder, 'SKILL.md'), skill)
-      publish(join(folder, 'join.txt'), instructions)
-      const metadata = JSON.stringify({ release, sha256, skill: skillHash }) + '\n'
-      publish(join(output, 'current.json'), metadata)
-      // Avoid shipping an accumulating history of old downloads from a
-      // developer checkout. Retain the last release for an open dialog.
-      const older = readdirSync(output, { withFileTypes: true })
-        .filter(
-          (entry) =>
-            entry.isDirectory() && /^[a-f0-9]{64}$/.test(entry.name) && entry.name !== release
         )
-        .map((entry) => join(output, entry.name))
-        .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)
-      for (const dir of older.slice(1)) rmSync(dir, { recursive: true, force: true })
+      )
+      // gzip records the builder's OS at byte 9. Mark it unknown so building
+      // the same CLI on macOS and Linux produces the same release URL.
+      bytes[9] = 0xff
+      const file = 'openswarm-' + platform + '.json.gz'
+      platforms[platform] = { file, sha256: digest(bytes) }
+      archives.set(file, bytes)
+    }
+    const manifest =
+      JSON.stringify({ version: 1, cli: lock.version, sdk: sdkVersion, pilot, platforms }) + '\n'
+    const installer = this.#compile('cli/install.ts')
+    const instructions = this.#read('cli/join.txt')
+      .replace('{{skill}}', digest(skill))
+      .replace('{{manifest}}', digest(manifest))
+      .replace('{{installer}}', digest(installer))
+    const release = digest(instructions)
+    const output = join(this.root, 'public', 'openswarm')
+    mkdirSync(output, { recursive: true })
+    const staging = mkdtempSync(join(output, '.stage-'))
+    try {
+      const pending = join(staging, release)
+      mkdirSync(pending)
+      for (const [file, bytes] of archives) writeFileSync(join(pending, file), bytes)
+      writeFileSync(join(pending, 'manifest.json'), manifest)
+      writeFileSync(join(pending, 'install.mjs'), installer)
+      writeFileSync(join(pending, 'SKILL.md'), skill)
+      writeFileSync(join(pending, 'join.txt'), instructions)
+      new Distribution(staging).verify(release)
+
+      const bundles = readdirSync(output, { withFileTypes: true })
+      const directory = join(output, release)
+      mkdirSync(directory, { recursive: true })
+      if (!lstatSync(directory).isDirectory()) throw new Error('Unsafe release directory')
+      for (const name of readdirSync(pending))
+        renameSync(join(pending, name), join(directory, name))
+      const pointer = join(staging, 'current.json')
+      writeFileSync(pointer, JSON.stringify({ release }) + '\n')
+      renameSync(pointer, join(output, 'current.json'))
+
+      // The public download directory contains only the active release. Switch
+      // the pointer before removing superseded, content-addressed bundles.
+      for (const entry of bundles) {
+        if (entry.isDirectory() && /^[a-f0-9]{64}$/.test(entry.name) && entry.name !== release)
+          rmSync(join(output, entry.name), { recursive: true, force: true })
+      }
     } finally {
       rmSync(staging, { recursive: true, force: true })
     }
   }
 }
 
-export default ParticipantRelease.build
+export default ParticipantRelease.assemble

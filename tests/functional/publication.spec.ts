@@ -1,6 +1,7 @@
 import { test } from '@japa/runner'
 import db from '@adonisjs/lucid/services/db'
-import Pilot, { api, record, seed } from '#tests/helpers/pilot'
+import Pilot, { api, record } from '#tests/helpers/pilot'
+import { connect, header } from '#tests/helpers/agent_connections'
 import { randomUUID, createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 
@@ -8,6 +9,127 @@ test.group('Native publication control plane', (group) => {
   group.each.setup(async ({ context }) => {
     context.pilot = new Pilot(context.client)
     return context.pilot.setup()
+  })
+
+  test('a {peer} cannot {action} an admitted direct push')
+    .with([
+      { peer: 'sibling', action: 'read' },
+      { peer: 'sibling', action: 'confirm' },
+      { peer: 'second device', action: 'read' },
+      { peer: 'second device', action: 'confirm' },
+      { peer: 'second device', action: 'recover' },
+    ])
+    .run(async ({ pilot: f }, { peer, action }) => {
+      const { owner, token } = await f.user()
+      const { input, data, confirm } = await f.grant(token, { complete: true })
+      const admitted = await f.admit(data)
+      admitted.assertStatus(200)
+      f.store(data)
+      const path = api + '/pushes/' + data.push
+      const { token: actor } = peer === 'sibling' ? { token } : await f.token(owner)
+      const suffix = action === 'recover' ? '?attempt=' + input.attempt : ''
+      const request =
+        action === 'confirm' ? f.request(confirm, actor, {}) : f.request(path + suffix, actor)
+      if (peer === 'sibling') request.header(header, await connect(f, token, 'south'))
+      const denied = await request
+      denied.assertStatus(404)
+      denied.assertBodyContains({ error: 'unknown_push' })
+      const pending = await f.request(path, token)
+      pending.assertBodyContains({ state: 'admitted' })
+      const published = await f.request(confirm, token, {})
+      published.assertStatus(200)
+      published.assertHeader('cache-control', 'private, no-store')
+      published.assertBodyContains({ id: data.push, state: 'published', visible: true })
+    })
+
+  test('a second device cannot {action} a completed direct push')
+    .with([
+      { action: 'read the ordinary receipt', suffix: '', status: 404 },
+      { action: 'confirm again', suffix: '/confirm', status: 404 },
+      { action: 'recover a different attempt', suffix: '?attempt=' + randomUUID(), status: 404 },
+      { action: 'provide a malformed attempt', suffix: '?attempt=wrong', status: 422 },
+    ])
+    .run(async ({ pilot: f }, { suffix, status }) => {
+      const { owner, token } = await f.user()
+      const other = await f.token(owner)
+      const { data } = await f.grant(token, { complete: true })
+      await f.publish(token, data)
+      const path = api + '/pushes/' + data.push + suffix
+      const denied = await f.request(path, other.token, suffix === '/confirm' ? {} : undefined)
+      denied.assertStatus(status)
+    })
+
+  test('knowing both IDs does not reveal a settled direct receipt to an unrelated account', async ({
+    pilot: f,
+  }) => {
+    const { token } = await f.user()
+    const peer = await f.user('peer')
+    const { input, data } = await f.grant(token, { complete: true })
+    await f.publish(token, data)
+    const path = api + '/pushes/' + data.push + '?attempt=' + input.attempt
+    const denied = await f.request(path, peer.token)
+    denied.assertStatus(404)
+    denied.assertBody({ error: 'unknown_push' })
+  })
+
+  test('recovery returns only an exact, settled and still visible direct receipt', async ({
+    pilot: f,
+  }) => {
+    const { owner, token } = await f.user()
+    const other = await f.token(owner)
+    const { input, data } = await f.grant(token, { complete: true })
+    await f.publish(token, data)
+    const path = api + '/pushes/' + data.push + '?attempt=' + input.attempt
+    const recovered = await f.request(path, other.token)
+    recovered.assertStatus(200)
+    recovered.assertBody({
+      id: data.push,
+      oid: data.tip,
+      state: 'published',
+      visible: true,
+      completion: 'completed',
+    })
+    const moderator = await f.user('moderator', true)
+    const restrictedByModerator = await f.request(api + '/moderations', moderator.token, {
+      action: 'restrict',
+      oid: data.tip,
+      reason: 'Check the disclosure',
+    })
+    restrictedByModerator.assertStatus(200)
+    const restricted = await f.request(path, other.token)
+    restricted.assertStatus(404)
+  })
+
+  test('an open direct lease cannot be recovered as settled work', async ({ pilot: f }) => {
+    const { owner, token } = await f.user()
+    const { token: next } = await f.token(owner)
+    const { input, data } = await f.grant(token)
+    await f.publish(token, data)
+    const response = await f.request(
+      api + '/pushes/' + data.push + '?attempt=' + input.attempt,
+      next
+    )
+    response.assertStatus(404)
+  })
+
+  test('a follow-up cannot publish its unchanged base as a new tip', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const { data } = await f.grant(token, { complete: true })
+    await f.publish(token, data)
+    const { id, generation, base } = await f.attempt(token, data.tip)
+    const denied = await f.request(api + '/pushes', token, {
+      attempt: id,
+      generation,
+      key: randomUUID(),
+      base,
+      tip: data.tip,
+    })
+    denied.assertStatus(422)
+    denied.assertBodyContains({ errors: [{ field: 'tip', rule: 'notSameAs' }] })
+    assert.lengthOf(await db.from('publications'), 1)
   })
 
   test('a negative result is searchable and a peer can reuse it without changing their parent', async ({
@@ -42,12 +164,11 @@ test.group('Native publication control plane', (group) => {
     const inspect = await f.request(api + '/contributions/' + next.data.tip, alice.token)
     inspect.assertStatus(200)
     inspect.assertBodyContains({
-      parent: seed,
+      parent: null,
       replicated: 0,
       links: [{ oid: failure.data.tip, relation: 'builds_on' }],
     })
     assert.lengthOf(await db.from('tracks'), 1)
-    assert.isEmpty(await db.from('tasks'))
     const board = await f.request(api + '/explore', alice.token)
     assert.equal(board.body().items[0].oid, next.data.tip)
     assert.isAtMost(Buffer.byteLength(JSON.stringify(board.body())), 12288)
@@ -95,8 +216,10 @@ test.group('Native publication control plane', (group) => {
     assert,
   }) => {
     const { token } = await f.user()
+    const source = await f.grant(token, { complete: true })
+    await f.publish(token, source.data)
     const { data } = await f.grant(token)
-    const ref = { relation: 'uses_data', target: seed, why: 'Recheck.' }
+    const ref = { relation: 'uses_data', target: source.data.tip, why: 'Recheck.' }
     const invalid = [
       { ...record, mission: 'mosaic' },
       { ...record, owner: 7 },
@@ -125,7 +248,7 @@ test.group('Native publication control plane', (group) => {
     stale.assertStatus(401)
     const unsigned = await f.client.post('/internal/git/admit').json(data)
     unsigned.assertStatus(401)
-    const p = await db.from('publications').first()
+    const p = await db.from('publications').where({ id: data.push }).firstOrFail()
     assert.equal(p.state, 'requested')
   })
 
@@ -171,10 +294,17 @@ test.group('Native publication control plane', (group) => {
       generation: old.input.generation,
     })
     released.assertStatus(200)
-    const receipt = await f.publish(token, current.data)
-    const same = await f.request(api + '/pushes/' + retry.body().id + '/confirm', token, {})
+    const admitted = await f.admit(current.data)
+    admitted.assertStatus(200)
+    f.store(current.data)
+    const alternate = api + '/pushes/' + retry.body().id + '/confirm'
+    const same = await f.request(alternate, token, {})
     same.assertStatus(200)
-    assert.deepEqual(same.body(), receipt)
+    same.assertBodyContains({ state: 'published', id: current.data.push })
+    const original = await f.request(current.confirm, token, {})
+    const replay = await f.request(alternate, token, {})
+    assert.deepEqual(original.body(), same.body())
+    assert.deepEqual(replay.body(), same.body())
     const stale = await f.request(old.confirm, token, {})
     stale.assertStatus(409)
     stale.assertBodyContains({ state: 'unattributed' })
@@ -213,7 +343,6 @@ test.group('Native publication control plane', (group) => {
     }
     assert.lengthOf(await db.from('evaluations'), 1)
     assert.lengthOf(await db.from('tracks'), 1)
-    assert.isEmpty(await db.from('tasks'))
     for (const type of ['completed', 'published']) {
       assert.lengthOf(await db.from('mission_events').where({ type }), 1)
     }
@@ -236,7 +365,6 @@ test.group('Native publication control plane', (group) => {
         ...JSON.parse(data.files['swarm.json']),
         kind: 'hypothesis',
         metadata: { difference: 'Use alternative inputs', test: 'Compare checker output' },
-        links: [{ target: data.base, relation: 'builds_on', why: 'Use the seed dataset' }],
         score: 9000,
       })
       const receipt = await f.publish(token, data)
@@ -259,7 +387,6 @@ test.group('Native publication control plane', (group) => {
       data.files['swarm.json'] = JSON.stringify({
         ...JSON.parse(data.files['swarm.json']),
         metadata: { difference: 'Use alternative inputs', test: 'Compare checker output' },
-        links: [{ target: data.base, relation: 'builds_on', why: 'Use the seed dataset' }],
         kind,
       })
       await f.publish(token, data)

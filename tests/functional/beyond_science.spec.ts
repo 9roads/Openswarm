@@ -1,10 +1,6 @@
 import { test } from '@japa/runner'
-import db from '@adonisjs/lucid/services/db'
-import PlanetChecks from '#missions/beyond-neptune/migrations/1797962348911_extend_planet_nine_checks'
 import BeyondPilot, {
   api,
-  mission,
-  seed,
   sample,
   other,
   track,
@@ -25,12 +21,7 @@ import TestEditor, { headline } from '#tests/helpers/editor'
 test.group('Beyond Neptune evidence and scientific status', (group) => {
   group.each.setup(async ({ context }) => {
     context.beyond = new BeyondPilot(context.client)
-    const cleanup = await context.beyond.setup()
-    return async () => {
-      cleanup()
-      // A focused run can end on extended checks that prevent migration rollback.
-      await db.from('beyond_reports').where('mission', mission).delete()
-    }
+    return context.beyond.setup()
   })
 
   // These expectations come from the review guide. Never derive them from
@@ -180,7 +171,6 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
               difference: 'Predict a different region.',
               test: 'Check the held-out region.',
             },
-            links: [{ target: seed, relation: 'builds_on', why: 'Test a prediction.' }],
           })
           claim.parameters.prediction = prediction
           claim.dependencies = [prediction]
@@ -460,28 +450,20 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
     assert.include(page.overview, 'tested how easily Planet Nine could escape detection')
   })
 
-  test('the original eight checks stay on record while a Planet Nine candidate needs three more', async ({
+  test('a Planet Nine candidate needs all eleven checks, including the three orbital tests', async ({
     beyond: f,
     assert,
   }) => {
     const author = await f.user()
     const peer = await f.user('peer')
     const oid = await f.openClaim(author.token, distant, 'planet-nine')
-    await db.transaction(async (trx) => {
-      await new PlanetChecks(trx, 'planet_checks').execDown()
-    })
     for (const item of ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8'] as const) {
       const work = { ...f.finding(oid, distant, item), scope: 'planet-nine' }
       await f.verify(peer.token, await f.submit(author.token, work), work)
     }
-    const before = await f.page()
-    assert.equal(before.goals[2].found, 1)
-    await db.transaction(async (trx) => {
-      await new PlanetChecks(trx, 'planet_checks').execUp()
-    })
-    const upgraded = await f.page()
-    assert.equal(upgraded.goals[2].found, 0)
-    assert.include(upgraded.goals[2].text, 'still checking one lead')
+    const pending = await f.page()
+    assert.equal(pending.goals[2].found, 0)
+    assert.include(pending.goals[2].text, 'still checking one lead')
     const { entry } = await f.page('/research/' + oid)
     assert.equal(entry.details.version, 2)
     assert.lengthOf(

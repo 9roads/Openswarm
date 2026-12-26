@@ -88,7 +88,7 @@ export default class EditorialService {
         JOIN editor_runs r USING (mission,id)
         JOIN editor_blocks h ON (h.mission,h.edition)=(e.mission,e.id)
           AND h.kind='headline' AND h.withdrawn_at IS NULL
-        WHERE e.mission=? AND e.seed=? AND e.version=? AND r.prompt_version BETWEEN 4 AND ?
+        WHERE e.mission=? AND e.version=? AND r.prompt_version=?
           AND (?='' OR e.id=nullif(?,'')::uuid)
         ORDER BY e.revision DESC LIMIT ? OFFSET ?
       )
@@ -102,7 +102,7 @@ export default class EditorialService {
       GROUP BY p.mission,p.id,p.published_at,p.revision,p.headline,p.drawing
       ORDER BY p.revision DESC
     `,
-      [m.slug, m.seed, m.version, promptVersion, selected ?? '', selected ?? '', limit, offset]
+      [m.slug, m.version, promptVersion, selected ?? '', selected ?? '', limit, offset]
     )
     const ids = [...new Set(rows.flatMap((r) => r.sources.map((s) => s.oid)))]
     const eligible = await brief.facts(m.slug, ids, trx)
@@ -129,11 +129,11 @@ export default class EditorialService {
         FROM editor_blocks b JOIN editor_editions e ON (e.mission,e.id)=(b.mission,b.edition)
         JOIN editor_runs r ON (r.mission,r.id)=(e.mission,e.id)
         JOIN editor_sources s ON (s.mission,s.edition,s.position)=(b.mission,b.edition,b.position)
-        WHERE b.mission=? AND e.seed=? AND e.version=? AND r.prompt_version BETWEEN 6 AND ?
+        WHERE b.mission=? AND e.version=? AND r.prompt_version=?
           AND b.kind='highlight' AND b.withdrawn_at IS NULL
         GROUP BY b.mission,b.edition,b.position ORDER BY b.story
       `,
-        [m.slug, m.seed, m.version, promptVersion]
+        [m.slug, m.version, promptVersion]
       )
     if (!rows.length) return []
     const ids = [...new Set(rows.flatMap((r) => r.sources.map((s) => s.oid)))]
@@ -160,10 +160,10 @@ export default class EditorialService {
             AND e.seq>coalesce(s.processed,0) AND e.type=ANY(?::text[])) THEN 'available'
           ELSE 'idle' END AS status
       FROM unnest(?::text[]) t(task)
-      LEFT JOIN editor_state s ON s.task=t.task AND s.mission=? AND s.seed=? AND s.version=?
+      LEFT JOIN editor_state s ON s.task=t.task AND s.mission=? AND s.version=?
       LEFT JOIN editor_runs r ON r.mission=s.mission AND r.id=s.lease
     `,
-      [actor.agent, m.slug, updates, tasks, m.slug, m.seed, m.version]
+      [actor.agent, m.slug, updates, tasks, m.slug, m.version]
     )
     return rows.map(
       (row: {
@@ -188,7 +188,7 @@ export default class EditorialService {
     const mission = m.slug
     return db.transaction(async (trx) => {
       const active = await m.lock(trx, actor)
-      const identity = { mission, task, seed: m.seed, version: m.version }
+      const identity = { mission, task, version: m.version }
       const state = await trx
         .from('editor_state')
         .where({ mission, task })
@@ -200,7 +200,7 @@ export default class EditorialService {
         )
         .forUpdate()
         .first()
-      const current = state?.seed === m.seed && state?.version === m.version
+      const current = state?.version === m.version
       if (current && !state.available) throw new SwarmException('task_unavailable')
       const processed = current ? state.processed : 0
       const first = await trx
@@ -249,7 +249,6 @@ export default class EditorialService {
         'r.mission': m.slug,
         'r.id': id,
         'r.agent': actor.agent,
-        'r.seed': m.seed,
         'r.version': m.version,
         'r.outcome': 'reserved',
       })
@@ -653,7 +652,6 @@ export default class EditorialService {
           mission,
           id,
           task: pass.task,
-          seed: m.seed,
           version: m.version,
           revision,
           through: pass.through,

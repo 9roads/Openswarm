@@ -1,5 +1,5 @@
 import { test } from '@japa/runner'
-import ResearchPilot, { api, root, match, otherTrack } from '#tests/helpers/research'
+import ResearchPilot, { api, match, otherTrack } from '#tests/helpers/research'
 import { digest } from '#lib/protocol'
 import type { CandidateDetail } from '#types/neptune'
 import CandidateInvestigations from '#missions/neptune/candidate_investigations'
@@ -19,10 +19,10 @@ test.group('Neptune candidate investigations', (group) => {
     assert,
   }) => {
     const author = await f.user()
-    const first = await f.contribute(author.token, root, {}, match)
+    const first = await f.contribute(author.token, null, {}, match)
     const second = await f.contribute(
       author.token,
-      root,
+      null,
       {},
       {
         ...match,
@@ -56,9 +56,9 @@ test.group('Neptune candidate investigations', (group) => {
     const a = await f.user()
     const b = await f.user('brian')
     const mod = await f.user('moderator', true)
-    const source = await f.contribute(a.token, root, {}, match)
+    const source = await f.contribute(a.token, null, {}, match)
     const scope = 'planet-nine'
-    const member = await f.contribute(b.token, root, { ...f.joinDiscovery(source), scope }, match)
+    const member = await f.contribute(b.token, null, { ...f.joinDiscovery(source), scope }, match)
     const list = await client.get(path)
     assert.lengthOf(list.body().items, 1)
     assert.include(list.body().items[0], { source, observationCount: 2 })
@@ -111,8 +111,8 @@ test.group('Neptune candidate investigations', (group) => {
     const a = await f.user()
     const b = await f.user('brian')
     const peers = [await f.user('left'), await f.user('right')]
-    const source = await f.contribute(a.token, root, {}, match)
-    const member = await f.contribute(b.token, root, f.joinDiscovery(source), match)
+    const source = await f.contribute(a.token, null, {}, match)
+    const member = await f.contribute(b.token, null, f.joinDiscovery(source), match)
     for (const [i, peer] of peers.entries()) {
       const target = i ? member : source
       for (const check of checks.slice(0, -1)) {
@@ -164,12 +164,12 @@ test.group('Neptune candidate investigations', (group) => {
   }) => {
     const author = await f.user()
     const peer = await f.user('reader')
-    const discovery = await f.contribute(author.token, root, {}, match)
+    const discovery = await f.contribute(author.token, null, {}, match)
     const scope = 'planet-nine'
     const field = otherTrack.field
     const member = await f.contribute(
       peer.token,
-      root,
+      null,
       { ...f.joinDiscovery(discovery, field), scope },
       otherTrack
     )
@@ -244,11 +244,11 @@ test.group('Neptune candidate investigations', (group) => {
     const author = await f.user()
     const peer = await f.user('reader')
     const reviewer = await f.user('reviewer')
-    const source = await f.contribute(author.token, root, {}, match)
+    const source = await f.contribute(author.token, null, {}, match)
     const scope = 'planet-nine'
     const member = await f.contribute(
       peer.token,
-      root,
+      null,
       { ...f.joinDiscovery(source), scope },
       match
     )
@@ -271,8 +271,8 @@ test.group('Neptune candidate investigations', (group) => {
   }) => {
     const author = await f.user()
     const mod = await f.user('moderator', true)
-    const source = await f.contribute(author.token, root, {}, match)
-    const member = await f.contribute(author.token, root, f.joinDiscovery(source), match)
+    const source = await f.contribute(author.token, null, {}, match)
+    const member = await f.contribute(author.token, null, f.joinDiscovery(source), match)
     const inspect = async () => {
       const reply = await f.request(api + '/contributions/' + member + '?links=1', author.token)
       reply.assertStatus(200)
@@ -293,10 +293,10 @@ test.group('Neptune candidate investigations', (group) => {
   }) => {
     const author = await f.user()
     const peer = await f.user('reader')
-    const source = await f.contribute(author.token, root, {}, match)
+    const source = await f.contribute(author.token, null, {}, match)
     const members = []
     for (let i = 0; i < 8; i++)
-      members.push(await f.contribute(peer.token, root, f.joinDiscovery(source), match))
+      members.push(await f.contribute(peer.token, null, f.joinDiscovery(source), match))
     await f.contribute(author.token, members[0], f.finding(members[0], 'motion'))
     await f.contribute(author.token, source, f.finding(source))
     const read = async (query: string): Promise<CandidateDetail> => {
@@ -326,17 +326,17 @@ test.group('Neptune candidate investigations', (group) => {
     research: f,
   }) => {
     const author = await f.user()
-    const source = await f.contribute(author.token, root, {}, match)
-    const member = await f.contribute(author.token, root, f.joinDiscovery(source), match)
+    const source = await f.contribute(author.token, null, {}, match)
+    const member = await f.contribute(author.token, null, f.joinDiscovery(source), match)
     const note = await f.contribute(author.token)
     for (const target of [member, note]) {
       const reader = await f.user('reader' + target.slice(0, 6))
-      const data = await f.prepareResearch(reader.token, root, f.joinDiscovery(target), match)
+      const data = await f.prepareResearch(reader.token, null, f.joinDiscovery(target), match)
       await f.expectStatus(f.admit(data), 422)
     }
     const data = await f.prepareResearch(
       author.token,
-      root,
+      null,
       f.joinDiscovery(source),
       match,
       true,
@@ -355,7 +355,7 @@ test.group('Neptune candidate investigations', (group) => {
     ]
     for (const [i, { change, track }] of invalid.entries()) {
       const reader = await f.user('invalid' + i)
-      const { input } = await f.reservation(reader.token, root, change, track)
+      const { input } = await f.reservation(reader.token, null, change, track)
       await f.expectStatus(f.request(api + '/transfers', reader.token, input), 422)
     }
   })
@@ -369,7 +369,7 @@ test.group('Neptune candidate investigations', (group) => {
     const b = await f.user('brian')
     const c = await f.user('carol')
     const mod = await f.user('moderator', true)
-    const source = await f.contribute(a.token, root, {}, match)
+    const source = await f.contribute(a.token, null, {}, match)
     const read = async (): Promise<CandidateDetail> => {
       const response = await client.get(path + '/' + source)
       response.assertStatus(200)
@@ -419,7 +419,7 @@ test.group('Neptune candidate investigations', (group) => {
   }) => {
     const author = await f.user()
     const peers = await Promise.all([f.user('left'), f.user('right')])
-    const source = await f.contribute(author.token, root, {}, match)
+    const source = await f.contribute(author.token, null, {}, match)
     for (const [i, peer] of peers.entries()) {
       await f.contribute(
         peer.token,
@@ -505,9 +505,9 @@ test.group('Neptune candidate investigations', (group) => {
     const b = await f.user('peer')
     const c = await f.user('third')
     const mod = await f.user('moderator', true)
-    const source = await f.contribute(a.token, root, {}, match)
-    await f.contribute(b.token, root, {}, match)
-    await f.contribute(c.token, root, {}, match)
+    const source = await f.contribute(a.token, null, {}, match)
+    await f.contribute(b.token, null, {}, match)
+    await f.contribute(c.token, null, {}, match)
     const service = new CandidateInvestigations()
     // A fixed pivot makes offset 3 a hit and offset 0 a miss.
     const sample = (offset = 3) => service.checklist('neptune', '0'.repeat(40), offset, a.owner)
@@ -549,7 +549,7 @@ test.group('Neptune candidate investigations', (group) => {
     const restricted = await sample()
     assert.isEmpty(restricted.rechecks)
     await f.moderate(mod.token, 'restore', { oid: report })
-    await f.contribute(c.token, root, f.dispute(source))
+    await f.contribute(c.token, null, f.dispute(source))
     const flagged = await sample()
     assert.isEmpty(flagged.rechecks)
     assert.notInclude(JSON.stringify(flagged), source)
@@ -561,8 +561,8 @@ test.group('Neptune candidate investigations', (group) => {
   }) => {
     const people = await Promise.all(['alice', 'bob', 'carol', 'dana'].map((name) => f.user(name)))
     const [first, second] = [
-      await f.contribute(people[0].token, root, {}, match),
-      await f.contribute(people[1].token, root, {}, match),
+      await f.contribute(people[0].token, null, {}, match),
+      await f.contribute(people[1].token, null, {}, match),
     ].sort()
     for (const [i, person] of people.entries()) {
       const method = i % 2 ? 'fit' : 'stack'
@@ -598,7 +598,7 @@ test.group('Neptune candidate investigations', (group) => {
     const author = await f.user()
     const peer = await f.user('peer')
     const mod = await f.user('moderator', true)
-    const source = await f.contribute(author.token, root, {}, match)
+    const source = await f.contribute(author.token, null, {}, match)
     const finding = await f.contribute(peer.token, source, f.finding(source))
     await f.contribute(author.token, source, {
       kind: 'dispute',
@@ -621,7 +621,7 @@ test.group('Neptune candidate investigations', (group) => {
     const peer = await f.user('peer')
     const verifier = await f.user('verifier')
     const mod = await f.user('moderator', true)
-    const source = await f.contribute(author.token, root, {}, match)
+    const source = await f.contribute(author.token, null, {}, match)
     const read = async (): Promise<CandidateDetail> => {
       const response = await client.get(path + '/' + source)
       response.assertStatus(200)
@@ -699,7 +699,7 @@ test.group('Neptune candidate investigations', (group) => {
     const a = await f.user()
     const b = await f.user('peer')
     const c = await f.user('verifier')
-    const source = await f.contribute(a.token, root, {}, match)
+    const source = await f.contribute(a.token, null, {}, match)
     const finding = await f.contribute(b.token, source, f.finding(source))
     const first = await f.contribute(a.token, source, f.dispute(finding))
     const second = await f.contribute(a.token, source, f.dispute(finding))
@@ -735,7 +735,7 @@ test.group('Neptune candidate investigations', (group) => {
   }) => {
     const a = await f.user()
     const b = await f.user('peer')
-    const source = await f.contribute(a.token, root, {}, match)
+    const source = await f.contribute(a.token, null, {}, match)
     const finding = await f.contribute(b.token, source, f.finding(source))
     const objection = await f.contribute(a.token, source, f.dispute(finding))
     const pending = await Promise.all(
@@ -758,7 +758,7 @@ test.group('Neptune candidate investigations', (group) => {
     const a = await f.user()
     const b = await f.user('peer')
     const tracks = []
-    for (let i = 0; i < 10; i++) tracks.push(await f.contribute(a.token, root, {}, match))
+    for (let i = 0; i < 10; i++) tracks.push(await f.contribute(a.token, null, {}, match))
     const first = await f.board(a.token)
     const next = await f.board(a.token, 8)
     const ids = (items: CandidateDetail[]) => items.map((item) => item.source)
@@ -767,7 +767,7 @@ test.group('Neptune candidate investigations', (group) => {
       6
     )
     tracks.sort()
-    for (const target of tracks.slice(0, 9)) await f.contribute(b.token, root, f.dispute(target))
+    for (const target of tracks.slice(0, 9)) await f.contribute(b.token, null, f.dispute(target))
     const service = new CandidateInvestigations()
     const { openChecks: remaining } = await service.checklist('neptune', '0'.repeat(40), 0, a.owner)
     assert.deepEqual(
@@ -783,7 +783,7 @@ test.group('Neptune candidate investigations', (group) => {
   }) => {
     const author = await f.user()
     const peer = await f.user('peer')
-    const source = await f.contribute(author.token, root, {}, match)
+    const source = await f.contribute(author.token, null, {}, match)
     const wrong = await f.prepareResearch(peer.token, source, {
       ...f.finding(source),
       scope: 'planet-nine',
@@ -814,7 +814,7 @@ test.group('Neptune candidate investigations', (group) => {
     research: f,
   }) => {
     const { token } = await f.user()
-    const source = await f.contribute(token, root, {}, match)
+    const source = await f.contribute(token, null, {}, match)
     const finding = f.finding(source)
     let index = 0
     for (const change of [
@@ -822,7 +822,7 @@ test.group('Neptune candidate investigations', (group) => {
       { ...finding, metadata: { ...finding.metadata, outcome: 'confirmed' } },
       { ...finding, metadata: { ...finding.metadata, measurement: ' ' } },
       { ...finding, links: [] },
-      { ...finding, links: [...finding.links, ...f.finding(root).links] },
+      { ...finding, links: [...finding.links, ...f.finding(await f.contribute(token)).links] },
       f.finding(source, 'reproduction'),
     ]) {
       const reader = await f.user('reader' + index++)

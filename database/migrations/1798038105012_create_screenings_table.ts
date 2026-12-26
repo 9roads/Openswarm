@@ -12,7 +12,7 @@ export default class extends BaseSchema {
       t.uuid('agent').notNullable()
       t.integer('generation').notNullable()
       t.text('request_key').notNullable()
-      t.text('base').notNullable()
+      t.text('base').nullable()
       t.text('oid').notNullable()
       t.text('action').notNullable()
       t.uuid('parent')
@@ -43,9 +43,12 @@ export default class extends BaseSchema {
     })
     this.schema.raw(`
       CREATE UNIQUE INDEX screening_active_tip ON screenings(mission,oid) WHERE state IN ('pending','approved');
-      CREATE UNIQUE INDEX screening_one_child ON screenings(mission,attempt,base) WHERE state IN ('pending','approved');
+      CREATE UNIQUE INDEX screening_one_child ON screenings(mission,attempt,base)
+        NULLS NOT DISTINCT WHERE state IN ('pending','approved');
       CREATE INDEX screening_agent ON screenings(mission,agent) WHERE state IN ('pending','approved');
       CREATE INDEX screening_reviewer ON screenings(mission,editor) WHERE state='pending';
+      CREATE INDEX unsettled_screenings ON screenings(mission,attempt)
+        WHERE state NOT IN ('published','rejected','expired','blocked');
       CREATE INDEX screening_expiry ON screenings(mission,expires_at) WHERE state='pending'
     `)
   }

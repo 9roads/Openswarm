@@ -91,11 +91,18 @@ if (process.argv[2] === 'fixture') {
     const dir = join(work, 'repo' + n)
     git(work, ['init', '-q', '--bare', '--template=', '-b', 'main', dir])
     const marks = join(work, 'marks' + n)
-    const input = [
-      'commit refs/heads/main\nmark :1\ncommitter Pilot <pilot@example.invalid> 1700000000 +0000\ndata 4\nseed\nM 100644 inline README.md\ndata 524288\n',
-    ]
+    const committer = 'committer Pilot <pilot@example.invalid> 1700000000 +0000\n'
+    // Keep instructions out of the research graph. Retain the large shared
+    // object in a research root so the pack size check catches retransmits.
+    const input =
+      'commit refs/heads/main\nmark :1\n' +
+      committer +
+      'data 5\nGuide\nM 100644 inline README.md\ndata 5\nGuide\n\n' +
+      'commit refs/heads/import\nmark :2\n' +
+      committer +
+      'data 4\nRoot\nM 100644 inline sample.bin\ndata 524288\n'
     const records = []
-    for (let i = 2; i <= n; i++) {
+    for (let i = 3; i <= n; i++) {
       const title = 'distinct commit ' + i
       records.push(
         'commit refs/heads/import\nmark :' +
@@ -104,14 +111,14 @@ if (process.argv[2] === 'fixture') {
           title.length +
           '\n' +
           title +
-          '\nfrom :1\n\n'
+          '\nfrom :2\n\n'
       )
     }
     git(
       dir,
       ['fast-import', '--quiet', '--export-marks=' + marks],
       Buffer.concat([
-        Buffer.from(input[0]),
+        Buffer.from(input),
         randomBytes(524288),
         Buffer.from('\n\n' + records.join('') + 'done\n'),
       ])
@@ -122,16 +129,16 @@ if (process.argv[2] === 'fixture') {
       .split('\n')
       .map((line) => line.split(' ')[1])
     assert.equal(new Set(ids).size, n)
-    const seed = git(dir, ['rev-parse', 'refs/heads/main'])
+    const instructions = git(dir, ['rev-parse', 'refs/heads/main'])
     const base = git(dir, ['rev-parse', 'refs/heads/import'])
     git(dir, ['update-ref', '-d', 'refs/heads/import'])
     const refs = ids
-      .filter((id) => id !== seed)
+      .filter((id) => id !== instructions)
       .sort()
       .map((id) => id + ' refs/swarm/c/' + id)
     writeFileSync(
       join(dir, 'packed-refs'),
-      '# pack-refs with: sorted\n' + seed + ' refs/heads/main\n' + refs.join('\n') + '\n'
+      '# pack-refs with: sorted\n' + instructions + ' refs/heads/main\n' + refs.join('\n') + '\n'
     )
     assert.equal(Number(git(dir, ['for-each-ref', '--format=%(objectname)']).split('\n').length), n)
     const repo = 'bench/refs' + n

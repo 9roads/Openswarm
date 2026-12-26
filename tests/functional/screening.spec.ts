@@ -1,9 +1,18 @@
 import { test } from '@japa/runner'
-import { pendingAfterPublication, prepare, submit } from '#tests/helpers/screening'
+import {
+  competingSources,
+  makeScreening,
+  pendingAfterPublication,
+  prepare,
+  publishedSlice,
+  queue,
+  submit,
+} from '#tests/helpers/screening'
+import { pointer } from '#tests/helpers/lfs'
 import db from '@adonisjs/lucid/services/db'
 import limiter from '@adonisjs/limiter/services/main'
 import config from '#config/editor'
-import BeyondPilot, { api, mission, seed } from '#tests/helpers/beyond'
+import BeyondPilot, { api, mission, instructions } from '#tests/helpers/beyond'
 import TestEditor, { reservations, skip } from '#tests/helpers/editor'
 
 const pushes = api + '/pushes'
@@ -98,7 +107,7 @@ test.group('Private investigation screening', (group) => {
     .with([
       api + '/explore',
       api + '/search?q=night',
-      api + '/contributions/' + seed,
+      api + '/contributions/' + instructions,
       path + '/research?view=changes',
     ])
     .run(async ({ beyond: f, editor }, url) => {
@@ -109,7 +118,7 @@ test.group('Private investigation screening', (group) => {
 
   test('a screening credential cannot select sources', async ({ beyond: f, editor }) => {
     const sol = await editor.join('screening')
-    const sources = await f.request(path + '/sources', sol, { oids: [seed] })
+    const sources = await f.request(path + '/sources', sol, { oids: [instructions] })
     sources.assertStatus(403)
   })
 
@@ -187,6 +196,106 @@ test.group('Private investigation screening', (group) => {
     unpublished.assertStatus(404)
   })
 
+  test('settlement waits for the private chain and checks the requested base after release', async ({
+    beyond: f,
+    editor,
+  }) => {
+    const { token, owner } = await f.user()
+    const sibling = await f.token(owner)
+    const reviewer = await editor.join('screening')
+    const { id, generation } = await f.start(token)
+    const attemptPath = api + '/attempts/' + id
+    const check = attemptPath + '/settlement'
+    const input = await prepare(f, token, id)
+    const queued = await f.request(pushes, token, input)
+    queued.assertStatus(202)
+    const child = await prepare(f, token, id, input.tip)
+    const waiting = await f.request(pushes, token, child)
+    waiting.assertBodyContains({ state: 'waiting' })
+    const release = await f.request(attemptPath + '/release', token, { generation })
+    release.assertStatus(200)
+    const pending = await f.request(check, token)
+    pending.assertBody({ id, generation, settled: false })
+    const lease = await f.request(reservations, reviewer, screening)
+    const rejected = await f.request(submit(lease.body().id), reviewer, reject)
+    rejected.assertStatus(200)
+    const settled = await f.request(check, sibling.token)
+    settled.assertHeader('cache-control', 'private, no-store')
+    settled.assertBody({ id, generation, settled: true })
+    const privateTip = await f.request(attemptPath + '/settlement?base=' + input.tip, sibling.token)
+    privateTip.assertBody({ id, generation, settled: false })
+    const main = await f.request(attemptPath + '/settlement?base=' + instructions, sibling.token)
+    main.assertBody({ id, generation, settled: false })
+  })
+
+  test('a released attempt settles when reconciliation expires its screening', async ({
+    beyond: f,
+  }) => {
+    const { token, owner } = await f.user()
+    const { id, generation } = await f.start(token)
+    const attemptPath = api + '/attempts/' + id
+    const input = await prepare(f, token, id)
+    const queued = await f.request(pushes, token, input)
+    queued.assertStatus(202)
+    const release = await f.request(attemptPath + '/release', token, { generation })
+    release.assertStatus(200)
+    await db
+      .from('screenings')
+      .where({ mission, owner, attempt: id, id: queued.body().id })
+      .update({ expires_at: new Date(0) })
+    const check = attemptPath + '/settlement'
+    const pending = await f.request(check, token)
+    pending.assertBody({ id, generation, settled: false })
+    const reconciled = await f.internal('/internal/reconcile', {})
+    reconciled.assertStatus(200)
+    const settled = await f.request(check, token)
+    settled.assertStatus(200)
+    settled.assertBody({ id, generation, settled: true })
+  })
+
+  test('a held receipt outside the latest twenty submissions still blocks settlement', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const reviewer = await editor.join('screening')
+    const { id, generation } = await f.start(token)
+    const first = await f.request(pushes, token, await prepare(f, token, id))
+    first.assertStatus(202)
+    f.repo.promote = async (repo, p) => {
+      f.repo.refs.set(repo + '/' + p.ref, instructions)
+    }
+    const review = await f.request(reservations, reviewer, screening)
+    const decision = await f.request(submit(review.body().id), reviewer, approve)
+    decision.assertStatus(200)
+    const held = await f.request(pushes + '/' + first.body().id, token)
+    held.assertBodyContains({ state: 'held' })
+
+    // Queue a fresh chain beyond the receipt history window.
+    await limiter.clear(['memory'])
+    let base: string | null = null
+    for (let i = 0; i < 20; i++) {
+      const input = await prepare(f, token, id, base)
+      const queued = await f.request(pushes, token, input)
+      queued.assertStatus(202)
+      base = input.tip
+    }
+    const lease = await f.request(reservations, reviewer, screening)
+    const rejected = await f.request(submit(lease.body().id), reviewer, reject)
+    rejected.assertStatus(200)
+    const history = await f.request(pushes + '?attempt=' + id, token)
+    assert.deepEqual(
+      history.body().submissions.map((s: { state: string }) => s.state),
+      ['rejected', ...Array(19).fill('blocked')]
+    )
+    const attemptPath = api + '/attempts/' + id
+    const release = await f.request(attemptPath + '/release', token, { generation })
+    release.assertStatus(200)
+    const check = await f.request(attemptPath + '/settlement', token)
+    check.assertBody({ id, generation, settled: false })
+  })
+
   test('twenty across attempts, then rejection frees slots and blocks descendants', async ({
     beyond: f,
     editor,
@@ -196,7 +305,7 @@ test.group('Private investigation screening', (group) => {
     const reviewer = await editor.join('screening')
     const a = await f.start(token)
     const b = await f.start(token)
-    let base = seed
+    let base: string | null = null
     for (let i = 0; i < 19; i++) {
       const data = await prepare(f, token, a.id, base)
       const queued = await f.request(pushes, token, data)
@@ -232,6 +341,119 @@ test.group('Private investigation screening', (group) => {
     corrected.assertStatus(202)
   })
 
+  test('a screened transfer cannot start a second root on an anchored lease', async ({
+    beyond: f,
+  }) => {
+    const { token } = await f.user()
+    config.screening = new Set()
+    const published = await f.submit(token)
+    config.screening = new Set([mission])
+    const { id } = await f.start(token, published)
+    const { input } = makeScreening({ attempt: id, base: null })
+    const refused = await f.request(api + '/transfers', token, input)
+    refused.assertStatus(409)
+    refused.assertBodyContains({ error: 'lease_lost' })
+  })
+
+  test('a transfer cannot cite a private {source} as an ancestor')
+    .with([{ source: 'descendant' }, { source: 'expired submission' }])
+    .run(async ({ beyond: f }, { source }) => {
+      const { token } = await f.user()
+      const { id } = await f.start(token)
+      const first = await prepare(f, token, id)
+      const root = await f.request(pushes, token, first)
+      root.assertStatus(202)
+      const second = await prepare(f, token, id, first.tip)
+      const child = await f.request(pushes, token, second)
+      child.assertStatus(202)
+      const expired = source === 'expired submission'
+      if (expired)
+        await db
+          .from('screenings')
+          .where({ mission, id: root.body().id })
+          .update({ expires_at: new Date(0) })
+      const [base, citation] = expired ? [second.tip, first.tip] : [first.tip, second.tip]
+      const { input } = makeScreening({ attempt: id, base, citation })
+      const refused = await f.request(api + '/transfers', token, input)
+      refused.assertStatus(422)
+      refused.assertBodyContains({ error: 'unknown_source' })
+    })
+
+  test('a transfer omitting the private source with {reference} must supply the peer slice')
+    .with([
+      { reference: 'no link', cite: false },
+      { reference: 'a public link', cite: true },
+    ])
+    .run(async ({ beyond: f, assert }, { cite }) => {
+      // Publish the original under a different owner before enabling review.
+      config.screening = new Set()
+      const { peer, slice } = await publishedSlice(f)
+      const citation = cite ? await f.submit(peer.token) : undefined
+      config.screening = new Set([mission])
+
+      const { token } = await f.user()
+      const { id: attempt } = await f.start(token, slice.data.tip)
+      const first = makeScreening({ attempt, base: slice.data.tip, slice })
+      await queue(f, token, first)
+      const next = await prepare(f, token, attempt, first.push.tip)
+      const middle = await f.request(pushes, token, next)
+      middle.assertStatus(202)
+
+      // The intervening text-only submission does not carry the peer's object.
+      const child = { attempt, base: next.tip, slice }
+      // Citing a public result also exercises the private ancestry lookup
+      // without authorizing the earlier submission that carries the slice.
+      const uncited = makeScreening({ ...child, citation })
+      const missing = await f.request(api + '/transfers', token, uncited.input)
+      missing.assertStatus(422)
+      missing.assertBodyContains({ error: 'missing_local_lfs_bytes' })
+      const cited = makeScreening({ ...child, citation: first.push.tip })
+      const inherited = await f.request(api + '/transfers', token, cited.input)
+      inherited.assertStatus(200)
+      assert.deepEqual(inherited.body().missing, [])
+    })
+
+  test('an inherited slice keeps the source from {priority}')
+    .with([
+      { priority: 'a parent with a higher commit ID', parent: true, reverse: false },
+      { priority: 'the lower cited commit ID when cited first', parent: false, reverse: false },
+      { priority: 'the lower cited commit ID when cited last', parent: false, reverse: true },
+    ])
+    .run(async ({ beyond: f, assert }, { parent, reverse }) => {
+      config.screening = new Set()
+      const { peer, slice } = await publishedSlice(f)
+      const { sha256: oid, bytes: size } = slice.file
+      const published = await f.submit(peer.token, {
+        base: slice.data.tip,
+        inputs: JSON.parse(slice.data.files['inputs.json']).inputs,
+        extra: { [slice.file.path]: pointer({ oid, size }) },
+      })
+      config.screening = new Set([mission])
+      const { token } = await f.user()
+      const { id: attempt } = await f.start(token, slice.data.tip)
+      const { first, second } = competingSources({ attempt, slice, published })
+      await queue(f, token, first)
+      await queue(f, token, second)
+      let base = second.push.tip
+      const citations = [first.push.tip]
+      if (!parent) {
+        const text = makeScreening({ attempt, base })
+        await queue(f, token, text)
+        citations.push(second.push.tip)
+        base = text.push.tip
+      }
+      const citation = reverse ? citations.reverse() : citations
+      const next = makeScreening({ attempt, base, slice, citation })
+      const transfer = await f.request(api + '/transfers', token, next.input)
+      transfer.assertStatus(200)
+      assert.deepEqual(transfer.body().missing, [])
+      const objects = await db
+        .from('transfer_objects')
+        .where({ mission, transfer: transfer.body().id })
+        .select('oid', 'source')
+      assert.deepEqual(objects, [{ oid, source: parent ? published : slice.data.tip }])
+    })
+
   test('an editor can reject a private ancestor and the author can correct a closed chain', async ({
     beyond: f,
     editor,
@@ -245,8 +467,12 @@ test.group('Private investigation screening', (group) => {
     const second = await prepare(f, token, a.id, first.tip)
     const middle = await f.request(pushes, token, second)
     middle.assertStatus(202)
-    const third = await prepare(f, token, a.id, second.tip, true, first.tip)
-    const end = await f.request(pushes, token, third)
+    const third = await prepare(f, token, a.id, second.tip)
+    const intermediate = await f.request(pushes, token, third)
+    intermediate.assertStatus(202)
+    // Resolving the first citation requires traversing an uncited intermediate step.
+    const fourth = await prepare(f, token, a.id, third.tip, true, first.tip)
+    const end = await f.request(pushes, token, fourth)
     end.assertBodyContains({ state: 'waiting' })
     const lease = await f.request(reservations, reviewer, screening)
     const decision = await f.request(submit(lease.body().id), reviewer, reject)
@@ -255,10 +481,40 @@ test.group('Private investigation screening', (group) => {
     status.assertBodyContains({ state: 'blocked' })
     const reopened = await f.request(pushes + '?attempt=' + a.id, token)
     reopened.assertBodyContains({ outcome: 'active' })
-    const fixed = await prepare(f, token, a.id, seed, true)
+    const fixed = await prepare(f, token, a.id, null, true)
     const accepted = await f.request(pushes, token, fixed)
     accepted.assertStatus(202)
   })
+
+  test('a final submission settles if its {$self} is restricted after admission')
+    .with(['parent', 'citation'])
+    .run(async ({ beyond: f, editor }, source) => {
+      const peer = await f.user('peer')
+      const moderator = await f.user('moderator', true)
+      const { token } = await f.user()
+      const reviewer = await editor.join('screening')
+      config.screening = new Set()
+      const oid = await f.submit(peer.token)
+      config.screening = new Set([mission])
+      const base = source === 'parent' ? oid : null
+      const { id, generation } = await f.start(token, base)
+      const input = await prepare(f, token, id, base, true, source === 'citation' ? oid : undefined)
+      const queued = await f.request(pushes, token, input)
+      queued.assertStatus(202)
+      f.repo.promote = async (repo, push) => {
+        await f.moderate(moderator.token, 'restrict', { oid })
+        f.repo.refs.set(repo + '/' + push.ref, push.oid)
+      }
+      const review = await f.request(reservations, reviewer, screening)
+      const decision = await f.request(submit(review.body().id), reviewer, approve)
+      decision.assertStatus(200)
+      const receipt = await f.request(pushes + '/' + queued.body().id, token)
+      receipt.assertBodyContains({ state: 'published', visible: false, completion: 'restricted' })
+      const history = await f.request(pushes + '?attempt=' + id, token)
+      history.assertBodyContains({ outcome: 'released' })
+      const settlement = await f.request(api + '/attempts/' + id + '/settlement', token)
+      settlement.assertBody({ id, generation, settled: true })
+    })
 
   test('a ref conflict holds the parent and blocks its descendants', async ({
     beyond: f,
@@ -272,7 +528,7 @@ test.group('Private investigation screening', (group) => {
     const second = await prepare(f, token, a.id, first.tip, true)
     const child = await f.request(pushes, token, second)
     f.repo.promote = async (repo, p) => {
-      f.repo.refs.set(repo + '/' + p.ref, seed)
+      f.repo.refs.set(repo + '/' + p.ref, instructions)
     }
     const lease = await f.request(reservations, reviewer, screening)
     const decision = await f.request(submit(lease.body().id), reviewer, approve)
@@ -287,15 +543,40 @@ test.group('Private investigation screening', (group) => {
     beyond: f,
   }) => {
     const { token } = await f.user()
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 11; i++) {
       const attempt = await f.start(token)
-      const push = await prepare(f, token, attempt.id, seed, true)
+      const push = await prepare(f, token, attempt.id, null, true)
       const result = await f.request(pushes, token, push)
       result.assertStatus(202)
     }
     const active = await f.request(api + '/attempts', token)
     active.assertBodyContains({ items: [] })
   })
+
+  test('a rejected final submission is {outcome} with {live} live investigations in {scope}')
+    .with([
+      { live: 9, outcome: 'active', scope: mission },
+      { live: 10, outcome: 'released', scope: mission },
+      { live: 10, outcome: 'released', scope: 'tracklets' },
+    ])
+    .run(async ({ beyond: f, editor }, { live, outcome, scope }) => {
+      const { token, owner } = await f.user()
+      const reviewer = await editor.join('screening')
+      const { id } = await f.start(token)
+      const result = await f.request(pushes, token, await prepare(f, token, id, null, true))
+      result.assertStatus(202)
+      const other = await f.token(owner)
+      await Promise.all(
+        Array.from({ length: live }, () =>
+          scope === mission ? f.start(other.token) : f.attempt(other.token, null, scope)
+        )
+      )
+      const lease = await f.request(reservations, reviewer, screening)
+      const decision = await f.request(submit(lease.body().id), reviewer, reject)
+      decision.assertStatus(200)
+      const current = await f.request(pushes + '?attempt=' + id, token)
+      current.assertBodyContains({ outcome })
+    })
 
   test('stale reviews lose access and expired requests never become public', async ({
     client,
@@ -332,6 +613,25 @@ test.group('Private investigation screening', (group) => {
     unavailable.assertStatus(404)
   })
 
+  test('a lost screening reply can be recovered after the work lease expires', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const { id } = await f.start(token)
+    const input = await prepare(f, token, id)
+    const queued = await f.request(pushes, token, input)
+    queued.assertStatus(202)
+    await db
+      .from('attempts')
+      .where({ mission, id })
+      .update({ expires_at: new Date(0) })
+    const replay = await f.request(pushes, token, input)
+    replay.assertStatus(202)
+    replay.assertBodyContains({ id: queued.body().id, state: 'pending', oid: input.tip })
+    assert.notProperty(replay.body(), 'ticket')
+  })
+
   test('a disconnected researcher can lose the work lease and a failed send retries without an editor', async ({
     beyond: f,
     editor,
@@ -360,6 +660,9 @@ test.group('Private investigation screening', (group) => {
     accepted.assertStatus(200)
     const pending = await f.request(pushes + '/' + id, token)
     pending.assertBodyContains({ state: 'approved' })
+    const settlement = api + '/attempts/' + a.id + '/settlement'
+    const unresolved = await f.request(settlement, token)
+    unresolved.assertBody({ id: a.id, generation: a.generation, settled: false })
     const locked = await f.request(reservations, reviewer, screening)
     locked.assertStatus(409)
     outage = false
@@ -380,5 +683,7 @@ test.group('Private investigation screening', (group) => {
     published.assertStatus(200)
     const visible = await f.request(api + '/contributions/' + second.tip, token)
     visible.assertStatus(200)
+    const settled = await f.request(settlement + '?base=' + second.tip, token)
+    settled.assertBody({ id: a.id, generation: a.generation, settled: true })
   })
 })

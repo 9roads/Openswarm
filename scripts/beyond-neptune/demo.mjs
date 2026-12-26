@@ -51,6 +51,7 @@ const ignitor = new Ignitor(root, { importer }).tap((app) => {
   })
   app.ready(async () => {
     const { default: participant } = await import('#config/participant')
+    const { default: BeyondTransformer } = await import('#transformers/beyond_transformer')
     const { default: MissionMiddleware } = await import('#middleware/mission_middleware')
     const { default: Journal } = await import('#missions/beyond-neptune/beyond_journal_service')
     const { default: data } = await import('./demo_data.mjs')
@@ -60,7 +61,9 @@ const ignitor = new Ignitor(root, { importer }).tap((app) => {
         if (options?.slug !== 'beyond-neptune') return ctx.response.notFound()
         ctx.inertia.share({
           beyondDemo: true,
-          swarmRelease: ctx.inertia.always(participant.release),
+          swarmPrompt: ctx.inertia.always(
+            BeyondTransformer.joinPrompt(participant.origin, participant.release)
+          ),
         })
         return next()
       },

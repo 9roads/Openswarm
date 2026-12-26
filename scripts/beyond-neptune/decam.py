@@ -94,7 +94,7 @@ def cached(args, requests, bound, meter, deadline):
     with archive.reserve(args.cache, args.investigation, len(missing) * bound, len(missing), meter):
         with ExitStack() as stack:
             for key, (url, _) in missing.items():
-                path = stack.enter_context(archive.download(url, args.cache, bound, meter, deadline))
+                path = stack.enter_context(archive.download(url, args.cache, bound, meter, deadline, name=key))
                 files[key] = (path, sha256(path.read_bytes()).hexdigest())
             yield files
             for key, (_, prefix) in missing.items():

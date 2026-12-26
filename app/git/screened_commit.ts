@@ -16,7 +16,7 @@ export default class ScreenedCommit {
 
   constructor(
     readonly snapshot: Snapshot,
-    base: string,
+    base: string | null,
     controls: string[]
   ) {
     const { commit, files } = snapshot
@@ -46,15 +46,17 @@ export default class ScreenedCommit {
     const root = this.#directory('', paths)
     const identity = /^[^<>\p{Cc}]+ <[^<>\p{Cc}]*> (?:0|[1-9][0-9]{0,10}) [+-][0-9]{4}$/u
     const headers = commit.split('\n\n', 1)[0].split('\n')
+    const committer = headers.pop()
+    const author = headers.pop()
     if (
       !commit.includes('\n\n') ||
-      headers.length !== 4 ||
+      headers.length !== (base === null ? 1 : 2) ||
       headers[0] !== 'tree ' + root ||
-      headers[1] !== 'parent ' + base ||
-      !headers[2].startsWith('author ') ||
-      !headers[3].startsWith('committer ') ||
-      !identity.test(headers[2].slice(7)) ||
-      !identity.test(headers[3].slice(10))
+      (base !== null && headers[1] !== 'parent ' + base) ||
+      !author?.startsWith('author ') ||
+      !committer?.startsWith('committer ') ||
+      !identity.test(author.slice(7)) ||
+      !identity.test(committer.slice(10))
     )
       throw invalid
     this.tree = digest(this.#objects.get(root)!.bytes)

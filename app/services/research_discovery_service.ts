@@ -83,7 +83,7 @@ export default class ResearchDiscoveryService {
         SELECT oid FROM contributions WHERE mission=? AND visible AND kind='hypothesis' AND oid>=?
         ORDER BY oid LIMIT 64
       ), candidates AS MATERIALIZED (
-        (SELECT oid FROM contributions WHERE mission=? AND visible AND kind<>'seed'
+        (SELECT oid FROM contributions WHERE mission=? AND visible
           ORDER BY created_at DESC,oid LIMIT 64)
         UNION
         SELECT oid FROM questions
@@ -114,7 +114,7 @@ export default class ResearchDiscoveryService {
             ELSE 'Recent work'
           END AS reason
         FROM assessed_contributions c LEFT JOIN activity a ON a.branch=c.oid
-        WHERE c.mission=? AND c.visible AND c.kind<>'seed' AND c.oid IN (SELECT oid FROM candidates)
+        WHERE c.mission=? AND c.visible AND c.oid IN (SELECT oid FROM candidates)
       ), ordered AS (
         SELECT oid,reason,row_number() OVER (PARTITION BY reason ORDER BY
           researchers,
@@ -127,7 +127,7 @@ export default class ResearchDiscoveryService {
       ), page AS (
         (SELECT * FROM picks ORDER BY rank LIMIT 9 OFFSET ?)
         UNION ALL
-        (SELECT oid,'Earlier work',33 FROM contributions WHERE mission=? AND visible AND kind<>'seed'
+        (SELECT oid,'Earlier work',33 FROM contributions WHERE mission=? AND visible
           AND oid NOT IN (SELECT oid FROM picks)
           ORDER BY created_at DESC,oid LIMIT 9 OFFSET greatest(0,?-(SELECT count(*) FROM picks)))
       )
@@ -155,7 +155,7 @@ export default class ResearchDiscoveryService {
   }
 
   async #exploration(mission: string, adaptive: boolean) {
-    // One row per Develop start, independent of publications and lease expiry.
+    // Fresh starts have no starting branch. Sample only anchored Develop starts.
     // After 256 starts the remaining weight is below 0.000003% of the total.
     // Walk each distinct starting base once, including links on results.
     const {
@@ -170,7 +170,7 @@ export default class ResearchDiscoveryService {
         JOIN contributions b ON (b.mission,b.oid)=(a.mission,a.base) AND b.visible
         JOIN contributions h ON (h.mission,h.oid)=(a.mission,b.branch) AND h.visible
         JOIN contributions t ON (t.mission,t.oid)=(a.mission,a.tip) AND t.visible
-        WHERE a.mission=:mission AND a.activity='develop' AND a.task IS NULL
+        WHERE a.mission=:mission AND a.activity='develop' AND a.base IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM mission_suspensions s
             WHERE (s.mission,s.owner)=(a.mission,a.owner))
         ORDER BY a.created_at DESC,a.id LIMIT 256
@@ -195,7 +195,7 @@ export default class ResearchDiscoveryService {
                SELECT DISTINCT source FROM dependencies WHERE dependent=w.oid
              ) e
              JOIN contributions p ON p.mission=:mission AND p.oid=e.source
-               AND p.visible AND p.kind<>'seed'
+               AND p.visible
              WHERE w.oid=start.oid OR w.oid<>ALL(bases.ids)
              ORDER BY p.oid)
           )
@@ -261,7 +261,7 @@ export default class ResearchDiscoveryService {
         GROUP BY age
       )
       SELECT NOT EXISTS (
-        SELECT 1 FROM contributions WHERE mission=:mission AND visible AND kind<>'seed'
+        SELECT 1 FROM contributions WHERE mission=:mission AND visible
       ) AS empty,coalesce(json_agg(base ORDER BY created_at DESC,id),'[]') AS starts,
         count(DISTINCT branch)::integer AS branches,
         coalesce((SELECT json_object_agg(oid,

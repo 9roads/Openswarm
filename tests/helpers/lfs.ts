@@ -6,7 +6,7 @@ import swarm from '#config/swarm'
 import { digest } from '#lib/protocol'
 import type { LfsObject, ResearchRecord } from '#types/protocol'
 import type { StorageAction } from '#types/lfs'
-import ResearchPilot, { api, root, mission } from '#tests/helpers/research'
+import ResearchPilot, { api, mission } from '#tests/helpers/research'
 
 export const batches = '/info/lfs/objects/batch'
 export const transfers = api + '/transfers'
@@ -113,7 +113,7 @@ export default class LfsPilot extends ResearchPilot {
 
   async prepare(
     token: string,
-    base = root,
+    base: string | null = null,
     extra: Record<string, string> = paths,
     record: Partial<ResearchRecord> = {},
     available?: string[]

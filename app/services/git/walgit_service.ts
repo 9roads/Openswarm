@@ -17,7 +17,7 @@ export default class WalgitService {
         agent: p.agent,
         push: p.id,
         base: p.base,
-        baseRef: reference(p.base, mission.seed),
+        baseRef: p.base === null ? null : reference(p.base),
         tip: p.oid,
         destination: p.ref,
         attempt: p.attempt,
@@ -72,6 +72,12 @@ export default class WalgitService {
     const report = await response.text()
     if (report.includes('invalid pack, parent or snapshot'))
       throw new SwarmException('git_pack_rejected', 422)
+  }
+
+  async instructions(repo: string) {
+    const oid = await this.ref(repo, 'refs/heads/main')
+    if (oid === null) throw new SwarmException('missing_mission_instructions', 503)
+    return oid
   }
 
   async ref(repo: string, ref: string): Promise<string | null> {

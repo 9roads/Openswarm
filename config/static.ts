@@ -1,4 +1,5 @@
 import { defineConfig } from '@adonisjs/static'
+import participant from '#config/participant'
 
 /**
  * Configuration options to tweak the static files middleware.
@@ -18,7 +19,12 @@ const staticServerConfig = defineConfig({
    * skips the filesystem and goes to your routes. Add the path of each
    * file or folder that you put in the "public" directory.
    */
-  prefixes: ['/assets', '/openswarm', '/favicon.ico', '/robots.txt'],
+  prefixes: [
+    '/assets',
+    ...(participant.release ? ['/openswarm'] : []),
+    '/favicon.ico',
+    '/robots.txt',
+  ],
 
   /**
    * Generate ETag headers for client/proxy caching.

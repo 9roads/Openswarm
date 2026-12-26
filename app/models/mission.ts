@@ -31,6 +31,19 @@ export default class Mission extends MissionSchema {
     return mission
   }
 
+  // An operator must be able to remove an existing exemption during a pause.
+  // Lock the stored mission first so a concurrent grant cannot slip past it.
+  static async lockScreening(trx: Trx, slug: string, action: 'grant' | 'status' | 'revoke') {
+    const mission = await Mission.query({ client: trx }).where('slug', slug).forUpdate().first()
+    if (
+      !mission ||
+      !Object.hasOwn(missionServices, slug) ||
+      (!mission.enabled && action !== 'revoke')
+    )
+      throw new SwarmException('unknown_mission', 404)
+    return mission
+  }
+
   async service(): Promise<MissionService> {
     if (!this.enabled || !Object.hasOwn(missionServices, this.slug))
       throw new SwarmException('unknown_mission', 404)
@@ -48,7 +61,6 @@ export default class Mission extends MissionSchema {
         repo: this.repo,
         enabled: true,
         version: this.version,
-        seed: this.seed,
       })
       .forUpdate()
       .first()
@@ -180,7 +192,7 @@ export default class Mission extends MissionSchema {
   async progressSnapshot(trx: Trx) {
     const row = await trx
       .from('missions')
-      .where({ slug: this.slug, enabled: true, seed: this.seed, version: this.version })
+      .where({ slug: this.slug, enabled: true, repo: this.repo, version: this.version })
       .select(
         'next_seq',
         'edition_revision',

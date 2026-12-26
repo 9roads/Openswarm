@@ -102,16 +102,21 @@ export default class ReconciliationService {
     const held: string[][] = []
     const conflicts = []
     for (const event of events) {
-      const row = receipts.find((r) => r.ref === event.ref_name)
-      const seed = event.ref_name === 'refs/heads/main'
-      const expected = seed ? m.seed : row?.oid
       const key = [event.seq, event.ref_name]
+      // Only maintainers can move main. A delayed notification can describe
+      // an older revision, so check existence in the audit, not against a receipt.
+      if (event.ref_name === 'refs/heads/main' && event.new_oid !== '0'.repeat(40)) {
+        done.push(key)
+        continue
+      }
+      const row = receipts.find((r) => r.ref === event.ref_name)
+      const expected = row?.oid
       if (
         !expected ||
         expected !== event.new_oid ||
         event.old_oid !== '0'.repeat(40) ||
         row?.state === 'held' ||
-        (!seed && row?.id !== event.correlation_id)
+        row?.id !== event.correlation_id
       ) {
         held.push(key)
         conflicts.push({
@@ -165,7 +170,7 @@ export default class ReconciliationService {
             .orderBy('ref')
             .limit(16)
             .select('ref', 'oid')
-    if (!m.auditSeen) indexed.unshift({ ref: 'refs/heads/main', oid: m.seed })
+    if (!m.auditSeen) indexed.unshift({ ref: 'refs/heads/main', oid: null })
     const raw = await this.git.request<unknown>('/_swarm/audit', {
       repo: m.repo,
       after: afterName,
@@ -189,10 +194,8 @@ export default class ReconciliationService {
         page.refs.map((r) => r.name)
       )
       .select('ref', 'oid')
-    const issues = page.refs.filter((r) =>
-      r.name === 'refs/heads/main'
-        ? r.oid !== m.seed
-        : !known.some((p) => p.ref === r.name && p.oid === r.oid)
+    const issues = page.refs.filter(
+      (r) => r.name !== 'refs/heads/main' && !known.some((p) => p.ref === r.name && p.oid === r.oid)
     )
     await this.conflicts.recordMany(
       mission,
@@ -200,24 +203,21 @@ export default class ReconciliationService {
         ref: issue.name,
         observed: issue.oid,
         reason: 'unmatched_ref',
-        expected:
-          issue.name === 'refs/heads/main'
-            ? m.seed
-            : (known.find((r) => r.ref === issue.name)?.oid ?? null),
+        expected: known.find((r) => r.ref === issue.name)?.oid ?? null,
       }))
     )
     const mismatches = []
     for (const [i, { name, oid: observed }] of page.checked.entries()) {
       const expected = indexed[i].oid
-      if (observed === expected) continue
-      issues.push({ name, oid: expected })
+      if (name === 'refs/heads/main' ? observed !== null : observed === expected) continue
+      if (expected !== null) issues.push({ name, oid: expected })
       mismatches.push({ ref: name, observed, expected })
     }
     // Only an explicit null confirms absence. Hold proven discrepancies once
     // and leave both cursors unchanged if the reply ended partway through.
     await this.conflicts.hold(m, mismatches)
     if (mismatches.some((r) => r.ref === 'refs/heads/main'))
-      throw new Error('Divergent seed, mission disabled')
+      throw new Error('Missing mission instructions, mission disabled')
     if (page.checked.length !== indexed.length) throw new Error('Incomplete audit readback')
     // A completed side stays exhausted until both comparisons and the WAL
     // are done. Otherwise differently sized pages restart each other forever.

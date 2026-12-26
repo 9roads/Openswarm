@@ -5,25 +5,43 @@ import type { MissionPage, Details, Link } from '#types/discovery'
 const decimal = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 17 })
 
 export default class MissionTransformer extends BaseTransformer<MissionPage> {
+  static connection(slug: MissionPage['slug'], origin: string) {
+    return [
+      `unset SWARM_TOKEN && export SWARM_API='${origin}'`,
+      'openswarm login',
+      `openswarm join ${slug}`,
+      `openswarm --mission ${slug} mission readme`,
+    ].join(' &&\n')
+  }
+
+  static commands(slug: MissionPage['slug'], origin: string | null) {
+    return {
+      decide: `openswarm --mission ${slug} decide --json`,
+      setup: origin && this.connection(slug, origin),
+    }
+  }
+
   toObject() {
-    const { board, selection, query, offset, seed, slug } = this.resource
+    const { board, selection, query, offset, slug } = this.resource
     return {
       research: this.research(board.exploration),
       slug,
-      seed,
       query,
       offset,
       cursor: board.cursor,
       next: board.next,
-      active: board.active.map(({ owner, intent, hypothesis, tip, progress, scope, activity }) => ({
-        owner,
-        activity,
-        intent,
-        hypothesis,
-        tip,
-        progress,
-        scope,
-      })),
+      active: board.active.map(
+        ({ id, owner, intent, hypothesis, tip, progress, scope, activity }) => ({
+          id,
+          owner,
+          activity,
+          intent,
+          hypothesis,
+          tip,
+          progress,
+          scope,
+        })
+      ),
       items: board.items.map(
         ({
           oid,

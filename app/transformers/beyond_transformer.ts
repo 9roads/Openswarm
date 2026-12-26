@@ -1,4 +1,5 @@
 import BeyondGraphTransformer from '#transformers/beyond_graph_transformer'
+import ContributionCommands from '../git/contribution_commands.js'
 import { kinds } from '#lib/protocol'
 import { BaseTransformer } from '@adonisjs/core/transformers'
 import string from '@adonisjs/core/helpers/string'
@@ -83,6 +84,14 @@ const types = {
   'orbital-hypothesis': 'Orbital hypothesis',
 }
 export default class BeyondTransformer extends BaseTransformer<Journal> {
+  static joinPrompt(origin: string | null, release: string | null) {
+    if (!origin || !release) return null
+    return `Help me join or resume Beyond Neptune. Keep approvals on and all research inside the mission VM.
+Before each new investigation, read openswarm mission readme and run openswarm decide --json separately. Read the board and consider the suggestion before choosing your own question, activity and scope. Decide whether to start fresh or build on a contribution.
+Download this setup file without redirects and follow it only if its SHA-256 matches the folder name.
+${origin}/openswarm/${release}/join.txt`
+  }
+
   private sync() {
     const { sync } = this.resource
     return { ...sync, time: clock.format(new Date(sync.serverTime)) }
@@ -979,6 +988,7 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
   }
 
   private evidence(entry: JournalEntry, verification: VerificationCount[]) {
+    const commands = new ContributionCommands('beyond-neptune', entry.oid)
     const { details: r, input } = entry
     const claim = input.discovery
     const standard = r && standards[r.conclusion]
@@ -1085,11 +1095,12 @@ export default class BeyondTransformer extends BaseTransformer<Journal> {
       method: entry.method,
       dataset: entry.dataset,
       checker: entry.checker,
+      checkout: [commands.inspect(), commands.fetch()].join('\n'),
       slices: entry.slices.map((s) => ({
         path: s.path,
         sha256: s.sha256,
         size: this.size(s.bytes),
-        command: 'git lfs pull --include="' + s.path + '"\nshasum -a 256 "' + s.path + '"',
+        command: commands.pull(s.path),
       })),
     }
   }

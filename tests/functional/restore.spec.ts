@@ -15,6 +15,29 @@ test.group('Pilot restore command', (group) => {
     return () => ace.ui.switchMode('normal')
   })
 
+  test('restore refuses to repair projections while the instructions ref is missing', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const { data } = await f.grant(token, { complete: true })
+    await f.publish(token, data)
+    await db.from('tracks').delete()
+    const main = data.repo + '/refs/heads/main'
+    f.repo.refs.delete(main)
+    const blocked = await ace.create(SwarmRestore, ['tracklets', '--apply'])
+    await blocked.exec()
+    blocked.assertFailed()
+    assert.equal(blocked.error?.message, 'missing_mission_instructions')
+    assert.isEmpty(await db.from('tracks'))
+
+    f.repo.refs.set(main, 'e'.repeat(40))
+    const repair = await ace.create(SwarmRestore, ['tracklets', '--apply'])
+    await repair.exec()
+    repair.assertSucceeded()
+    assert.lengthOf(await db.from('tracks'), 1)
+  })
+
   test('a dry run reports drift on the second page and only --apply writes a repair', async ({
     pilot: f,
     assert,
@@ -23,7 +46,8 @@ test.group('Pilot restore command', (group) => {
     let last = ''
     for (let index = 0; index < 33; index++) {
       const { token } = owners[index % 2]
-      const { data } = await f.grant(token, { complete: true })
+      const attempt = index === 32 ? await f.attempt(token, last) : undefined
+      const { data } = await f.grant(token, { complete: true, attempt })
       if (index === 32) {
         data.files['swarm.json'] = JSON.stringify({
           ...JSON.parse(data.files['swarm.json']),
@@ -52,7 +76,6 @@ test.group('Pilot restore command', (group) => {
     await clean.exec()
     clean.assertSucceeded()
     assert.lengthOf(await db.from('mission_events').where('type', 'published'), before.length)
-    assert.isEmpty(await db.from('tasks'))
     assert.lengthOf(await db.from('tracks'), 2)
     const board = await f.request(api + '/explore', owners[0].token)
     board.assertStatus(200)
@@ -77,7 +100,9 @@ test.group('Pilot restore command', (group) => {
     ])
     .run(async ({ pilot: f, assert }, { receipt, evaluation }) => {
       const { token } = await f.user()
-      const { data } = await f.grant(token)
+      const parent = await f.grant(token, { complete: true })
+      await f.publish(token, parent.data)
+      const { data } = await f.grant(token, { attempt: await f.attempt(token, parent.data.tip) })
       await f.publish(token, data)
       if (receipt) {
         await db
@@ -123,7 +148,7 @@ test.group('Pilot restore command', (group) => {
       ...JSON.parse(unscored.data.files['swarm.json']),
       kind: 'hypothesis',
       metadata: { difference: 'Use alternative inputs', test: 'Compare checker output' },
-      links: [{ target: passing.data.tip, relation: 'builds_on', why: 'Use the seed dataset' }],
+      links: [{ target: passing.data.tip, relation: 'builds_on', why: 'Use the earlier dataset' }],
     })
     await f.publish(token, unscored.data)
     await db.from('mosaics').delete()
@@ -178,7 +203,9 @@ test.group('Pilot restore command', (group) => {
     assert,
   }) => {
     const { token } = await f.user()
-    const { data } = await f.grant(token)
+    const parent = await f.grant(token, { complete: true })
+    await f.publish(token, parent.data)
+    const { data } = await f.grant(token, { attempt: await f.attempt(token, parent.data.tip) })
     await f.publish(token, data)
     await db.from('edges').delete()
     f.repo.onSnapshot = async () => {

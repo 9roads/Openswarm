@@ -90,7 +90,7 @@ export default class EmbeddingService {
         SELECT e.mission,e.oid,c.title,${content} AS content
         FROM contribution_embeddings e JOIN contributions c USING (mission,oid)
         JOIN missions m ON m.slug=e.mission
-        WHERE e.mission=? AND m.enabled AND c.visible AND c.kind<>'seed'
+        WHERE e.mission=? AND m.enabled AND c.visible
           AND e.embedding IS NULL AND e.retry_at<=now()
         ORDER BY e.retry_at,e.oid LIMIT 32 FOR UPDATE OF e SKIP LOCKED
       )

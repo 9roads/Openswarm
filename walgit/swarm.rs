@@ -87,8 +87,11 @@ struct Ticket {
     repo: String,
     push: String,
     actor: i64,
-    base: String,
-    base_ref: String,
+    // A root publication is explicit. Never treat missing fields as authorization.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    base: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    base_ref: Option<String>,
     tip: String,
     destination: String,
     exp: i64,
@@ -103,6 +106,22 @@ struct Ticket {
     attempt: String,
     generation: i32,
     action: String,
+}
+
+impl Ticket {
+    fn valid_parent(&self) -> bool {
+        match (&self.base, &self.base_ref) {
+            (None, None) => true,
+            (Some(base), Some(name)) => {
+                oid(base) && base != &self.tip && name == &format!("refs/swarm/c/{base}")
+            }
+            _ => false,
+        }
+    }
+
+    fn parent_exists(&self, view: &walgit_git::RefView) -> bool {
+        self.base_ref.as_ref().and_then(|name| view.get(name)) == self.base
+    }
 }
 
 fn mac(key: &str, data: &[u8]) -> Result<Hmac<Sha256>, ApiError> {
@@ -145,7 +164,7 @@ fn ticket(req: &Request, repo: &str) -> Result<Ticket, ApiError> {
         || t.repo != repo
         || t.exp <= chrono::Utc::now().timestamp()
         || !oid(&t.tip)
-        || !oid(&t.base)
+        || !t.valid_parent()
         || t.destination != format!("refs/swarm/c/{}", t.tip)
         || t.record != 16 * 1024
         || t.actor <= 0
@@ -154,8 +173,6 @@ fn ticket(req: &Request, repo: &str) -> Result<Ticket, ApiError> {
             .iter()
             .all(|v| uuid::Uuid::parse_str(v).is_ok())
         || !matches!(t.action.as_str(), "publish" | "complete")
-        || (t.base_ref != "refs/heads/main" && t.base_ref != format!("refs/swarm/c/{}", t.base))
-        || t.tip == t.base
         || t.file_policy
             .as_ref()
             .is_some_and(|v| !research::supported(v))
@@ -367,7 +384,7 @@ async fn protection(
 
 fn check_refs(handle: &RepoHandle, t: &Ticket) -> Result<(), ApiError> {
     let view = handle.local().ref_view().map_err(git_err)?;
-    if view.get(&t.base_ref).as_ref() != Some(&t.base) || view.get(&t.destination).is_some() {
+    if !t.parent_exists(&view) || view.get(&t.destination).is_some() {
         return Err(ApiError::Conflict(
             "base changed or destination exists".into(),
         ));
@@ -376,21 +393,32 @@ fn check_refs(handle: &RepoHandle, t: &Ticket) -> Result<(), ApiError> {
 }
 
 fn advertise(view: &walgit_git::RefView, t: &Ticket) -> Result<Response, ApiError> {
-    if view.get(&t.base_ref).as_ref() != Some(&t.base) {
+    if !t.parent_exists(view) {
         return Err(ApiError::Forbidden);
     }
     let mut buf = Vec::new();
     pktline::encode_text(&mut buf, "# service=git-receive-pack\n");
     pktline::encode_flush(&mut buf);
+    // Stock receive-pack advertises capabilities on a zero ID for an empty
+    // namespace. Only the authorized parent and an existing destination may
+    // be disclosed. In particular, never advertise main to a research push.
+    let destination = view.get(&t.destination);
+    let mut refs = t
+        .base
+        .as_ref()
+        .zip(t.base_ref.as_ref())
+        .into_iter()
+        .chain(destination.as_ref().map(|tip| (tip, &t.destination)));
+    let first = refs.next().map_or_else(
+        || format!("{} capabilities^{{}}", "0".repeat(40)),
+        |(id, name)| format!("{id} {name}"),
+    );
     pktline::encode_text(
         &mut buf,
-        &format!(
-            "{} {}\0report-status ofs-delta object-format=sha1 agent=openswarm/1\n",
-            t.base, t.base_ref
-        ),
+        &format!("{first}\0report-status ofs-delta object-format=sha1 agent=openswarm/1\n"),
     );
-    if let Some(tip) = view.get(&t.destination) {
-        pktline::encode_text(&mut buf, &format!("{tip} {}\n", t.destination));
+    for (id, name) in refs {
+        pktline::encode_text(&mut buf, &format!("{id} {name}\n"));
     }
     pktline::encode_flush(&mut buf);
     let mut res = text_response(
@@ -515,19 +543,15 @@ async fn internal(st: &AppState, req: Request, repos: &str) -> Result<Response, 
             .filter(|v| oid(v))
             .ok_or(ApiError::Forbidden)?
             .to_owned();
-        let base = data["base"]
-            .as_str()
-            .filter(|v| oid(v))
-            .ok_or(ApiError::Forbidden)?
-            .to_owned();
+        let base = match data.get("base") {
+            Some(Value::Null) => None,
+            Some(Value::String(id)) if oid(id) && id != &tip => Some(id.clone()),
+            _ => return Err(ApiError::Forbidden),
+        };
         let guard = h.sync().await.map_err(wal_err)?;
-        if h.local()
-            .ref_view()
-            .map_err(git_err)?
-            .get(&format!("refs/swarm/c/{tip}"))
-            .as_ref()
-            != Some(&tip)
-        {
+        let view = h.local().ref_view().map_err(git_err)?;
+        let published = |id: &str| view.get(&format!("refs/swarm/c/{id}")).as_deref() == Some(id);
+        if !published(&tip) || !base.as_deref().is_none_or(published) {
             return Err(ApiError::Forbidden);
         }
         let policy = data.get("filePolicy").cloned();
@@ -539,7 +563,7 @@ async fn internal(st: &AppState, req: Request, repos: &str) -> Result<Response, 
             snapshot(
                 &q,
                 &tip,
-                &base,
+                base.as_deref(),
                 allowed.as_deref(),
                 policy.as_ref(),
                 &mut HashSet::new(),
@@ -747,7 +771,7 @@ fn stage_pack(repo: &Path, bytes: &[u8], t: &Ticket) -> Checked<Stage> {
     let mut payload = snapshot(
         &q,
         &t.tip,
-        &t.base,
+        t.base.as_deref(),
         Some(&t.files),
         t.file_policy.as_ref(),
         &mut submitted,
@@ -771,27 +795,35 @@ fn stage_pack(repo: &Path, bytes: &[u8], t: &Ticket) -> Checked<Stage> {
     })
 }
 
-// The signed restore endpoint uses exactly the same non-checkout reader as
-// admission. Its response is bound to the permanent ref, parent, tree and tip.
-fn snapshot(
-    q: &Quarantine,
-    tip: &str,
-    base: &str,
-    allowed: Option<&[String]>,
-    policy: Option<&Value>,
-    submitted: &mut HashSet<String>,
-) -> Checked<Value> {
-    let commit = String::from_utf8(q.read("commit", tip, 16 * 1024)?)?;
+fn commit_tree<'a>(commit: &'a str, base: Option<&str>) -> Checked<&'a str> {
     let headers = commit.split_once("\n\n").context("headers")?.0;
     let mut lines = headers.lines();
     let tree = lines
         .next()
         .and_then(|s| s.strip_prefix("tree "))
         .context("tree")?;
-    ensure!(lines.next() == Some(format!("parent {}", base).as_str()));
+    ensure!(oid(tree));
+    if let Some(parent) = base {
+        ensure!(lines.next() == Some(format!("parent {parent}").as_str()));
+    }
     ensure!(lines.next().is_some_and(|s| s.starts_with("author ")));
     ensure!(lines.next().is_some_and(|s| s.starts_with("committer ")));
     ensure!(lines.next().is_none() && !commit.contains('\0'));
+    Ok(tree)
+}
+
+// The signed restore endpoint uses exactly the same non-checkout reader as
+// admission. Its response is bound to the permanent ref, parent, tree and tip.
+fn snapshot(
+    q: &Quarantine,
+    tip: &str,
+    base: Option<&str>,
+    allowed: Option<&[String]>,
+    policy: Option<&Value>,
+    submitted: &mut HashSet<String>,
+) -> Checked<Value> {
+    let commit = String::from_utf8(q.read("commit", tip, 16 * 1024)?)?;
+    let tree = commit_tree(&commit, base)?;
     let raw = q.read("tree", tree, 4096)?;
     submitted.remove(tree);
     if let Some(policy) = policy {
@@ -839,20 +871,117 @@ mod tests {
     use walgit_git::{Ref, RefSnapshotData, RefView};
 
     #[test]
+    fn commits_have_the_authorized_parent_count_and_identity() {
+        let tree = "a".repeat(40);
+        let parent = "b".repeat(40);
+        let make = |parents: &str| {
+            format!("tree {tree}\n{parents}author Author\ncommitter Committer\n\nMessage")
+        };
+        let root = make("");
+        let child = make(&format!("parent {parent}\n"));
+        let merge = make(&format!("parent {parent}\nparent {tree}\n"));
+        assert_eq!(commit_tree(&root, None).unwrap(), tree);
+        assert!(commit_tree(&root, Some(&parent)).is_err());
+        assert_eq!(commit_tree(&child, Some(&parent)).unwrap(), tree);
+        assert!(commit_tree(&child, None).is_err());
+        assert!(commit_tree(&child, Some(&tree)).is_err());
+        assert!(commit_tree(&merge, Some(&parent)).is_err());
+        assert!(commit_tree(&merge, None).is_err());
+    }
+
+    #[tokio::test]
+    async fn fresh_push_exposes_no_parent_or_main() {
+        let tip = "b".repeat(40);
+        let grant = json!({
+            "aud":"walgit:create", "repo":"test/tracklets", "push":"push", "actor":1,
+            "base":null, "baseRef":null, "tip":tip, "destination":format!("refs/swarm/c/{tip}"),
+            "exp":123, "pack":100, "blob":100, "expanded":100, "objects":5, "record":16384,
+            "files":["swarm.json"], "agent":"agent", "attempt":"attempt",
+            "generation":1, "action":"publish"
+        });
+        let mut t: Ticket = serde_json::from_value(grant.clone()).unwrap();
+        assert!(t.valid_parent());
+        for key in ["base", "baseRef"] {
+            let mut incomplete = grant.clone();
+            incomplete.as_object_mut().unwrap().remove(key);
+            assert!(serde_json::from_value::<Ticket>(incomplete).is_err());
+        }
+        let mut view = RefView::new(Arc::new(RefSnapshotData {
+            refs: vec![Ref {
+                name: "refs/heads/main".into(),
+                oid: "a".repeat(40),
+                peeled: String::new(),
+            }],
+            head_target: "refs/heads/main".into(),
+        }));
+        let bytes = to_bytes(advertise(&view, &t).unwrap().into_body(), 1024)
+            .await
+            .unwrap();
+        let data = String::from_utf8_lossy(&bytes);
+        assert!(data.contains(&format!("{} capabilities^{{}}\0report-status", "0".repeat(40))));
+        assert!(!data.contains("refs/"));
+        view.set(&t.destination, tip.clone());
+        let bytes = to_bytes(advertise(&view, &t).unwrap().into_body(), 1024)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains(&t.destination));
+        t.base = Some("a".repeat(40));
+        assert!(!t.valid_parent());
+        t.base_ref = Some("refs/heads/main".into());
+        assert!(!t.valid_parent());
+        t.base_ref = Some(format!("refs/swarm/c/{}", "a".repeat(40)));
+        assert!(t.valid_parent());
+        assert!(advertise(&view, &t).is_err());
+    }
+
+    #[test]
+    fn only_a_maintainer_can_advance_instructions_and_only_participants_can_publish() {
+        use walgit_proto::v1::{RefTransaction, RefUpdate};
+        let policy = crate::policy::parse_document(include_bytes!("policy.json")).unwrap();
+        let allows = |actor: &str, name: &str, old: &str, new: &str, force: bool| {
+            let txn = RefTransaction {
+                updates: vec![RefUpdate {
+                    name: name.into(),
+                    old_oid: old.into(),
+                    new_oid: new.into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            crate::policy::evaluate(&policy, actor, &txn, |_| force).any_allowed()
+        };
+        let editor = "instruction-maintainer";
+        let owner = "owner-1";
+        let main = "refs/heads/main";
+        let old = "a".repeat(40);
+        let new = "b".repeat(40);
+        let research = format!("refs/swarm/c/{new}");
+        assert!(allows(editor, main, &old, &new, false));
+        assert!(!allows(editor, main, &old, &new, true));
+        assert!(!allows(editor, main, &old, "", false));
+        assert!(!allows(editor, &research, "", &new, false));
+        assert!(!allows(editor, &research, &old, &new, false));
+        assert!(!allows(owner, main, &old, &new, false));
+        assert!(!allows(owner, main, "", &new, false));
+        assert!(allows(owner, &research, "", &new, false));
+        assert!(!allows(owner, &research, &old, &new, false));
+    }
+
+    #[test]
     fn audit_reads_exact_names_and_distinguishes_absence() {
-        let seed = "a".repeat(40);
+        let main = "a".repeat(40);
         let missing = format!("refs/swarm/c/{}", "b".repeat(40));
         let view = RefView::new(Arc::new(RefSnapshotData {
             refs: vec![Ref {
                 name: "refs/heads/main".into(),
-                oid: seed.clone(),
+                oid: main.clone(),
                 peeled: String::new(),
             }],
             head_target: "refs/heads/main".into(),
         }));
         let names = json!(["refs/heads/main", missing]);
         let checked = audit_checks(&view, &names).unwrap();
-        assert_eq!(checked[0], json!({"name":"refs/heads/main","oid":seed}));
+        assert_eq!(checked[0], json!({"name":"refs/heads/main","oid":main}));
         assert_eq!(checked[1], json!({"name":missing,"oid":null}));
         assert!(audit_checks(&view, &json!([])).unwrap().is_empty());
         assert!(audit_checks(&view, &json!(["HEAD"])).is_err());
@@ -881,8 +1010,8 @@ mod tests {
             repo: "test/tracklets".into(),
             push: String::new(),
             actor: 1,
-            base_ref: format!("refs/swarm/c/{base}"),
-            base: base.clone(),
+            base_ref: Some(format!("refs/swarm/c/{base}")),
+            base: Some(base.clone()),
             destination: format!("refs/swarm/c/{tip}"),
             tip: tip.clone(),
             exp: i64::MAX,
@@ -914,7 +1043,7 @@ mod tests {
                 peeled: String::new(),
             });
             refs.push(Ref {
-                name: t.base_ref.clone(),
+                name: t.base_ref.clone().unwrap(),
                 oid: base.clone(),
                 peeled: String::new(),
             });
@@ -945,7 +1074,7 @@ mod tests {
                 .await
                 .unwrap();
             assert!(String::from_utf8_lossy(&bytes).contains(&t.destination));
-            view.remove(&t.base_ref);
+            view.remove(t.base_ref.as_ref().unwrap());
             assert!(advertise(&view, &t).is_err());
         }
     }

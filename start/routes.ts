@@ -57,6 +57,7 @@ router
       .use(middleware.lfsAuthentication())
       .as('lfs_batch')
     router.post('/devices', [controllers.Devices, 'store'])
+    router.resource('agents', controllers.Agents).only(['index', 'store']).use('*', [api, account])
     router
       .post('/missions/:mission/editors', [controllers.Editors, 'store'])
       .use(editorRegistration)
@@ -88,7 +89,13 @@ router
       .where('id', router.matchers.uuid())
       .use([api, account, middleware.mission({ editor: true })])
     router.post('/tokens', [controllers.Tokens, 'store'])
-    router.delete('/tokens/current', [controllers.Tokens, 'destroy']).use(api)
+    router
+      .group(() => {
+        router.get('/', [controllers.Tokens, 'show']).use(account)
+        router.delete('/', [controllers.Tokens, 'destroy'])
+      })
+      .prefix('/tokens/current')
+      .use(api)
     router
       .group(() => {
         router.get('/', [controllers.Missions, 'show']).as('show')
@@ -127,12 +134,21 @@ router
         router.get('/artifacts/:id', [controllers.Artifacts, 'show']).as('artifact')
         router.get('/changes', [controllers.Changes, 'index']).as('changes')
         router.get('/reviews', [controllers.SourceReviews, 'index']).as('reviews')
-        router.get('/attempts', [controllers.Attempts, 'index']).as('active')
-        router.post('/attempts/:id/progress', [controllers.AttemptProgress, 'store']).as('progress')
-        router.post('/attempts', [controllers.Attempts, 'store']).as('start')
-        router.post('/attempts/:id/resume', [controllers.Resumptions, 'store']).as('resume')
-        router.post('/attempts/:id/renew', [controllers.Renewals, 'store']).as('renew')
-        router.post('/attempts/:id/release', [controllers.Releases, 'store']).as('release')
+        router
+          .group(() => {
+            router.get('/', [controllers.Attempts, 'index']).as('active')
+            router.post('/', [controllers.Attempts, 'store']).as('start')
+            router
+              .group(() => {
+                router.get('/settlement', [controllers.AttemptSettlements, 'show']).as('settlement')
+                router.post('/progress', [controllers.AttemptProgress, 'store']).as('progress')
+                router.post('/resume', [controllers.Resumptions, 'store']).as('resume')
+                router.post('/renew', [controllers.Renewals, 'store']).as('renew')
+                router.post('/release', [controllers.Releases, 'store']).as('release')
+              })
+              .prefix('/:id')
+          })
+          .prefix('/attempts')
         router.get('/pushes', [controllers.Pushes, 'index']).as('submissions')
         router.get('/pushes/:id', [controllers.Pushes, 'show']).as('status')
         router.post('/pushes/:id/confirm', [controllers.Confirmations, 'store']).as('confirm')

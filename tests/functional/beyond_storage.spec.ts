@@ -1,8 +1,8 @@
 import { test } from '@japa/runner'
 import db from '@adonisjs/lucid/services/db'
 import swarm from '#config/swarm'
-import { batches, media } from '#tests/helpers/lfs'
-import BeyondPilot, { api, mission, sharedSlice, seed } from '#tests/helpers/beyond'
+import LfsPilot, { object } from '#tests/helpers/lfs'
+import BeyondPilot, { api, mission, sharedSlice, instructions } from '#tests/helpers/beyond'
 
 const mib = 1024 ** 2
 const cap = 100 * 1024 * mib
@@ -10,6 +10,12 @@ test.group('Beyond Neptune storage policy', (group) => {
   group.each.setup(async ({ context }) => {
     context.beyond = new BeyondPilot(context.client)
     return context.beyond.setup()
+  })
+  group.each.setup(() => {
+    const previous = swarm.beyondSharing
+    return () => {
+      swarm.beyondSharing = previous
+    }
   })
 
   test('a declaration with a mismatched {field} cannot reserve a slice')
@@ -82,22 +88,22 @@ test.group('Beyond Neptune storage policy', (group) => {
     assert.equal(Number(full.artifact_bytes), 16 * mib)
   })
 
-  test('the mission switch prevents preparation of an upload', async ({ beyond: f, assert }) => {
+  test('the mission descriptor reports a sharing pause', async ({ beyond: f, assert }) => {
     const { token } = await f.user()
     const enabled = await f.request(api, token)
     enabled.assertStatus(200)
     assert.isTrue(enabled.body().lfsWrites)
-    const previous = swarm.beyondSharing
-    try {
-      swarm.beyondSharing = false
-      const info = await f.request(api, token)
-      info.assertStatus(200)
-      assert.isFalse(info.body().lfsWrites)
-      const { prepared } = await f.prepare(token, sharedSlice([112]), 403)
-      prepared.assertBodyContains({ error: 'lfs_writes_paused' })
-    } finally {
-      swarm.beyondSharing = previous
-    }
+    swarm.beyondSharing = false
+    const info = await f.request(api, token)
+    info.assertStatus(200)
+    assert.isFalse(info.body().lfsWrites)
+  })
+
+  test('a sharing pause prevents preparation of a new upload', async ({ beyond: f }) => {
+    const { token } = await f.user()
+    swarm.beyondSharing = false
+    const { prepared } = await f.prepare(token, sharedSlice([112]), 403)
+    prepared.assertBody({ error: 'lfs_writes_paused' })
   })
 
   test('pausing after a verified upload and ticket still denies the exact snapshot at admission', async ({
@@ -108,32 +114,51 @@ test.group('Beyond Neptune storage policy', (group) => {
     const ticket = await f.request(api + '/pushes', token, push)
     ticket.assertStatus(200)
     data.push = ticket.body().id
-    const previous = swarm.beyondSharing
-    try {
-      swarm.beyondSharing = false
-      const rejected = await f.admit(data)
-      rejected.assertStatus(403)
-      rejected.assertBodyContains({ error: 'lfs_writes_paused' })
-    } finally {
-      swarm.beyondSharing = previous
-    }
+    swarm.beyondSharing = false
+    const rejected = await f.admit(data)
+    rejected.assertStatus(403)
+    rejected.assertBodyContains({ error: 'lfs_writes_paused' })
+    swarm.beyondSharing = true
     const accepted = await f.admit(data)
     accepted.assertStatus(200)
   })
 
   test('a sharing pause leaves text-only publication available', async ({ beyond: f, assert }) => {
     const { token } = await f.user()
-    const previous = swarm.beyondSharing
-    try {
-      swarm.beyondSharing = false
-      const oid = await f.submit(token)
-      assert.notEqual(oid, seed)
-    } finally {
-      swarm.beyondSharing = previous
-    }
+    swarm.beyondSharing = false
+    const oid = await f.submit(token)
+    assert.notEqual(oid, instructions)
   })
 
-  test('pausing after reservation blocks new credentials and upload actions on an existing grant', async ({
+  test('a sharing pause still allows replay of the original reservation', async ({ beyond: f }) => {
+    const { token } = await f.user()
+    const { prepared, input } = await f.prepare(token, sharedSlice([200]))
+    swarm.beyondSharing = false
+    const replay = await f.request(api + '/transfers', token, input)
+    replay.assertStatus(200)
+    replay.assertBody({
+      id: prepared.body().id,
+      state: 'uploading',
+      missing: input.available,
+      expiresAt: prepared.body().expiresAt,
+    })
+  })
+
+  test('a sharing pause denies upload credentials for an existing reservation', async ({
+    beyond: f,
+  }) => {
+    const { token } = await f.user()
+    const { prepared } = await f.prepare(token, sharedSlice([200]))
+    swarm.beyondSharing = false
+    const denied = await f.request(api + '/lfs/credentials', token, {
+      operation: 'upload',
+      transfer: prepared.body().id,
+    })
+    denied.assertStatus(403)
+    denied.assertBody({ error: 'lfs_writes_paused' })
+  })
+
+  test('a sharing pause denies upload actions on a previously issued grant', async ({
     beyond: f,
     assert,
   }) => {
@@ -142,32 +167,28 @@ test.group('Beyond Neptune storage policy', (group) => {
     const grant = { operation: 'upload', transfer: prepared.body().id }
     const issued = await f.request(api + '/lfs/credentials', token, grant)
     issued.assertStatus(200)
-    const previous = swarm.beyondSharing
-    try {
-      swarm.beyondSharing = false
-      const denied = await f.request(api + '/lfs/credentials', token, grant)
-      denied.assertStatus(403)
-      denied.assertBodyContains({ error: 'lfs_writes_paused' })
-      const batch = await f.client
-        .post(api + batches)
-        .header(
-          'authorization',
-          'Basic ' + Buffer.from('openswarm-lfs:' + issued.body().token).toString('base64')
-        )
-        .json({
-          operation: 'upload',
-          objects: input.manifest.flatMap((entry) => (entry.lfs ? [entry.lfs] : [])),
-        })
-        .header('content-type', media)
-        .header('accept', media)
-      batch.assertStatus(403)
-      const artifact = await db.from('artifacts').where({ mission }).firstOrFail()
-      assert.isNull(artifact.upload_until)
-      const download = await f.request(api + '/lfs/credentials', token, { operation: 'download' })
-      download.assertStatus(200)
-    } finally {
-      swarm.beyondSharing = previous
-    }
+    swarm.beyondSharing = false
+    const objects = input.manifest.flatMap((entry) => (entry.lfs ? [entry.lfs] : []))
+    const lfs = new LfsPilot(f.client)
+    const batch = await lfs.batch(issued.body().token, { operation: 'upload', objects }, api)
+    batch.assertStatus(403)
+    batch.assertBody({ message: 'LFS request refused' })
+    const artifact = await db.from('artifacts').where({ mission }).firstOrFail()
+    assert.isNull(artifact.upload_until)
+  })
+
+  test('a sharing pause still allows download credentials', async ({ beyond: f }) => {
+    const { token } = await f.user()
+    swarm.beyondSharing = false
+    const download = await f.request(api + '/lfs/credentials', token, { operation: 'download' })
+    download.assertStatus(200)
+    const lfs = new LfsPilot(f.client)
+    const batch = await lfs.batch(
+      download.body().token,
+      { operation: 'download', objects: [object] },
+      api
+    )
+    batch.assertStatus(200)
   })
 
   test('an upload completed before the pause cannot obtain a fresh push ticket', async ({
@@ -176,16 +197,11 @@ test.group('Beyond Neptune storage policy', (group) => {
   }) => {
     const { token } = await f.user()
     const { push } = await f.readySlice(token)
-    const previous = swarm.beyondSharing
-    try {
-      swarm.beyondSharing = false
-      const ticket = await f.request(api + '/pushes', token, push)
-      ticket.assertStatus(403)
-      ticket.assertBodyContains({ error: 'lfs_writes_paused' })
-      assert.isEmpty(await db.from('publications').where({ mission }))
-    } finally {
-      swarm.beyondSharing = previous
-    }
+    swarm.beyondSharing = false
+    const ticket = await f.request(api + '/pushes', token, push)
+    ticket.assertStatus(403)
+    ticket.assertBodyContains({ error: 'lfs_writes_paused' })
+    assert.isEmpty(await db.from('publications').where({ mission }))
   })
 
   test('a {kind} source cannot authorize an upload or an evidence link')
@@ -193,11 +209,15 @@ test.group('Beyond Neptune storage policy', (group) => {
     .run(async ({ beyond: f, assert }, { kind }) => {
       const { token } = await f.user()
       const other = await f.user('peer')
-      let target = '1'.repeat(40)
+      let target: string
       if (kind === 'hidden') {
         target = await f.submit(token)
         const mod = await f.user('moderator', true)
         await f.moderate(mod.token, 'restrict', { oid: target })
+      } else {
+        const { data } = await f.grant(token, { complete: true })
+        await f.publish(token, data)
+        target = data.tip
       }
       const response = await f.prepare(
         other.token,

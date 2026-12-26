@@ -11,7 +11,7 @@ case "$(s3 -I -o /dev/null -w '%{http_code}' "$bucket")" in
   *) echo 'Cannot check WalGit bucket' >&2; exit 1 ;;
 esac
 
-rm -f /tmp/seeded
+rm -f /tmp/provisioned
 find /var/lib/walgit -type d -name 'swarm-stage-*' -prune -exec rm -rf {} +
 # Only this loopback-only process can bootstrap a missing repository.
 WALGIT_LOCAL_TOKEN=$(cat /proc/sys/kernel/random/uuid)
@@ -43,7 +43,7 @@ for slug in $names; do
     200) ;;
     404)
       work=$(mktemp -d)
-      SWARM_SEEDS=/seeds sh /make-seeds.sh "$work" "$slug"
+      SWARM_MISSIONS=/missions sh /make-instructions.sh "$work" "$slug"
       GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Bearer $WALGIT_LOCAL_TOKEN" \
         git -C "$work/$slug.git" push "$url" main
       rm -rf "$work"
@@ -61,5 +61,5 @@ done
 kill -TERM "$server"
 wait "$server" || true
 export WALGIT__EVENTS__WEBHOOK_URL="$SWARM_APP_URL/internal/git/events"
-touch /tmp/seeded
+touch /tmp/provisioned
 exec walgit serve

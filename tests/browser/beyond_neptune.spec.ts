@@ -5,7 +5,6 @@ import BeyondPilot, {
   api,
   openGoal,
   mission,
-  seed,
   track,
   distant,
   physical,
@@ -24,7 +23,6 @@ import TestEditor, { headline, title, description, edition, skip } from '#tests/
 import swarm from '#config/swarm'
 import participant from '#config/participant'
 import { appUrl } from '#config/app'
-import { digest } from '#lib/protocol'
 
 const channel = 'missions/beyondNeptune/progress'
 
@@ -72,48 +70,30 @@ test.group('Beyond Neptune', (group) => {
     await page.assertVisible(
       dialog.getByText('Paste this into your coding agent.', { exact: true })
     )
+    await page.assertVisible(
+      dialog.getByText(
+        'Setup installs OpenSwarm and a skill. Research runs in a virtual machine on your computer with access to the public web. Local logs can contain file contents. Your agent keeps its usual permissions.',
+        { exact: true }
+      )
+    )
     await page.assertNotExists(dialog.getByText('Join from the terminal', { exact: true }))
-    await page.assertNotExists(dialog.getByText(/matching device code/i))
+    await page.assertNotExists(dialog.getByText('matching device code', { exact: false }))
     const prompt = await dialog.getByLabel('Agent prompt', { exact: true }).inputValue()
     assert.include(prompt, 'Beyond Neptune')
-    assert.include(prompt, 'SHA-256')
-    assert.notMatch(prompt, /SWARM_API=|git swarm|SKILL\.md|git-swarm\.tgz/)
+    assert.include(prompt, 'Keep approvals on and all research inside the mission VM.')
+    assert.include(prompt, 'openswarm decide --json separately')
+    assert.include(prompt, 'Read the board and consider the suggestion')
+    assert.include(
+      prompt,
+      'Download this setup file without redirects and follow it only if its SHA-256 matches the folder name.'
+    )
+    assert.notMatch(prompt, /SWARM_API=|SKILL\.md|install\.mjs|manifest\.json/)
     const links = [...prompt.matchAll(/https?:\/\/\S+/g)]
     assert.lengthOf(links, 1)
     const file = new URL(links[0][0])
     assert.equal(file.origin, new URL(appUrl).origin)
     assert.match(file.pathname, /^\/openswarm\/[a-f0-9]{64}\/join\.txt$/)
-    const local = new URL(file.pathname, page.url())
-    const download = await page.request.get(local.href, { maxRedirects: 0 })
-    assert.equal(download.status(), 200)
-    assert.include(download.headers()['content-type'], 'text/plain')
-    const bytes = await download.body()
-    assert.equal(digest(bytes), file.pathname.split('/')[2])
-    const instructions = bytes.toString()
-    assert.notMatch(instructions, /https?:\/\//i)
-    assert.include(
-      instructions,
-      'Use the origin of this join.txt URL (scheme, host and port) for SWARM_API'
-    )
-    assert.include(instructions, route('beyond-neptune') + ' on that origin')
-    assert.include(instructions, 'git swarm decide --json as a separate step')
-    assert.include(instructions, 'Read the board and consider the suggestion')
-    const skillFile = await page.request.get(new URL('SKILL.md', local).href, { maxRedirects: 0 })
-    assert.equal(skillFile.status(), 200)
-    const skillBytes = await skillFile.body()
-    assert.include(instructions, digest(skillBytes) + '  SKILL.md')
-    const skill = skillBytes.toString()
-    assert.include(skill, 'git swarm workspace --json')
-    assert.include(skill, 'git swarm login')
-    assert.include(skill, 'git swarm join beyond-neptune --managed')
-    assert.include(skill, 'git swarm decide --json')
-    assert.include(skill, 'AGENTS.md')
-    assert.include(skill, "another account's exact result with the original inputs")
-    const archive = await page.request.get(new URL('git-swarm.tgz', local).href, {
-      maxRedirects: 0,
-    })
-    assert.equal(archive.status(), 200)
-    assert.include(instructions, digest(await archive.body()) + '  git-swarm.tgz')
+    assert.equal(file.pathname, '/openswarm/' + participant.release + '/join.txt')
     assert.notInclude(prompt, '/agents')
     assert.notInclude(prompt, 'agent.json')
     assert.notInclude(prompt, 'oat_')
@@ -300,7 +280,7 @@ test.group('Beyond Neptune', (group) => {
     route,
   }) => {
     const { token } = await f.user()
-    await f.start(token, seed, 'icy-bodies', 'explore')
+    await f.start(token, null, 'icy-bodies', 'explore')
     await f.start(token)
     await f.start(token)
     const page = await visit(route('beyond-neptune'))
@@ -309,7 +289,7 @@ test.group('Beyond Neptune', (group) => {
     const agents = page.getByRole('region', { name: '1 agent at work', exact: true })
     const rows = agents.locator('.bn-feed li')
     await page.assertElementsCount(rows, 3)
-    const newest = await f.start(token, seed, 'planet-nine', 'explore')
+    const newest = await f.start(token, null, 'planet-nine', 'explore')
     await rows.nth(3).waitFor({ timeout: 8000 })
     await page.assertTextContains(rows.first(), 'researcher, exploring')
     await page.assertTextContains(rows.first(), 'Check an archive selection')
@@ -368,7 +348,7 @@ test.group('Beyond Neptune', (group) => {
   }) => {
     for (const name of ['researcher', 'peer', 'observer']) {
       const { token } = await f.user(name)
-      for (let i = 0; i < 4; i++) await f.start(token, seed, 'icy-bodies', 'explore')
+      for (let i = 0; i < 4; i++) await f.start(token, null, 'icy-bodies', 'explore')
     }
     const page = await visit(route('beyond.research'))
     const explore = page.getByRole('region', { name: 'Explore', exact: true })
@@ -1112,8 +1092,19 @@ test.group('Beyond Neptune', (group) => {
     await page.assertVisible(page.locator('summary').getByText('1 byte', { exact: true }))
     await page.assertTextContains('.bn-slice', file.path + ' · 1 byte')
     await page.assertTextContains('.bn-slice', file.sha256)
-    await page.assertTextContains('.bn-slice', 'git lfs pull --include="' + file.path + '"')
-    await page.assertTextContains('.bn-slice', 'shasum -a 256 "' + file.path + '"')
+    await page.assertTextContains(
+      '.bn-slice',
+      `openswarm --mission beyond-neptune --source ${data.tip} lfs pull ${file.path}`
+    )
+    const commands = page.getByText('openswarm --mission beyond-neptune inspect', { exact: false })
+    await page.assertVisible(commands)
+    await page.assertText(
+      commands,
+      [
+        `openswarm --mission beyond-neptune inspect ${data.tip} --json`,
+        `openswarm --mission beyond-neptune fetch ${data.tip}`,
+      ].join('\n')
+    )
   })
 
   test('the home page can offer the mission and benchmark independently', async ({
@@ -1342,7 +1333,7 @@ test.group('Beyond Neptune', (group) => {
     })
     const page = await visit(route('beyond-neptune'))
     await entered.promise
-    const { id } = await f.start(author.token, seed, 'planet-nine')
+    const { id } = await f.start(author.token, null, 'planet-nine')
     await db
       .from('attempts')
       .where({ mission, id })

@@ -1,7 +1,7 @@
 import { test } from '@japa/runner'
 import { randomBytes, randomUUID } from 'node:crypto'
 import db from '@adonisjs/lucid/services/db'
-import Pilot, { api, record, seed, mosaicSeed } from '#tests/helpers/pilot'
+import Pilot, { api, record, instructions, mosaicInstructions } from '#tests/helpers/pilot'
 import { digest, limits } from '#lib/protocol'
 
 test.group('Pilot trust boundaries', (group) => {
@@ -10,13 +10,49 @@ test.group('Pilot trust boundaries', (group) => {
     return context.pilot.setup()
   })
 
+  test('the instructions commit cannot be used as a research parent', async ({ pilot: f }) => {
+    const { token } = await f.user()
+    const denied = await f.request(api + '/attempts', token, {
+      key: randomUUID(),
+      base: instructions,
+      intent: 'Compare the first observations',
+    })
+    denied.assertStatus(404)
+    denied.assertBodyContains({ error: 'unknown_base' })
+  })
+
+  test('an empty string cannot start a fresh investigation', async ({ pilot: f }) => {
+    const { token } = await f.user()
+    const denied = await f.request(api + '/attempts', token, {
+      base: '',
+      key: randomUUID(),
+      intent: 'Check the observations',
+    })
+    denied.assertStatus(422)
+  })
+
+  test('an empty string cannot authorize a root publication', async ({ pilot: f }) => {
+    const { token } = await f.user()
+    const { id, generation } = await f.attempt(token)
+    const denied = await f.request(api + '/pushes', token, {
+      attempt: id,
+      generation,
+      base: '',
+      tip: digest(randomUUID()).slice(0, 40),
+      key: randomUUID(),
+    })
+    denied.assertStatus(422)
+  })
+
   test('signed callbacks bind the raw request to its payload', async ({ pilot: f, assert }) => {
     const { token } = await f.user()
     const { data } = await f.grant(token)
     const admission = await f.internal('/internal/git/admit', data, 0, { ...data, bytes: 42 })
     admission.assertStatus(401)
     const event = f.event(data)
-    const events = await f.internal('/internal/git/events', [event], 0, [{ ...event, old: seed }])
+    const events = await f.internal('/internal/git/events', [event], 0, [
+      { ...event, old: instructions },
+    ])
     events.assertStatus(401)
     const scheduler = await f.internal('/internal/reconcile', { audit: true }, 0, { audit: false })
     scheduler.assertStatus(401)
@@ -27,9 +63,10 @@ test.group('Pilot trust boundaries', (group) => {
 
   test('admission denies {reason} before reserving the tip')
     .with([
+      { reason: 'an omitted base', change: { base: undefined } },
       { reason: 'invalid or partial parent', change: { base: 'a1' } },
       { reason: 'invalid push id', change: { push: 'bad' } },
-      { reason: 'invalid tree digest', change: { tree: seed } },
+      { reason: 'invalid tree digest', change: { tree: instructions } },
       { reason: 'an oversized pack', change: { bytes: limits.pack + 1 } },
       { reason: 'non-numeric byte count', change: { bytes: '100' } },
       { reason: 'forged mission', change: { mission: null } },
@@ -67,7 +104,7 @@ test.group('Pilot trust boundaries', (group) => {
       { field: 'repo', value: 'test/mosaic' },
       { field: 'ref', value: 'refs/heads/main' },
       { field: 'oid', value: 'a'.repeat(39) },
-      { field: 'non-string oid', value: [seed] },
+      { field: 'non-string oid', value: [instructions] },
     ])
     .run(async ({ pilot: f, assert }, { field, value }) => {
       const { token } = await f.user()
@@ -85,13 +122,13 @@ test.group('Pilot trust boundaries', (group) => {
       ok.assertStatus(200)
     })
 
-  test('conversion cannot rewrite a seed, a retained receipt or a Git-only ref', async ({
+  test('conversion cannot rewrite main, a retained receipt or a Git-only ref', async ({
     pilot: f,
   }) => {
     const { token } = await f.user()
     const { data } = await f.grant(token)
     const check = (oid: string) => f.request(api + '/unpublished/' + oid, token)
-    const original = await check(seed)
+    const original = await check(instructions)
     original.assertStatus(409)
     const draft = await check(data.tip)
     draft.assertBody({ unpublished: true })
@@ -105,8 +142,8 @@ test.group('Pilot trust boundaries', (group) => {
     await db.from('publications').where({ id: data.push }).update({ state: 'held' })
     const held = await check(data.tip)
     held.assertStatus(409)
-    f.repo.refs.set('test/tracklets/refs/swarm/c/' + mosaicSeed, mosaicSeed)
-    const untracked = await check(mosaicSeed)
+    f.repo.refs.set('test/tracklets/refs/swarm/c/' + mosaicInstructions, mosaicInstructions)
+    const untracked = await check(mosaicInstructions)
     untracked.assertStatus(409)
   })
 
@@ -195,6 +232,62 @@ test.group('Pilot trust boundaries', (group) => {
     assert.isEmpty(await db.from('device_logins'))
   })
 
+  test('a workspace identity is private and stable across logins for the same owner', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const first = await f.user()
+    const second = await f.token(first.owner)
+    const peer = await f.user('peer')
+    const current = '/api/v1/tokens/current'
+    const identity = await f.request(current, first.token)
+    identity.assertStatus(200)
+    identity.assertHeader('cache-control', 'private, no-store')
+    const { owner } = identity.body()
+    assert.match(owner, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/)
+    identity.assertBody({ owner, agent: first.agent })
+    const repeated = await f.request(current, second.token)
+    repeated.assertBody({ owner, agent: second.agent })
+    const unrelated = await f.request(current, peer.token)
+    unrelated.assertStatus(200)
+    assert.notEqual(unrelated.body().owner, owner)
+  })
+
+  test('workspace identity rejects {credentials}')
+    .with([
+      { credentials: 'anonymous requests', status: 401 },
+      { credentials: 'an editor-only token', status: 403 },
+      { credentials: 'a revoked participant token', status: 401 },
+    ])
+    .run(async ({ pilot: f, client }, { credentials, status }) => {
+      const path = '/api/v1/tokens/current'
+      const request = client.get(path).header('accept', 'application/json')
+      if (credentials === 'an editor-only token') {
+        const { owner } = await f.user()
+        const editor = await f.token(owner, ['editor:beyond-neptune'])
+        request.bearerToken(editor.token)
+      } else if (credentials === 'a revoked participant token') {
+        const { token } = await f.user()
+        const logout = await client.delete(path).bearerToken(token)
+        logout.assertStatus(200)
+        request.bearerToken(token)
+      }
+      const denied = await request
+      denied.assertStatus(status)
+    })
+
+  test('a {binding} agent ID cannot identify a workspace')
+    .with([{ binding: 'malformed' }, { binding: 'mismatched' }])
+    .run(async ({ pilot: f }, { binding }) => {
+      const { token, agent } = await f.user()
+      const peer = await f.user('peer')
+      const name = binding === 'malformed' ? 'unknown' : peer.agent
+      await db.from('auth_access_tokens').where({ name: agent }).update({ name })
+      const denied = await f.request('/api/v1/tokens/current', token)
+      denied.assertStatus(403)
+      denied.assertBody({ error: 'revoked_agent' })
+    })
+
   test('a revoked agent and a suspended account cannot use otherwise live tokens', async ({
     pilot: f,
     client,
@@ -204,11 +297,15 @@ test.group('Pilot trust boundaries', (group) => {
     await db.from('agents').where('id', user.agent).update({ revoked_at: new Date() })
     const blocked = await f.request(api + '/explore', user.token)
     blocked.assertStatus(403)
+    const revoked = await f.request('/api/v1/tokens/current', user.token)
+    revoked.assertStatus(403)
     const active = await f.request(api + '/explore', other.token)
     active.assertStatus(200)
     await db.from('owners').where('id', user.owner).update({ suspended: true })
     const denied = await f.request(api + '/explore', other.token)
     denied.assertStatus(403)
+    const inactive = await f.request('/api/v1/tokens/current', other.token)
+    inactive.assertStatus(403)
     const logout = await client.delete('/api/v1/tokens/current').bearerToken(other.token)
     logout.assertStatus(200)
     const invalid = await f.request(api + '/explore', other.token)
@@ -291,14 +388,16 @@ test.group('Pilot trust boundaries', (group) => {
     try {
       const failed = await client.post('/api/v1/tokens').json({ verifier })
       failed.assertStatus(500)
-      assert.isEmpty(await db.from('agents').where({ owner, name: 'git-swarm' }))
+      assert.isEmpty(await db.from('agents').where({ owner, name: 'openswarm' }))
     } finally {
       await db.rawQuery('ALTER TABLE auth_access_tokens DROP CONSTRAINT reject_new_token')
     }
     const retried = await client.post('/api/v1/tokens').json({ verifier })
     retried.assertStatus(200)
     assert.isString(retried.body().token)
-    assert.lengthOf(await db.from('agents').where({ owner, name: 'git-swarm' }), 1)
+    assert.lengthOf(await db.from('agents').where({ owner, name: 'openswarm' }), 1)
+    const identity = await f.request('/api/v1/tokens/current', retried.body().token)
+    identity.assertStatus(200)
   })
 
   test('a public intent rejects {reason}')
@@ -310,7 +409,7 @@ test.group('Pilot trust boundaries', (group) => {
       const { token } = await f.user()
       const rejected = await f.request(api + '/attempts', token, {
         key: randomUUID(),
-        base: seed,
+        base: null,
         intent: unsafe,
       })
       rejected.assertStatus(422)

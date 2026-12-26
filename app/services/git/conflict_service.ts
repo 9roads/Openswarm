@@ -6,7 +6,10 @@ import type Mission from '#models/mission'
 export default class ConflictService {
   // An audit can discover a lost ref long after a successful publication.
   // Retain the original signed-in owner's receipt for operator recovery.
-  async hold(m: Mission, mismatches: { ref: string; observed: string | null; expected: string }[]) {
+  async hold(
+    m: Mission,
+    mismatches: { ref: string; observed: string | null; expected: string | null }[]
+  ) {
     if (!mismatches.length) return
     const mission = m.slug
     await db.transaction(async (trx) => {
@@ -25,7 +28,7 @@ export default class ConflictService {
         .where({ mission, state: 'published' })
         .whereIn(
           ['ref', 'oid'],
-          mismatches.map(({ ref, expected }) => [ref, expected])
+          mismatches.flatMap(({ ref, expected }) => (expected === null ? [] : [[ref, expected]]))
         )
         .update({ state: 'held', error: 'ref_conflict' })
         .returning(['id', 'oid'])

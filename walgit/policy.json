@@ -3,8 +3,23 @@
   "rules": [
     {
       "name": "freeze-refs",
-      "match": { "refs": ["refs/**"] },
+      "match": { "refs": ["refs/**", "^refs/heads/main"] },
       "effect": { "protect": { "restricts": ["update", "force-push", "delete"] } }
+    },
+    {
+      "name": "keep-instructions-history",
+      "match": { "refs": ["refs/heads/main"] },
+      "effect": { "protect": { "restricts": ["force-push", "delete"] } }
+    },
+    {
+      "name": "review-instructions",
+      "match": { "refs": ["refs/heads/main"] },
+      "effect": { "protect": { "restricts": ["update"], "bypass": ["instruction-maintainer"] } }
+    },
+    {
+      "name": "instructions-only",
+      "match": { "principals": ["instruction-maintainer"] },
+      "effect": { "protect": { "restricts": ["create"] } }
     },
     {
       "name": "limit-creates",

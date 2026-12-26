@@ -54,12 +54,12 @@ export default class PeerService {
     const { rows } = await db.rawQuery(
       `WITH page AS (
         SELECT mission,seq,type,entity,created_at,data,
-          CASE WHEN type IN ('started','claimed','progress','renewed','released','completed','expired')
+          CASE WHEN type IN ('started','progress','renewed','released','completed','expired')
             THEN entity::uuid END AS attempt
         FROM mission_events WHERE mission=? AND seq>? ORDER BY seq LIMIT 33
       )
-      SELECT p.seq,p.type,p.entity,p.created_at AS created,p.data - 'task' AS data,
-        ((p.attempt IS NULL OR a.id IS NOT NULL) AND p.type <> 'task_created'
+      SELECT p.seq,p.type,p.entity,p.created_at AS created,p.data,
+        ((p.attempt IS NULL OR a.id IS NOT NULL)
           AND NOT EXISTS (SELECT 1 FROM contributions c WHERE c.mission=p.mission AND NOT c.visible
             AND c.oid IN (p.entity,p.data->>'base',p.data->>'oid',p.data->>'by'))) AS visible,
         CASE WHEN a.id IS NOT NULL THEN jsonb_build_object(
