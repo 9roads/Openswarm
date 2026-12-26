@@ -331,19 +331,18 @@ before registering a private deployment. Local use requires no cloud account.
   Serve the same versioned `/openswarm/` assets on every instance behind the public
   HTTPS `APP_URL`. Check the prompt, skill, installer and manifest digests, then
   verify the archive and native packages for each target from a clean home.
-  **Keep unqualified platforms out of the production manifest.** The empty
-  [allowlist](../cli/distribution.ts) builds test assets for development and CI.
-  The production app withholds pilot releases. Route `/openswarm/` through
-  the app. A file server or CDN serving the entire `public/` tree directly
-  would bypass this gate. In a production-only install, check that
-  `/openswarm/current.json` and each versioned installer URL return 404
-  while the pilot is closed. Run the
+  The [published targets](../cli/distribution.ts) include preview builds with
+  incomplete native testing. Route `/openswarm/` through the app so the
+  operator can disable downloads. In a production-only install, verify that
+  `/openswarm/current.json` and the versioned installer return 200 when enabled
+  and 404 after disabling `SWARM_AGENT_SANDBOX` and restarting.
+- Before opening the hosted service to the public, run the
   [native checks](openswarm-cli-plan.md#release-checks) on each supported host.
   Record guest and runtime versions, storage, lifecycle and resource results.
   Verify isolation and denial of private networking, detached startup, idle and
   lifetime shutdown after a forced CLI exit, and cold and warm Python runs.
   Test interrupted Git, LFS and artifact transfers, account separation and
-  recovery of the original receipt before publishing a release.
+  recovery of the original receipt.
 - Keep the previous application, CLI and manifest together. Set
   `SWARM_AGENT_SANDBOX=false` on all instances and restart to hide Beyond Neptune
   onboarding and pause new guest work, including `run` and `exec`.

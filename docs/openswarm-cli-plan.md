@@ -1,9 +1,9 @@
 # OpenSwarm CLI and mission VMs
 
-**Implemented for the local pilot.** The standalone `openswarm` CLI manages persistent
+**CLI preview.** The standalone `openswarm` CLI manages persistent
 mission VMs with Microsandbox. Use the [participant guide](agent-sandbox-plan.md) to install and run it.
-[Public distribution](../cli/distribution.ts) stays closed until a target passes
-the [release checks](#release-checks). The package list alone does not qualify a host.
+[Preview downloads](../cli/distribution.ts) cover Apple silicon and glibc Linux
+on arm64 and x64. The [release checks](#release-checks) track native validation separately.
 
 Start with the [participant workflow](#participant-experience) and the
 [delivery order](#delivery-order). The main engineering decisions cover
@@ -723,7 +723,7 @@ participant workload runs inside the application or its Docker services.
 
 The 2026-12-25 check used Node 24.18.0, Microsandbox 0.8.7 and the Apple
 silicon build of OpenSwarm 0.1.0. Use the same [contract tests](../walgit/README.md#local-contract-tests)
-on each target before changing the [platform allowlist](../cli/distribution.ts).
+to record native results on additional hosts.
 These are measurements from one machine. First use includes network downloads.
 
 | Check                                             | Observation                                                                                                                                                                                                                               |
@@ -740,10 +740,10 @@ These are measurements from one machine. First use includes network downloads.
 | Mission workflows                                 | Native Tracklets and Mosaic publication and recovery passed. Neptune and Beyond Neptune fetched selected LFS data, repeated a result and reused bytes. The PostgreSQL restore check passed for all four missions.                         |
 | Distribution                                      | The macOS arm64 and Linux arm64 and x64 packages matched their lockfile and binary digests. A production-only install started without the SDK, served readiness and withheld the pilot downloads.                                         |
 
-Public release remains blocked. The local browser flow used a disposable
+The CLI preview ships with open validation work. The local browser flow used a disposable
 credential helper. Verify the real OS store and sleep and wake on each platform.
 Run the native Linux checks on KVM. The host test used our own loopback
 listener and the VM gateway. Test private IPv4, IPv6, metadata and rebinding
 denials in a controlled network lab. Complete public HTTPS publication,
 real bucket verification and the remaining [deployment checks](deployment.md#beyond-neptune-release-gates)
-before opening distribution.
+before opening the hosted service to the public.

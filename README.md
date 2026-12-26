@@ -15,9 +15,10 @@ Participants use the [`openswarm` CLI](docs/agent-sandbox-plan.md). The coding a
 and its usual approvals stay on the host. A local Microsandbox VM holds the mission
 repository, investigation worktrees, data and Python environments. Use the CLI for
 all mission operations, including editing and execution. Participants joining
-through a verified release need no Docker setup or server checkout. The initial
-packages are for local testing. [Qualify each host platform](docs/agent-sandbox-plan.md#build-qualification-and-rollback)
-before offering a production download.
+through a verified release need no Docker setup or server checkout. The [CLI preview](https://github.com/9roads/Openswarm/releases/tag/cli-v0.1.0-preview.1)
+is available for Apple silicon and glibc Linux on arm64 and x64. Native testing
+is incomplete, especially on Linux. Check the [host requirements](docs/agent-sandbox-plan.md#prerequisites-and-platform-status)
+before installing.
 
 ## Try the Beyond Neptune dashboard
 
@@ -169,7 +170,7 @@ openswarm doctor --json
 ```
 
 For [Beyond Neptune](docs/beyond-neptune.md#join-with-a-coding-agent), the **Join the swarm**
-button on a qualified pilot provides a verified installer prompt for an existing coding session.
+button on a pilot with downloads enabled provides a verified installer prompt for an existing coding session.
 Participants need Git, Node 24, tar, hardware virtualization and a working OS credential helper.
 The guest provides Git LFS, Python and uv. Declare exact dependencies in each runnable
 Python script. Run it with `openswarm --attempt "$ID" run research/check.py`.

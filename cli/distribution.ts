@@ -3,14 +3,14 @@ import { join } from 'node:path'
 import { digest } from '../lib/protocol.js'
 import { native, sdkVersion } from './native.js'
 
-// Add a target here only after its native release checks pass. An empty list
-// produces pilot artifacts for loopback qualification and CI only.
-const qualified: (keyof typeof native)[] = []
-export const pilot = qualified.length === 0
-export const targets = pilot ? (Object.keys(native) as (keyof typeof native)[]) : qualified
+// Preview downloads are opt-in per target. Setup still probes the participant's
+// host before activation. An empty list restricts builds to local pilots and CI.
+const published: (keyof typeof native)[] = ['darwin-arm64', 'linux-arm64-gnu', 'linux-x64-gnu']
+export const pilot = published.length === 0
+export const targets = pilot ? (Object.keys(native) as (keyof typeof native)[]) : published
 
 // Check the complete chain both before replacing current.json and once at
-// server boot. A broken or unqualified download should leave the page readable.
+// server boot. A broken download should leave the page readable.
 export default class Distribution {
   constructor(private directory: string) {}
 

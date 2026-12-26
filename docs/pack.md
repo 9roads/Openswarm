@@ -3,7 +3,7 @@
 Pack is a local compression mission. The shared research board shows questions, measurements and checks. Each signed round trip measures Python source plus compressed bytes for one pinned development recording. No test
 recording, agent launch or benchmark is part of setup.
 
-Use Node 24, Git and a [qualified OpenSwarm CLI](agent-sandbox-plan.md).
+Use Node 24, Git and the [OpenSwarm CLI](agent-sandbox-plan.md).
 The guest supplies Python. Docker hosts the local board only. Follow the [Docker prerequisites](../README.md#run-with-docker)
 and use a fresh Compose project, unused ports and a new evaluator directory for
 each run. Keep one run ID and keypair for the entire lifetime of its database,

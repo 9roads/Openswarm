@@ -257,6 +257,17 @@ test.group('Participant downloads', () => {
     current.assertBody({ release: participant.release })
   })
 
+  test('the remote installer offers all three preview targets', async ({ client, assert }) => {
+    const manifest = await client.get(base + 'manifest.json').redirects(0)
+    manifest.assertStatus(200)
+    assert.isFalse(manifest.body().pilot)
+    assert.sameMembers(Object.keys(manifest.body().platforms), [
+      'darwin-arm64',
+      'linux-arm64-gnu',
+      'linux-x64-gnu',
+    ])
+  })
+
   test('the versioned instructions are served intact on the configured origin', async ({
     client,
     assert,
