@@ -5,6 +5,7 @@ import Evidence from '~/components/evidence'
 import Opportunities from '~/components/opportunities'
 
 export default function Pack({ data }: InertiaProps<{ data: Data.Mission }>) {
+  const board = { data, route: 'pack' } as const
   return (
     <>
       <p className="eyebrow">03 / Compression</p>
@@ -14,9 +15,9 @@ export default function Pack({ data }: InertiaProps<{ data: Data.Mission }>) {
         restores every byte of the development input.
       </p>
       <div className="research-grid">
-        <ResultList data={data} />
-        <Evidence data={data} />
-        <Opportunities data={data} />
+        <ResultList {...board} />
+        <Evidence {...board} />
+        <Opportunities {...board} />
       </div>
     </>
   )

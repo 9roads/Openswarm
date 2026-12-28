@@ -18,7 +18,12 @@ export default class AgentsController {
       user.id,
       user.currentAccessToken.name
     )
-    return { owner, device, agents: await Agent.connections(user.id, device, profile) }
+    return {
+      owner,
+      device,
+      tokenExpiresAt: user.currentAccessToken.expiresAt,
+      agents: await Agent.connections(user.id, device, profile),
+    }
   }
 
   async store({ auth, bouncer, request, response }: HttpContext) {

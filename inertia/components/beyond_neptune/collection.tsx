@@ -44,7 +44,7 @@ export default function Collection({
       )}
       <Filters
         data={data}
-        key={[objective, data.scope, data.q, discoveries ? data.type : data.kind].join('|')}
+        key={[objective, data.scope, data.q, discoveries ? data.type : data.reportType].join('|')}
       />
       {!board && selected && <h2 className="bn-subtitle">{names[selected]}</h2>}
       {board ? null : data.rows.length ? (

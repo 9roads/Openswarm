@@ -3,7 +3,7 @@ import { indexEntities } from '@adonisjs/core/generators'
 import { defineConfig } from '@adonisjs/core/app'
 import { generateRegistry } from '@tuyau/core/hooks'
 import { indexPolicies } from '@adonisjs/bouncer'
-import { helpers } from './cli/native.js'
+import { beyondAssets } from './missions/beyond-neptune/assets.js'
 
 export default defineConfig({
   /*
@@ -121,16 +121,10 @@ export default defineConfig({
   |
   */
   metaFiles: [
-    ...helpers.map((file) => ({ pattern: 'cli/' + file, reloadServer: false })),
     // The pinned checker identity is the digest of its trusted source. Carry
     // this input unchanged through the development and production compilers.
     { pattern: 'missions/*/checker.ts', reloadServer: true },
-    { pattern: 'missions/beyond-neptune/catalogue.tsv', reloadServer: true },
-    { pattern: 'missions/beyond-neptune/sources.json', reloadServer: true },
-    { pattern: 'missions/beyond-neptune/standards.ts', reloadServer: true },
-    { pattern: 'missions/beyond-neptune/records.ts', reloadServer: true },
-    { pattern: 'missions/beyond-neptune/observation_time.ts', reloadServer: true },
-    { pattern: 'missions/beyond-neptune/exposure.ts', reloadServer: true },
+    ...beyondAssets,
     { pattern: 'missions/neptune/survey.ts', reloadServer: true },
     { pattern: 'missions/neptune/neptune_validator.ts', reloadServer: true },
     { pattern: 'missions/neptune/archive/*', reloadServer: false },
@@ -148,7 +142,17 @@ export default defineConfig({
     init: [
       () => import('./cli/release.js'),
       indexEntities({
-        transformers: { enabled: true, withSharedProps: true },
+        transformers: {
+          enabled: true,
+          withSharedProps: true,
+          source: '.',
+          glob: [
+            import.meta.dirname + '/app/transformers/**/*.ts',
+            import.meta.dirname + '/missions/*/transformers/**/*.ts',
+          ],
+          skipSegments: ['app', 'missions', 'transformers'],
+          importAlias: '',
+        },
       }),
       indexPages({ framework: 'react' }),
       generateRegistry(),

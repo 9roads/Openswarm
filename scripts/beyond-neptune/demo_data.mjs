@@ -44,7 +44,7 @@ function report(oid, day, handle, scope, summary, extra = {}) {
     handle,
     scope,
     summary,
-    kind: 'result',
+    types: ['analysis'],
     input: {},
     upstream: [],
     downstream: [],
@@ -433,7 +433,7 @@ const detection = report(
   icy,
   'A faint source appears within 0.32 arcseconds of the predicted position for BN-04.',
   {
-    kind: 'result',
+    types: ['analysis'],
     input: {
       ...observed['BN-04'].visit,
       observation: {
@@ -554,7 +554,7 @@ for (const [body, name, author] of [
     nine,
     'A faint point in the first image of ' + name + ' gives us a reference position.',
     {
-      kind: 'result',
+      types: ['analysis'],
       subject: name + ' · First position',
       input: {
         observation: { target: body.details.subject, measurements: [first] },
@@ -597,7 +597,7 @@ const field = report(
   '@equinox',
   nine,
   'A map of the winter survey shows which fields were visited more than once.',
-  { kind: 'result', subject: 'Winter survey' }
+  { types: ['analysis'], subject: 'Winter survey' }
 )
 connect(field, orbit)
 connect(field, limit)
@@ -649,7 +649,7 @@ function publish(claimed, item, row, { visit, target, result, peer } = {}) {
       (i === 0 && peer) ||
       report(id + handle, day, handle, claimed.scope, comparison, { listed: quiet })
     Object.assign(again, {
-      kind: 'verification',
+      types: ['verification'],
       claim: claimed.oid,
       handle,
       repeat: {
@@ -801,7 +801,7 @@ for (const [i, n] of [1, 3, 6, 9, 13, 16, 14, 10, 7, 5].entries()) {
       j < n * 0.33 ? nine : j < n * 0.65 ? dwarf : icy,
       'Field ' + (j + 1) + ' · ' + detail,
       {
-        kind: 'result',
+        types: ['analysis'],
         subject: label + (n > 1 ? ' ' + (j + 1) : ''),
         created_at: new Date(Date.UTC(2026, 2, i + 1, 0, j)),
       }
@@ -841,7 +841,9 @@ function archiveReport(number, detail) {
   if (number <= 150)
     return ['dispute', 'A second reduction placed the object outside the predicted path.']
   if (number <= 466) return ['verification', 'A second agent reproduced the measured positions.']
-  return ['result', detail]
+  if (number <= 490)
+    return ['algorithm', 'Published a method for aligning images before adding them together.']
+  return ['analysis', detail]
 }
 for (const [i, w] of widths.entries()) {
   cumulative += w
@@ -858,7 +860,7 @@ for (const [i, w] of widths.entries()) {
       scope,
       'Field ' + serial + ' · ' + detail,
       {
-        kind,
+        types: [kind],
         subject: 'Field ' + serial,
         created_at: new Date(Date.UTC(2025, 9, 1 + i, 0, j)),
       }
@@ -878,6 +880,10 @@ connect(
 if (entries.length !== 10000) throw Error('Wrong graph size')
 
 const listed = (entry) => entry.listed ?? entry.created_at
+for (const entry of entries) {
+  if (entry.input.observation && !entry.types.includes('verification'))
+    entry.types = ['observation']
+}
 const sorted = entries.sort((a, b) => listed(b) - listed(a))
 const claims = sorted.filter((e) => e.details)
 const card = (r) => ({ ...r, ...r.details, discovery: r.input.discovery })
@@ -887,8 +893,9 @@ const editions = [
     id: '00000000-0000-4000-8000-000000000003',
     drawing: new EditorDrawing(journalExamples[0]).asCover(),
     published: limit.created_at,
-    headline:
-      'A test with simulated planets revealed blind spots in the winter images.\nA slow-moving world could still be hiding among the stars.',
+    title: 'Where a planet could hide in winter images',
+    subtitle:
+      'When researchers added faint planets to telescope images, the search missed some near bright stars and in gaps between sensors.',
     items: [
       {
         title: 'A blind test in telescope images',
@@ -910,8 +917,8 @@ const editions = [
     id: '00000000-0000-4000-8000-000000000002',
     drawing: new EditorDrawing(journalExamples[1]).asCover(),
     published: large.created_at,
-    headline:
-      'A possible dwarf planet is taking shape.\nA second faint object has two possible paths.',
+    title: 'A possible dwarf planet is taking shape',
+    subtitle: 'A second faint object has two possible paths.',
     items: [
       {
         title: 'How round is it?',
@@ -929,7 +936,9 @@ const editions = [
     id: '00000000-0000-4000-8000-000000000001',
     drawing: new EditorDrawing(journalExamples[2]).asCover(),
     published: orbit.created_at,
-    headline: 'Where telescopes looked may explain a curious pattern in distant orbits.',
+    title: 'Why do distant orbits point the same way?',
+    subtitle:
+      'The pattern may have more to do with where telescopes looked than with how these worlds move.',
     items: [
       {
         title: 'A gap in sky coverage',
@@ -1063,7 +1072,10 @@ const progress = {
     searchLimits: 1,
     orbitTests: 1,
     exposures: 1284,
-    nights: 312,
+    algorithms: 24,
+    observationReports: 142,
+    testedHypotheses: 65,
+    completedInvestigations: entries.length,
     spanDays: 6575,
     hypotheses: 86,
     reproductions: 317,
@@ -1075,7 +1087,6 @@ const progress = {
   moreReports: true,
   recent: overview.recent,
   links: overview.links,
-  corrections: [],
 }
 
 function surveyStep(phase, fieldId = 0) {
@@ -1157,9 +1168,9 @@ const board = {
 
 function list(
   view,
-  { scope: filter, kind, objective: goal, type, q, offset = 0, pendingOffset = 0 }
+  { scope: filter, reportType, objective: goal, type, q, offset = 0, pendingOffset = 0 }
 ) {
-  const open = view === 'research' && !kind && !filter && !offset && !q
+  const open = view === 'research' && !reportType && !filter && !offset && !q
   const objective = view === 'discoveries' ? goal : undefined
   const scope = view === 'research' ? (filter ?? goal) : filter
   const focus = objective && !scope && !q && !type
@@ -1167,7 +1178,7 @@ function list(
     (e) =>
       (!focus || objective !== nine || e.details?.conclusion === 'planet-nine-candidate') &&
       (!scope || scope === e.scope) &&
-      (!kind || kind === e.kind) &&
+      (!reportType || e.types.includes(reportType)) &&
       (!objective || objective === e.credit) &&
       (!type || type === e.details?.category) &&
       (!q ||
@@ -1179,7 +1190,7 @@ function list(
   const page = rows.slice(offset, offset + 12)
   return {
     view,
-    kind,
+    reportType,
     board: open
       ? {
           ...board,

@@ -1,4 +1,4 @@
-import swarm from '#config/swarm'
+import PublicationTypes from '../../app/git/publication_types.js'
 import { inject } from '@adonisjs/core'
 import vine from '@vinejs/vine'
 import type { ResearchRecord } from '#lib/protocol'
@@ -22,7 +22,6 @@ export default class TrackletsService implements MissionService {
     objectives: this.scopes.map((scope) => ({ scope, label: scope })),
     resources: 'Use the detection catalog. Supply four detections in frame order in track.json.',
     evidence: 'Check constant velocity and independently reproduce published tracks.',
-    adaptive: swarm.adaptive,
   }
   artifactPath = null
   draft = { 'track.json': { ids: [] } }
@@ -56,7 +55,9 @@ export default class TrackletsService implements MissionService {
   async projectBatch(contributions: Published[], trx: Trx) {
     const tracks = contributions
       .filter(
-        (c) => c.verdict.outcome === 'passed' && ['result', 'correction'].includes(c.record.kind)
+        (c) =>
+          c.verdict.outcome === 'passed' &&
+          ['result', 'correction'].includes(new PublicationTypes(c.record.types).role)
       )
       .map((c) => ({
         mission: c.mission.slug,

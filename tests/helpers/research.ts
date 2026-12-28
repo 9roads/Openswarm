@@ -23,7 +23,7 @@ export const otherTrack = { field: faint.field, measurements: faint.measurements
 export const record: ResearchRecord = {
   v: 1,
   scope: 'icy-bodies',
-  kind: 'result',
+  types: ['analysis'],
   summary: 'The slow track persisted across the frames.',
   links: [],
 }
@@ -82,9 +82,9 @@ export default class ResearchPilot extends Pilot {
       token,
       base,
       activity ??
-        (change.kind === 'hypothesis'
+        (change.types?.includes('hypothesis')
           ? 'explore'
-          : change.kind === 'verification'
+          : change.types?.includes('verification')
             ? 'verify'
             : 'develop')
     )
@@ -146,7 +146,7 @@ export default class ResearchPilot extends Pilot {
     // Simulate the submitted files for an ordinary detector pass. Tests can
     // explicitly supply empty metadata or an empty file set to omit either.
     if (observation) {
-      if (!change.metadata && change.kind !== 'verification') {
+      if (!change.metadata && !change.types?.includes('verification')) {
         change = { ...change, metadata: { fields: [observation.field] } }
       }
       extra ??= {
@@ -173,7 +173,7 @@ export default class ResearchPilot extends Pilot {
 
   dispute(target: string) {
     return {
-      kind: 'dispute' as const,
+      types: ['dispute' as const],
       links: [{ target, relation: 'refutes' as const, why: 'Coincident hot pixel.' }],
     }
   }
@@ -230,16 +230,16 @@ export default class ResearchPilot extends Pilot {
     const author = await this.user()
     const peer = await this.user('peer')
     const source = await this.contribute(author.token, null, {}, match)
-    await this.contribute(
+    const verification = await this.contribute(
       peer.token,
       source,
       {
-        kind: 'verification',
+        types: ['verification'],
         links: [{ target: source, relation: 'verifies', why: 'Same inputs.' }],
       },
       match
     )
-    return { peer, source }
+    return { peer, source, verification }
   }
 
   async propose(
@@ -250,7 +250,7 @@ export default class ResearchPilot extends Pilot {
   ) {
     return this.contribute(token, base, {
       activity,
-      kind: 'hypothesis',
+      types: ['hypothesis'],
       summary: 'Image filtering hides slow tracks.',
       metadata: {
         difference: 'Vary the filter instead of the detector',
@@ -264,19 +264,20 @@ export default class ResearchPilot extends Pilot {
     })
   }
 
-  // Both hypotheses sort after the first 256 outgoing dependencies.
-  async setupWideFork() {
+  // Two hypotheses sort after the results. Each has two edges to the parent.
+  async setupWideFork({ results = 256 } = {}) {
     const { token, owner } = await this.user()
     const top = await this.propose(token)
-    const rows = Array.from({ length: 258 }, (_, i) => {
+    const rows = Array.from({ length: results + 2 }, (_, i) => {
       const oid = (i + 1).toString(16).padStart(40, '0')
       return {
         mission,
         owner,
         oid,
-        branch: i < 256 ? top : oid,
+        branch: i < results ? top : oid,
         scope: record.scope,
-        kind: i < 256 ? 'result' : 'hypothesis',
+        kind: i < results ? 'result' : 'hypothesis',
+        types: [i < results ? 'analysis' : 'hypothesis'],
         summary: 'Follow-up ' + i,
       }
     })
@@ -288,7 +289,7 @@ export default class ResearchPilot extends Pilot {
         return [edge, { ...edge, relation: 'builds_on', why: 'Compare the previous method.' }]
       })
     )
-    return { token, left: rows[256].oid, right: rows[257].oid }
+    return { token, top, left: rows[results].oid, right: rows[results + 1].oid }
   }
 
   // Space older questions evenly by the first byte of their Git ID.
@@ -310,6 +311,7 @@ export default class ResearchPilot extends Pilot {
         scope: record.scope,
         summary: 'Older question ' + i,
         kind: 'hypothesis',
+        types: ['hypothesis'],
         created_at: new Date(0),
       }
     })
@@ -339,6 +341,7 @@ export default class ResearchPilot extends Pilot {
       oid: digest(String(i)).slice(0, 40),
       scope: record.scope,
       kind: 'result',
+      types: ['analysis'],
       summary: 'Prior result ' + i,
       created_at: new Date(Date.now() - count + i),
     }))
@@ -366,7 +369,7 @@ export default class ResearchPilot extends Pilot {
         peer.token,
         source,
         {
-          kind: 'verification',
+          types: ['verification'],
           summary,
           links: [{ target: source, relation: 'verifies', why: 'Same observation.' }],
         },
@@ -383,8 +386,8 @@ export default class ResearchPilot extends Pilot {
     await db.rawQuery(
       `
       WITH added AS (
-        INSERT INTO contributions(mission,oid,owner,kind,scope,summary,checker_outcome,extension)
-          SELECT c.mission,lpad(i::text,40,'0'),c.owner,c.kind,c.scope,c.summary,c.checker_outcome,c.extension
+        INSERT INTO contributions(mission,oid,owner,kind,types,scope,summary,checker_outcome,extension)
+          SELECT c.mission,lpad(i::text,40,'0'),c.owner,c.kind,c.types,c.scope,c.summary,c.checker_outcome,c.extension
           FROM contributions c CROSS JOIN generate_series(1,?::int) i
           WHERE (c.mission,c.oid)=(?,?) RETURNING mission,oid,owner
       ), evaluated AS (

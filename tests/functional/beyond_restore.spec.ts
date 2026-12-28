@@ -104,6 +104,22 @@ test.group('Beyond Neptune recovery', (group) => {
     assert.equal(identification.entry.details.status, 'Supported')
   })
 
+  test('restore rebuilds investigation counts from completed public tips', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    await f.submit(token)
+    await f.submit(token, { complete: false, summary: 'A partial analysis.' })
+    await db.from('beyond_counts').where({ mission, metric: 'completed' }).delete()
+    const repair = await ace.create(SwarmRestore, [mission, '--apply'])
+    await repair.exec()
+    repair.assertSucceeded()
+    repair.assertLogMatches(/"applied": true/)
+    const page = await f.page()
+    assert.equal(page.numbers.completed.raw, 1)
+  })
+
   test('a missing exposure index is repaired even when its displayed total is correct', async ({
     beyond: f,
     assert,
@@ -140,6 +156,22 @@ test.group('Beyond Neptune recovery', (group) => {
     assert.include(first.overview, 'one telescope image')
   })
 
+  test('restore counts a multi-type algorithm once from its published record', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    await f.submit(token, { types: ['simulation', 'algorithm'] })
+    await db.from('beyond_counts').where({ mission, metric: 'algorithms' }).delete()
+    const before = await f.page()
+    assert.equal(before.numbers.algorithms.raw, 0)
+    const repair = await ace.create(SwarmRestore, [mission, '--apply'])
+    await repair.exec()
+    repair.assertSucceeded()
+    const after = await f.page()
+    assert.equal(after.numbers.algorithms.raw, 1)
+  })
+
   test('restore removes a stale night and repairs the date range', async ({
     beyond: f,
     assert,
@@ -148,15 +180,15 @@ test.group('Beyond Neptune recovery', (group) => {
     await f.submit(token, { inputs: [sample], observation: sky })
     await db.table('beyond_nights').insert({ mission, day: '2002-01-01', reports: 1 })
     await db.from('beyond_counts').where({ mission, metric: 'nights' }).update({ amount: 2 })
-    const before = await f.page()
-    assert.equal(before.numbers.nights.raw, 2)
-    assert.equal(before.numbers.span.formatted, '18 years')
+    const beforeBoard = await f.board(token)
+    assert.equal(beforeBoard.research.progress.objectives.spanDays, 6575)
+    assert.equal(beforeBoard.research.progress.objectives.nights, 2)
     const repair = await ace.create(SwarmRestore, [mission, '--apply'])
     await repair.exec()
     repair.assertSucceeded()
-    const after = await f.page()
-    assert.equal(after.numbers.nights.raw, 1)
-    assert.equal(after.numbers.span.formatted, '1 day')
+    const afterBoard = await f.board(token)
+    assert.equal(afterBoard.research.progress.objectives.spanDays, 1)
+    assert.equal(afterBoard.research.progress.objectives.nights, 1)
   })
 
   test('an empty board loses a stale discovery total during restore', async ({
@@ -189,7 +221,7 @@ test.group('Beyond Neptune recovery', (group) => {
     apply.assertSucceeded()
     const restored = await f.page()
     assert.notEqual(restored.sync.edition, history.sync.edition)
-    assert.notEqual(restored.editions[0]?.headline, headline)
+    assert.notEqual(restored.update?.title, headline)
     const withdrawn = await f.page(archive)
     assert.isEmpty(withdrawn.editions)
     const moderator = await f.user('moderator', true)
@@ -199,6 +231,6 @@ test.group('Beyond Neptune recovery', (group) => {
     const current = await f.page()
     assert.equal(eligible.entry.details.status, 'Supported')
     assert.isEmpty(currentArchive.editions)
-    assert.notEqual(current.editions[0]?.headline, headline)
+    assert.notEqual(current.update?.title, headline)
   })
 })

@@ -10,9 +10,15 @@ import { digest } from '#lib/protocol'
 import type { ResearchRecord } from '#lib/protocol'
 import type { Admission } from '#validators/publication'
 import { standards } from '#missions/beyond-neptune/standards'
-import type { Claim, Finding, Repeat, Input, Observation } from '#types/beyond_neptune'
+import type {
+  Claim,
+  Finding,
+  Repeat,
+  Input,
+  Observation,
+} from '#missions/beyond-neptune/types/research'
 import type { BeyondCheck, BeyondWork as Work } from '#tests/helpers/types'
-import type { Item } from '#types/beyond_neptune'
+import type { Item } from '#missions/beyond-neptune/types/research'
 
 export function openGoal(page: Page, name: string) {
   const heading = page.getByRole('heading', { name, exact: true })
@@ -22,7 +28,7 @@ export function openGoal(page: Page, name: string) {
 export const mission = 'beyond-neptune'
 export const api = '/api/v1/missions/' + mission
 export const instructions = '5'.repeat(40)
-export const sample: Input = {
+const sharedSample = {
   id: 'calibration',
   source: 'control',
   release: 'A',
@@ -34,11 +40,11 @@ export const sample: Input = {
   selection: 'Entire test frame',
   transform: 'none',
   tool: 'reference',
-  bytes: 112,
-  sha256: digest('control'),
   attribution: 'Test calibration',
   terms: 'Public domain',
 }
+export const sample: Input = { ...sharedSample, bytes: 112, sha256: digest('control') }
+
 export function sharedSlice(sizes: number[], tag = 'science'): Work {
   const extra: Record<string, string> = {}
   const inputs = sizes.map((bytes, i) => {
@@ -47,11 +53,9 @@ export function sharedSlice(sizes: number[], tag = 'science'): Work {
     const path = 'data/' + id + '.fits'
     extra[path] = pointer({ oid: sha256, size: bytes })
     return {
-      ...sample,
+      ...sharedSample,
       id,
-      bytes,
-      sha256,
-      share: { path, sha256, permission: 'Synthetic CC0 test data' },
+      share: { path, permission: 'Synthetic CC0 test data' },
     }
   })
   return { inputs, extra }
@@ -220,8 +224,8 @@ export default class BeyondPilot extends Pilot {
     await db.rawQuery(
       `
       WITH inputs AS (
-        INSERT INTO contributions(mission,oid,owner,kind,scope,summary,extension,created_at)
-        SELECT ?,lpad(n::text,40,'0'),?,'result','icy-bodies','Sky tile '||n,'{"input":{}}'::jsonb,statement_timestamp()
+        INSERT INTO contributions(mission,oid,owner,kind,types,scope,summary,extension,created_at)
+        SELECT ?,lpad(n::text,40,'0'),?,'result',ARRAY['analysis'],'icy-bodies','Sky tile '||n,'{"input":{}}'::jsonb,statement_timestamp()
         FROM generate_series(1,?::int) n RETURNING mission,oid
       )
       INSERT INTO beyond_reports(mission,oid,version,requirements,exposures,independent,viable,content_key)
@@ -275,26 +279,69 @@ export default class BeyondPilot extends Pilot {
     return r.body()
   }
 
+  async schema(token: string, name = '', variant = '') {
+    const query = name ? '/' + name + (variant ? '?variant=' + variant : '') : ''
+    const response = await this.request(api + '/schemas' + query, token)
+    response.assertStatus(200)
+    response.assertHeader('cache-control', 'no-store')
+    return response.body()
+  }
+
+  async draftError(token: string, attempt: string, draft: ReturnType<BeyondPilot['draft']>) {
+    const response = await this.request(api + '/attempts/' + attempt + '/validations', token, draft)
+    response.assertStatus(200)
+    response.assertBodyContains({ valid: false })
+    return response.body().errors[0]
+  }
+
+  draft(record: object, extra: Record<string, unknown> = {}) {
+    const files: Record<string, string> = { 'swarm.json': JSON.stringify(record) + '\n' }
+    for (const [file, value] of Object.entries(extra)) files[file] = JSON.stringify(value)
+    const contents: Record<string, string> = {
+      '.gitattributes': attributes,
+      ...files,
+      'research/notes.csv': 'row,value\n1,0.2\n',
+    }
+    const manifest = Object.keys(contents)
+      .sort()
+      .map((name) => ResearchTree.describe(name, Buffer.from(contents[name])))
+    return { base: null, generation: 1, files, manifest, filePolicy: researchPolicy }
+  }
+
   async prepare(token: string, work: Work = {}, status: number | null = 200) {
-    const { base = null, claim, observation, inputs, extra, attemptScope, ...change } = work
+    const {
+      base = null,
+      complete = true,
+      attempt,
+      claim,
+      observation,
+      inputs,
+      extra,
+      attemptScope,
+      attemptActivity,
+      ...change
+    } = work
     const record: ResearchRecord = {
       v: 1,
       scope: 'icy-bodies',
-      kind: 'result',
+      types: [observation ? 'observation' : 'analysis'],
       links: [],
       summary: 'A different method separated blended sources.',
       ...change,
     }
-    const a = await this.start(
-      token,
-      base,
-      attemptScope ?? record.scope,
-      record.kind === 'verification'
-        ? 'verify'
-        : record.kind === 'hypothesis'
-          ? 'explore'
-          : 'develop'
-    )
+    const a =
+      attempt ??
+      (await this.start(
+        token,
+        base,
+        attemptScope ?? record.scope,
+        attemptActivity ??
+          (record.types.includes('verification')
+            ? 'verify'
+            : record.types.includes('hypothesis')
+              ? 'explore'
+              : 'develop')
+      ))
     const files: Record<string, string> = { 'swarm.json': JSON.stringify(record) }
     if (claim) files['discovery.json'] = JSON.stringify(claim)
     if (inputs) files['inputs.json'] = JSON.stringify({ inputs })
@@ -310,7 +357,7 @@ export default class BeyondPilot extends Pilot {
       base,
       tip,
       key: randomUUID(),
-      complete: true,
+      complete,
     }
     const input = {
       ...push,
@@ -345,10 +392,8 @@ export default class BeyondPilot extends Pilot {
     const { prepared, data, push } = await this.prepare(token, {
       inputs: [
         {
-          ...sample,
-          bytes: file.bytes,
-          sha256: file.sha256,
-          share: { path: file.path, sha256: file.sha256, permission: 'Synthetic CC0 test data' },
+          ...sharedSample,
+          share: { path: file.path, permission: 'Synthetic CC0 test data' },
         },
       ],
       extra: { [file.path]: pointer(object) },
@@ -406,7 +451,7 @@ export default class BeyondPilot extends Pilot {
   }
 
   async page(path = '') {
-    const response = await this.client.get('/m/beyond-neptune' + path).withInertia()
+    const response = await this.client.get(path || '/').withInertia()
     response.assertStatus(200)
     response.assertHeader('cache-control', 'no-store')
     const { page, activity } = response.body().props.data
@@ -446,7 +491,7 @@ export default class BeyondPilot extends Pilot {
     return this.submit(token, {
       ...work,
       base: oid,
-      kind: 'verification',
+      types: ['verification'],
       summary: 'Repeated the measurement on the same inputs.',
       metadata,
       links: [{ target: oid, relation: 'verifies', why: 'Repeat the exact measurement.' }],

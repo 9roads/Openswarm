@@ -22,7 +22,7 @@ test.group('Branch hypotheses', (group) => {
     const child = await f.contribute(token, question)
     const text = 'Stacking exposures could recover a fainter object.'
     const fork = await f.contribute(token, child, {
-      kind: 'hypothesis',
+      types: ['hypothesis'],
       summary: text,
       metadata: { difference: 'Combine exposures.', test: 'Compare detection rates.' },
       links: [{ target: child, relation: 'builds_on', why: 'Use the same frames.' }],
@@ -64,7 +64,7 @@ test.group('Branch hypotheses', (group) => {
     const { token } = await f.user()
     const text = 'Check ' + '\u0001'.repeat(474)
     const question = await f.contribute(token, null, {
-      kind: 'hypothesis',
+      types: ['hypothesis'],
       summary: text,
       metadata: { difference: 'Slow objects', test: 'Change the filter' },
     })

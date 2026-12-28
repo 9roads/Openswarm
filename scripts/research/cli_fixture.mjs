@@ -6,17 +6,16 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:f
 import { join, resolve } from 'node:path'
 import { scheduler } from 'node:timers/promises'
 
-const faults = join(import.meta.dirname, 'contract_faults.mjs')
-const fixture = resolve(import.meta.dirname, '../../tests/helpers/fixture_vm.mjs')
+const helpers = resolve(import.meta.dirname, '../../cli')
 
 // A write can cost five authenticated requests including permission checks
-// after boot. Leave room for a group of up to 150 of the 180 requests/minute.
+// after boot. Leave room for a group of up to 150 of the 1800 local requests/minute.
 // Wait only for active windows in this disposable database. Do not reset the
 // counters or retry a command that might already have changed the workspace.
 export async function waitForAccountBudget(sql) {
   const remaining = Number(
     sql(`select greatest(0, max(expire) - floor(extract(epoch from clock_timestamp()) * 1000))
-         from rate_limits where key like '%account:%' and points > 30`)
+         from rate_limits where key like '%account:%' and points > 1650`)
   )
   assert.ok(Number.isInteger(remaining) && remaining >= 0 && remaining <= 60000)
   if (remaining > 0) await scheduler.wait(remaining)
@@ -48,6 +47,8 @@ export class Participants {
   install() {
     execFileSync('sh', ['scripts/install-cli.sh'], { env: { ...this.env, PREFIX: this.home } })
     assert.ok(existsSync(this.binary))
+    this.contract = join(this.home, 'bin', 'contract')
+    execFileSync('sh', ['cli/go.sh', 'test', '-c', '-o', this.contract, '.'])
     console.log(this.native ? 'Using native mission VMs.' : 'Using the trusted CI SDK fixture.')
   }
 
@@ -101,8 +102,9 @@ export class Participant {
 
   command(args, { input, point } = {}) {
     const { native, binary } = this.check
-    const imports = native ? [] : ['--import', fixture]
-    const result = spawnSync(process.execPath, [...imports, '--import', faults, binary, ...args], {
+    const production = native && !point
+    const prefix = production ? [] : ['--contract', native ? 'native' : 'fixture', helpers]
+    const result = spawnSync(production ? binary : this.check.contract, [...prefix, ...args], {
       cwd: this.home,
       env: { ...this.env, POINT: point },
       input,
@@ -135,6 +137,7 @@ export class Participant {
     }
     const info = JSON.parse(this.invoke(['join', this.mission, '--json']))
     this.joined = true
+    assert.equal(this.cli('mission', 'readme').instructions, info.instructions)
     return info
   }
 
@@ -168,13 +171,14 @@ export class Participant {
   write(attempt, path, input, expect) {
     this.check.select(this)
     const args = ['--mission', this.mission, '--attempt', attempt.id, 'write', path, '--parents']
-    if (expect) args.push('--expect', expect)
+    if (expect === true) args.push('--replace')
+    else if (expect) args.push('--expect', expect)
     return JSON.parse(this.invoke([...args, '--json'], { input }))
   }
 
   record(attempt, path, value) {
-    const current = this.read(attempt, path)
-    this.write(attempt, path, JSON.stringify(value) + '\n', current.sha256)
+    this.read(attempt, path)
+    this.write(attempt, path, JSON.stringify(value) + '\n', true)
   }
 
   exec(attempt, argv, input) {

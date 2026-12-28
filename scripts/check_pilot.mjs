@@ -45,6 +45,7 @@ const sql = (query) =>
 const ace = (...args) => compose('exec', '-T', 'app', 'node', 'ace', ...args)
 const check = new Participants(origin, 'swarm-proof-')
 const { home: sandbox, env } = check
+const scheduler = { ...env, SWARM_SCHEDULER_PORT: new URL(origin).port }
 const runId = randomUUID()
 const stock = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
 const git = (cwd, args, input, binary = false) =>
@@ -131,7 +132,7 @@ class Contract {
         JSON.stringify({
           v: 1,
           scope: 'toy-01',
-          kind: 'result',
+          types: ['analysis'],
           summary: 'Contract ' + randomUUID(),
           links: [],
         })
@@ -258,7 +259,7 @@ class Contract {
           v: 1,
           scope: 'toy-01',
           summary: 'denied',
-          kind: 'result',
+          types: ['analysis'],
           links: [],
           mission: 'mosaic',
         }),
@@ -374,6 +375,7 @@ try {
     brief.instructions
   )
   updateInstructions(updated)
+  assert.throws(() => alice.decide(), /mission_updated/)
   const current = alice.cli('mission', 'readme')
   assert.notEqual(current.instructions, brief.instructions)
   assert.equal(current.text, updated)
@@ -390,7 +392,7 @@ try {
     )
   }
   show('The open workspace read updated instructions without changing its research draft')
-  const invalid = alice.commit(failed, { kind: 'failure', summary: 'Wrong frame order' }, [
+  const invalid = alice.commit(failed, { types: ['failure'], summary: 'Wrong frame order' }, [
     'b',
     'a',
     'c',
@@ -404,7 +406,7 @@ try {
   assert.equal(alice.git(failed, 'rev-parse', 'HEAD'), invalid)
   alice.commit(
     failed,
-    { kind: 'failure', summary: 'Frame 3 horizontal residual rules out x', score: 999999 },
+    { types: ['failure'], summary: 'Frame 3 horizontal residual rules out x', score: 999999 },
     ['a', 'b', 'c', 'x']
   )
   const { tip: tipA } = alice.at(failed, 'squash')
@@ -418,7 +420,7 @@ try {
   assert.equal(negative.oid, tipA)
   assert.equal(bob.join().instructions, current.instructions)
   const search = bob.cli('search', 'horizontal residual')
-  const found = search.items.find((r) => r.kind === 'failure' && r.outcome === 'failed')
+  const found = search.items.find((r) => r.types.includes('failure') && r.outcome === 'failed')
   assert.equal(found?.oid, tipA)
   const precedent = bob.cli('inspect', found.oid)
   assert.equal(precedent.parent, null)
@@ -477,7 +479,7 @@ try {
     const results = JSON.parse(
       execFileSync(process.execPath, ['scripts/reconcile.mjs', '--audit'], {
         encoding: 'utf8',
-        env,
+        env: scheduler,
       })
     )
     assert.ok(results.every((r) => r.bridge && !r.conflicts && !r.audit.issues.length))
@@ -569,7 +571,7 @@ try {
   const live = peers.items.find((item) => item.id === work.id)
   assert.equal(live.progress, 'Checking time differences')
   assert.equal(live.activity, 'develop')
-  const trialTip = alice.commit(work, { kind: 'failure', summary: 'Reject the distractors' }, [
+  const trialTip = alice.commit(work, { types: ['failure'], summary: 'Reject the distractors' }, [
     'z0',
     'z1',
     'z2',
@@ -642,7 +644,7 @@ try {
       closed +
       "'"
   )
-  execFileSync(process.execPath, ['scripts/reconcile.mjs'], { env })
+  execFileSync(process.execPath, ['scripts/reconcile.mjs'], { env: scheduler })
   assert.equal(sql(reservation), '')
   assert.throws(() => artist.at(solution, 'artifact', 'add', artifact), /reservation_closed/)
   assert.equal(sql(reservation), '')

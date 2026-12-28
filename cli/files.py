@@ -66,7 +66,7 @@ def compare(parent, name, expect):
             os.stat(name, dir_fd=parent, follow_symlinks=False)
         except FileNotFoundError:
             return
-        raise ValueError("conflict: destination exists. Read it and supply --expect SHA256")
+        raise ValueError("conflict: destination exists. Read it and use write --replace")
     if not re.fullmatch(r"[a-f0-9]{64}", expect):
         raise ValueError("Expected a lowercase SHA-256 digest")
     try:
@@ -253,7 +253,7 @@ def change(action, options, source):
     name = os.path.basename(path)
     if action == "edit":
         if not expect:
-            raise ValueError("Use edit with --expect SHA256")
+            raise ValueError("Read the file before editing")
         edit = json.loads(text(payload(options, source, options["limits"]["inline"])))
         if (not isinstance(edit, dict) or set(edit) != {"old", "new"}
                 or not all(isinstance(s, str) for s in edit.values()) or not edit["old"]):

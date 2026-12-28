@@ -6,7 +6,7 @@
 
 import { BaseModel, column } from '@adonisjs/lucid/orm'
 import { DateTime } from 'luxon'
-import type { ExplorationDecision, ResearchFile, FilePolicy } from '#types/protocol'
+import type { ExplorationDecision, ResearchRecord, ResearchFile, FilePolicy } from '#types/protocol'
 
 export class AgentSchema extends BaseModel {
   static $columns = ['createdAt', 'id', 'name', 'owner', 'revokedAt'] as const
@@ -169,7 +169,7 @@ export class BeyondNightSchema extends BaseModel {
 }
 
 export class BeyondReportSchema extends BaseModel {
-  static $columns = ['blocked', 'body', 'category', 'claim', 'conclusion', 'conflicts', 'contentKey', 'contested', 'correctionAt', 'countedDays', 'countedHypothesis', 'countedReproduction', 'credits', 'dissent', 'document', 'evidence', 'exposures', 'findingAt', 'identified', 'identity', 'independent', 'independentTest', 'item', 'mission', 'oid', 'outcome', 'passed', 'refuted', 'repeatOf', 'repeated', 'requirements', 'resolves', 'status', 'subject', 'survivors', 'version', 'viable', 'waiting'] as const
+  static $columns = ['blocked', 'body', 'category', 'claim', 'conclusion', 'conflicts', 'contentKey', 'contested', 'correctionAt', 'countedAlgorithm', 'countedCompletion', 'countedDays', 'countedHypothesis', 'countedObservation', 'countedReproduction', 'countedTested', 'credits', 'dissent', 'document', 'evidence', 'exposures', 'findingAt', 'identified', 'identity', 'independent', 'independentTest', 'item', 'mission', 'oid', 'outcome', 'passed', 'refuted', 'repeatOf', 'repeated', 'requirements', 'resolves', 'status', 'subject', 'survivors', 'version', 'viable', 'waiting'] as const
   $columns = BeyondReportSchema.$columns
   @column()
   declare blocked: boolean
@@ -190,11 +190,19 @@ export class BeyondReportSchema extends BaseModel {
   @column.dateTime()
   declare correctionAt: DateTime | null
   @column()
+  declare countedAlgorithm: boolean
+  @column()
+  declare countedCompletion: boolean
+  @column()
   declare countedDays: any
   @column()
   declare countedHypothesis: boolean
   @column()
+  declare countedObservation: boolean
+  @column()
   declare countedReproduction: boolean
+  @column()
+  declare countedTested: boolean
   @column()
   declare credits: any
   @column()
@@ -285,7 +293,7 @@ export class ContributionEmbeddingSchema extends BaseModel {
 }
 
 export class ContributionSchema extends BaseModel {
-  static $columns = ['branch', 'checkerOutcome', 'createdAt', 'disputed', 'extension', 'kind', 'mission', 'oid', 'owner', 'push', 'scope', 'summary', 'tags', 'title', 'version', 'visible'] as const
+  static $columns = ['branch', 'checkerOutcome', 'createdAt', 'disputed', 'extension', 'kind', 'mission', 'oid', 'owner', 'push', 'scope', 'summary', 'tags', 'title', 'types', 'version', 'visible'] as const
   $columns = ContributionSchema.$columns
   @column()
   declare branch: string | null
@@ -315,6 +323,8 @@ export class ContributionSchema extends BaseModel {
   declare tags: string
   @column()
   declare title: string
+  @column()
+  declare types: ResearchRecord['types']
   @column()
   declare version: number
   @column()
@@ -581,7 +591,7 @@ export class MissionSuspensionSchema extends BaseModel {
 }
 
 export class MissionSchema extends BaseModel {
-  static $columns = ['artifactBytes', 'auditAfter', 'auditFrom', 'auditSeen', 'dirty', 'editionRevision', 'enabled', 'nextSeq', 'repo', 'slug', 'version'] as const
+  static $columns = ['artifactBytes', 'auditAfter', 'auditFrom', 'auditId', 'auditSeen', 'dirty', 'editionRevision', 'enabled', 'explorationPercent', 'nextSeq', 'repo', 'slug', 'version'] as const
   $columns = MissionSchema.$columns
   @column()
   declare artifactBytes: bigint | number
@@ -590,6 +600,8 @@ export class MissionSchema extends BaseModel {
   @column()
   declare auditFrom: bigint | number | null
   @column()
+  declare auditId: string | null
+  @column()
   declare auditSeen: string | null
   @column()
   declare dirty: boolean
@@ -597,6 +609,8 @@ export class MissionSchema extends BaseModel {
   declare editionRevision: bigint | number
   @column()
   declare enabled: boolean
+  @column()
+  declare explorationPercent: number
   @column()
   declare nextSeq: bigint | number
   @column()

@@ -1,4 +1,4 @@
-import type { Claim, Item } from '#types/beyond_neptune'
+import type { Claim, Item } from './types/research.js'
 
 // How the public pages talk about each check. The published checklists in
 // standards.ts define the tests, and the full record on each page shows them.

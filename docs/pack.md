@@ -28,6 +28,7 @@ the public WalGit and artifact URLs accordingly.
 
 ```sh
 npm ci
+npm run cli:tools
 npm run build
 export COMPOSE_PROJECT_NAME=openswarm-check-pack
 export SWARM_APP_URL=http://app:3333
@@ -44,8 +45,10 @@ docker compose --profile full up -d --wait --build
 Compose uses the [Gemini embedding settings](../README.md#optional-hybrid-search)
 from your local `.env`. For an offline fixture, run
 `export SWARM_EMBEDDINGS=false SWARM_GEMINI_API_KEY=''` before starting
-Compose. With either setup the Explore draw follows visible Git parents
-and `builds_on` links.
+Compose. The [mission's Explore probability](open-research.md#how-the-explore-draw-works)
+applies with either setup. After reading the decision, use the
+[research graph](open-research.md#explore-the-research-graph) to follow
+Git parents and `builds_on` links.
 
 Open [the Pack board](http://127.0.0.1:3333/m/pack). Log in using the local demo
 accounts described in the [pilot guide](pilot.md). The optional fixture adds Eli

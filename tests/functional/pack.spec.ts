@@ -118,7 +118,7 @@ test.group('Pack signed execution receipts', (group) => {
     negative.data.files['swarm.json'] = JSON.stringify({
       ...record,
       scope: 'sensors',
-      kind: 'dispute',
+      types: ['dispute'],
       links: [
         { target, relation: 'refutes', why: 'Restored bytes differ on a fresh isolated rerun' },
       ],
@@ -171,7 +171,7 @@ test.group('Pack signed execution receipts', (group) => {
     data.files['swarm.json'] = JSON.stringify({
       ...note,
       metadata: { difference: 'Use alternative inputs', test: 'Compare checker output' },
-      kind: 'hypothesis',
+      types: ['hypothesis'],
     })
     const receipt = await f.publish(token, data)
     assert.equal(receipt.verdict, 'unscored')

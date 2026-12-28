@@ -1,13 +1,12 @@
 import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
 import type Mission from '#models/mission'
-import type { Board, Details, ExplorationHistory, Summary } from '#types/discovery'
+import type { Board, Details, MissionPage, Summary } from '#types/discovery'
 import type { MissionService } from '#types/swarm'
 import PeerService from '#services/peer_service'
-import { researchProjection, sources } from '../values/discovery_projection.js'
+import { gaps, researchProjection, sources } from '../values/discovery_projection.js'
 import BoundPage from '#lib/bound_page'
 import { digest } from '#lib/protocol'
-import Exploration from '#lib/exploration'
 
 @inject()
 export default class ResearchDiscoveryService {
@@ -23,12 +22,8 @@ export default class ResearchDiscoveryService {
   ): Promise<Board> {
     const mission = m.slug
     const policy = service.research
-    const { exploration, active, cursor } = await this.#overview(m, service)
-    const progress = (await service.progress?.read(mission)) ?? {
-      confirmed: null,
-      candidates: null,
-      objects: [],
-    }
+    const { exploration, active, cursor } = await this.#overview(m, service.skySearchPercent)
+    const progress = (await service.progress?.read(mission)) ?? {}
     const { rows, pivot } = await this.#ranked(m, offset, reader)
     const checklist = await service.checklist?.(mission, pivot, offset, owner, checks)
     const meta = {
@@ -58,15 +53,24 @@ export default class ResearchDiscoveryService {
   }
 
   async page(m: Mission, offset: number, reader: string, matches?: Pick<Board, 'items' | 'next'>) {
-    const overview = await this.#overview(m, await m.service())
+    const overview = await this.#overview(m)
     if (matches) return { ...overview, ...matches }
 
     const { rows } = await this.#ranked(m, offset, reader)
     return { ...overview, ...BoundPage.take(rows, offset, 12000) }
   }
 
-  async #overview(m: Mission, service: MissionService) {
-    const exploration = await this.#exploration(m.slug, service.research.adaptive)
+  async #overview(m: Mission, skySearchPercent?: number) {
+    const visible = await db
+      .from('contributions')
+      .where({ mission: m.slug, visible: true })
+      .select('oid')
+      .first()
+    const explore = visible ? m.explorationPercent : 100
+    const exploration: MissionPage['board']['exploration'] = { probability: explore / 100 }
+    // Explore takes priority, including on an empty board.
+    if (skySearchPercent !== undefined)
+      exploration.skySearchProbability = Math.min(skySearchPercent, 100 - explore) / 100
     const active = await this.peers.active(m, 0, 4)
     return { exploration, active: active.items, cursor: String(m.nextSeq) }
   }
@@ -101,16 +105,10 @@ export default class ResearchDiscoveryService {
       ), categorized AS (
         SELECT c.oid,c.created_at,coalesce(a.n,0) AS researchers,
           CASE
-            WHEN c.disputed OR c.needs_review OR c.kind='dispute' THEN 'Conflicting evidence'
-            WHEN c.kind='hypothesis' AND NOT EXISTS (
-              SELECT 1 FROM edges l
-              WHERE (l.mission,l.source)=(c.mission,c.oid) AND l.relation='tests'
-                AND l.tested_at IS NOT NULL
-            ) THEN 'Awaiting a first test'
-            WHEN c.kind='hypothesis' AND a.n IS NULL THEN 'No active researchers'
-            WHEN c.kind IN ('result','failure','correction') AND NOT EXISTS (
-              SELECT 1 FROM research_checks r WHERE (r.mission,r.source)=(c.mission,c.oid)
-            ) THEN 'Needs an independent check'
+            WHEN ${gaps.conflicting} THEN 'Conflicting evidence'
+            WHEN ${gaps.untested} THEN 'Awaiting a first test'
+            WHEN ${gaps.inactive} THEN 'No active researchers'
+            WHEN ${gaps.unverified} THEN 'Needs an independent check'
             ELSE 'Recent work'
           END AS reason
         FROM assessed_contributions c LEFT JOIN activity a ON a.branch=c.oid
@@ -152,126 +150,6 @@ export default class ResearchDiscoveryService {
       ]
     )
     return { rows, pivot }
-  }
-
-  async #exploration(mission: string, adaptive: boolean) {
-    // Fresh starts have no starting branch. Sample only anchored Develop starts.
-    // After 256 starts the remaining weight is below 0.000003% of the total.
-    // Walk each distinct starting base once, including links on results.
-    const {
-      rows: [history],
-    }: { rows: ExplorationHistory[] } = await db.rawQuery(
-      `
-      WITH recent AS MATERIALIZED (
-        -- A session can end and the tip can move. Only the starting branch
-        -- describes the decision made when this investigation began.
-        SELECT a.id,a.created_at,a.base,h.oid AS branch FROM attempts a
-        JOIN owners o ON o.id=a.owner AND NOT o.suspended
-        JOIN contributions b ON (b.mission,b.oid)=(a.mission,a.base) AND b.visible
-        JOIN contributions h ON (h.mission,h.oid)=(a.mission,b.branch) AND h.visible
-        JOIN contributions t ON (t.mission,t.oid)=(a.mission,a.tip) AND t.visible
-        WHERE a.mission=:mission AND a.activity='develop' AND a.base IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM mission_suspensions s
-            WHERE (s.mission,s.owner)=(a.mission,a.owner))
-        ORDER BY a.created_at DESC,a.id LIMIT 256
-      ), dependencies AS NOT MATERIALIZED (
-        SELECT source,dependent FROM edges
-        WHERE mission=:mission AND relation IN ('base','builds_on')
-      ), bases AS MATERIALIZED (
-        SELECT ARRAY(SELECT DISTINCT base FROM recent) AS ids
-        WHERE (SELECT count(*) FROM recent)>=2
-      ), nodes AS (
-        -- Walk up to 256 distinct dependencies per base. A second starting
-        -- point already has its own walk. Reuse it for the rest of the path.
-        SELECT node.oid,node.hypothesis,bool_or(node.oid<>start.oid) AS has_child
-        FROM bases CROSS JOIN unnest(bases.ids) start(oid)
-        CROSS JOIN LATERAL (
-          WITH RECURSIVE walk(oid,hypothesis) AS (
-            SELECT oid,kind='hypothesis' FROM contributions
-            WHERE mission=:mission AND oid=start.oid AND visible
-            UNION
-            (SELECT p.oid,p.kind='hypothesis' FROM walk w
-             CROSS JOIN LATERAL (
-               SELECT DISTINCT source FROM dependencies WHERE dependent=w.oid
-             ) e
-             JOIN contributions p ON p.mission=:mission AND p.oid=e.source
-               AND p.visible
-             WHERE w.oid=start.oid OR w.oid<>ALL(bases.ids)
-             ORDER BY p.oid)
-          )
-          SELECT * FROM walk LIMIT :records
-        ) node GROUP BY node.oid,node.hypothesis
-      ), graph AS (
-        SELECT n.oid,n.hypothesis,ARRAY(
-          SELECT DISTINCT source FROM dependencies WHERE dependent=n.oid
-        ) AS parents FROM nodes n
-      ), siblings AS (
-        -- An alternative counts even if nobody visited it. Stop at the next
-        -- hypothesis on each route, including routes through ordinary results.
-        SELECT n.oid,ARRAY(
-          WITH RECURSIVE children(oid,hypothesis) AS (
-            SELECT n.oid,false
-            UNION
-            (SELECT c.oid,c.kind='hypothesis' FROM children d
-             CROSS JOIN unnest(ARRAY(
-               SELECT DISTINCT dependent FROM dependencies WHERE source=d.oid
-               ORDER BY dependent LIMIT :fanout
-             )) e(dependent)
-             JOIN contributions c ON c.mission=:mission AND c.oid=e.dependent AND c.visible
-             WHERE NOT d.hypothesis ORDER BY c.oid)
-          )
-          SELECT oid FROM (SELECT * FROM children LIMIT :records) child WHERE hypothesis LIMIT 2
-        ) AS alternatives FROM nodes n WHERE n.hypothesis AND n.has_child
-      ), horizon AS (
-        SELECT CASE WHEN count(*)=256 THEN min(created_at) ELSE '-infinity'::timestamptz END AS since
-        FROM recent
-      ), reports AS MATERIALIZED (
-        SELECT mission,oid FROM contributions
-        WHERE mission=:mission AND visible AND kind IN ('result','failure')
-          AND created_at >= (SELECT since FROM horizon)
-        ORDER BY created_at DESC,oid LIMIT 1024
-      ), candidates AS (
-        -- A new test can target a hypothesis older than the history window.
-        (SELECT mission,oid FROM contributions
-          WHERE mission=:mission AND visible AND kind='hypothesis'
-            AND created_at >= (SELECT since FROM horizon)
-          ORDER BY created_at DESC,oid LIMIT 1024)
-        UNION
-        SELECT r.mission,unnest(ARRAY(
-          SELECT e.source FROM edges e
-          WHERE (e.mission,e.dependent)=(r.mission,r.oid) AND e.relation='tests'
-        )) FROM reports r
-      ), events AS (
-        -- Use the earliest visible test even if it predates the window.
-        -- Repeated tests must not refresh that date.
-        SELECT coalesce(t.first_test,h.created_at) AS occurred,t.first_test IS NULL AS waiting
-        FROM candidates q JOIN contributions h USING(mission,oid)
-        LEFT JOIN LATERAL (
-          SELECT e.tested_at AS first_test FROM edges e
-          WHERE (e.mission,e.source)=(h.mission,h.oid) AND e.relation='tests'
-            AND e.tested_at IS NOT NULL
-          ORDER BY e.tested_at LIMIT 1
-        ) t ON true
-        WHERE h.visible AND h.kind='hypothesis'
-      ), backlog AS (
-        SELECT (SELECT count(*) FROM recent WHERE created_at > occurred) AS age,
-          count(*) FILTER (WHERE waiting) AS untested,
-          count(*) FILTER (WHERE NOT waiting) AS "firstTests"
-        FROM events WHERE occurred >= (SELECT since FROM horizon)
-        GROUP BY age
-      )
-      SELECT NOT EXISTS (
-        SELECT 1 FROM contributions WHERE mission=:mission AND visible
-      ) AS empty,coalesce(json_agg(base ORDER BY created_at DESC,id),'[]') AS starts,
-        count(DISTINCT branch)::integer AS branches,
-        coalesce((SELECT json_object_agg(oid,
-          json_build_object('hypothesis',hypothesis,'parents',parents)) FROM graph),'{}') AS graph,
-        coalesce((SELECT json_object_agg(oid,alternatives) FROM siblings),'{}') AS alternatives,
-        coalesce((SELECT json_agg(backlog ORDER BY age) FROM backlog),'[]') AS backlog
-      FROM recent`,
-      { mission, records: Exploration.maxAncestors + 1, fanout: Exploration.maxAncestors }
-    )
-    return new Exploration(history).recommendation(adaptive)
   }
 
   async inspect(m: Mission, oid: string, checks: number): Promise<Details['research']> {

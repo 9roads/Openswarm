@@ -8,10 +8,12 @@ import BeyondPilot, {
   physical,
   pattern,
   repeat,
+  dissent,
+  measurement,
   survey,
   other,
 } from '#tests/helpers/beyond'
-import type { Claim, Finding } from '#types/beyond_neptune'
+import type { Claim, Finding } from '#missions/beyond-neptune/types/research'
 // Exact small recipes emitted by archive.py. No remote downloads or telescope pixels in CI.
 import recipes from '../helpers/beyond_inputs.json' with { type: 'json' }
 
@@ -145,7 +147,7 @@ test.group('Beyond Neptune scientific evidence', (group) => {
     const { token } = await f.user()
     const oid = await f.submit(token)
     const data = await f.grantResearch(token, {
-      kind: 'correction',
+      types: ['correction'],
       claim: { ...physical, revisionOf: oid },
       inputs: [sample],
       links: [{ target: oid, relation: 'corrects', why: 'Revise the original claim.' }],
@@ -360,7 +362,7 @@ test.group('Beyond Neptune scientific evidence', (group) => {
         peer.token,
         {
           base: oid,
-          kind: 'verification',
+          types: ['verification'],
           metadata: { repeat: { ...repeat.repeat, ...patch } },
           links: [{ target: oid, relation: 'verifies', why: 'Repeat the exact measurement.' }],
         },
@@ -390,6 +392,58 @@ test.group('Beyond Neptune scientific evidence', (group) => {
       result.assertBodyContains({ error: 'overlapping_inputs' })
     })
 
+  test('comparison shows the search method declared in a survey claim', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const claim = await f.submit(token, { claim: survey, inputs: [sample] })
+    const finding = await f.submit(token, f.finding(claim, survey, 'S1'))
+    const comparison = await f.request(
+      api + '/compare?oids[]=' + claim + '&oids[]=' + finding,
+      token
+    )
+    comparison.assertStatus(200)
+    const [original, check] = comparison.body().items
+    assert.include(original, {
+      oid: claim,
+      method: survey.parameters.method,
+      declaredOutcome: null,
+    })
+    assert.include(check, { oid: finding, method: measurement.method, declaredOutcome: 'supports' })
+  })
+
+  test('comparison separates declared findings and dissent from automatic outcomes', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const author = await f.user()
+    const peer = await f.user('peer')
+    const oid = await f.openClaim(author.token, track)
+    const work = f.finding(oid, track, 'M1')
+    const finding = await f.submit(author.token, work)
+    const verification = await f.verify(peer.token, finding, work, {
+      repeat: { ...dissent.repeat, method: 'Recount on the same frames' },
+    })
+    const url = api + '/compare?oids[]=' + finding + '&oids[]=' + verification
+    const comparison = await f.request(url, author.token)
+    comparison.assertStatus(200)
+    const [original, review] = comparison.body().items
+    assert.include(original, {
+      oid: finding,
+      method: measurement.method,
+      declaredOutcome: 'supports',
+      outcome: 'unscored',
+    })
+    assert.include(review, {
+      oid: verification,
+      method: 'Recount on the same frames',
+      declaredOutcome: 'disagrees',
+      outcome: 'unscored',
+    })
+    assert.notProperty(review, 'metadata')
+  })
+
   test('replication compares to the original {reason}')
     .with([
       { reason: 'units', patch: { unit: 'percent' } },
@@ -403,7 +457,7 @@ test.group('Beyond Neptune scientific evidence', (group) => {
       const finding = await f.submit(a.token, f.finding(oid, track, 'M1'))
       const data = await f.grantResearch(b.token, {
         base: finding,
-        kind: 'verification',
+        types: ['verification'],
         metadata: { repeat: { ...repeat.repeat, ...patch } },
         links: [{ target: finding, relation: 'verifies', why: 'Check the comparison.' }],
       })
@@ -509,7 +563,7 @@ test.group('Beyond Neptune scientific evidence', (group) => {
     assert.equal(opening.status, 'Supported')
     await f.submit(b.token, {
       base: raw,
-      kind: 'dispute',
+      types: ['dispute'],
       links: [{ target: raw, relation: 'refutes', why: 'Recheck the centroid.' }],
     })
     const contested = await inspect()

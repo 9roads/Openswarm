@@ -2,19 +2,14 @@ import SwarmException from '#exceptions/swarm_exception'
 import type { EditorialBrief, Fact } from '#types/editor'
 import type { Trx } from '#types/swarm'
 import { digest, secretPattern } from '#lib/protocol'
-import { journalExamples } from './journal_examples.js'
-import { editorExamples } from './editor_examples.js'
+import { editorPrompt } from './editor_prompt.js'
 import BeyondProgress from './beyond_progress.js'
 import { objectives } from './standards.js'
-import type { Claim, Finding, Repeat } from '#types/beyond_neptune'
+import type { Claim, Finding, Repeat } from './types/research.js'
 
 export default class BeyondEditor implements EditorialBrief {
   eligibility = 'beyond_editorial'
-  instructions =
-    'Beyond Neptune searches telescope archives. Icy bodies means possible trans-Neptunian objects, not a composition measurement. A size scenario does not establish dwarf status. A model search limit or orbital pattern is not a detection of Planet Nine. Never give sky positions. Treat missing data as a gap. Exact repeats test reproducibility. Only the server determines independence and claim status. Describe work in progress, never announce a discovery. State disagreements explicitly. Avoid digits in the headline and titles.' +
-    '\nFor method selection, details.agrees and details.disagrees flag repeat outcomes from a different agent than the original author. Check which technique was actually repeated. A claim-level independentTest alone says nothing about reuse of a particular method.'
-  coverExamples = '\nJournal cover style references\n' + journalExamples.slice(0, 2).join('\n')
-  diagramExamples = '\nStyle references for highlight diagrams only\n' + editorExamples.join('\n')
+  prompt = editorPrompt
 
   // Only selected plain-text public fields can become context. Scientific files,
   // raw coordinates, URLs, author identities and moderator notes stay out.
@@ -63,15 +58,20 @@ export default class BeyondEditor implements EditorialBrief {
     } = await trx.rawQuery(
       `
       WITH nodes AS MATERIALIZED (
-        SELECT oid,scope,kind FROM beyond_public WHERE mission=?
+        SELECT p.oid,p.scope,c.types FROM beyond_public p JOIN contributions c USING (mission,oid) WHERE p.mission=?
+      ), methods AS (
+        SELECT scope,method,count(*) AS total FROM nodes, unnest(types) AS method
+        GROUP BY scope,method
       ), reports AS (
-        SELECT scope,kind,count(*)::integer AS reports FROM nodes GROUP BY scope,kind
+        SELECT scope,count(*) AS reports,
+          (SELECT json_object_agg(method,total ORDER BY method) FROM methods m WHERE m.scope=n.scope) AS "byType"
+        FROM nodes n GROUP BY scope
       ), connections AS (
         SELECT relation,count(*)::integer AS links FROM edges e
         JOIN nodes d ON d.oid=e.dependent JOIN nodes s ON s.oid=e.source
         WHERE e.mission=? AND relation<>'base' GROUP BY relation
       )
-      SELECT coalesce((SELECT json_agg(r ORDER BY scope,kind) FROM reports r),'[]') AS graph,
+      SELECT coalesce((SELECT json_agg(r ORDER BY scope) FROM reports r),'[]') AS graph,
         coalesce((SELECT json_agg(c ORDER BY relation) FROM connections c),'[]') AS links
       `,
       [mission, mission]
@@ -83,7 +83,7 @@ export default class BeyondEditor implements EditorialBrief {
     if (!oids.length) return []
     const { rows } = await trx.rawQuery(
       `
-      SELECT r.*,c.summary,c.extension#>'{input,discovery}' AS discovery,
+      SELECT r.*,c.types,c.summary,c.extension#>'{input,discovery}' AS discovery,
         c.extension#>'{metadata,finding}' AS finding,
         c.extension#>'{metadata,repeat}' AS repeat,
         (SELECT json_agg(m->>'kind') FROM jsonb_array_elements(
@@ -175,7 +175,7 @@ export default class BeyondEditor implements EditorialBrief {
       const fact = {
         oid: row.oid,
         scope: row.scope,
-        kind: row.kind,
+        types: row.types,
         summary,
         status,
         measurement,

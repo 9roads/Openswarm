@@ -31,6 +31,7 @@ jobs:
       - name: Check the public install and compiled application
         run: |
           npm ci
+          npm run cli:tools
           cp .env.example .env
           node ace generate:key
           npm run typecheck
@@ -49,6 +50,7 @@ jobs:
           python-version: '3.13'
       - name: Check guest file operations and the Git transport with trusted fixtures
         run: |
+          npm run test:cli
           python3 -m unittest discover -s scripts/research -v
           node --import=@poppinss/ts-exec --test scripts/git_bridge.test.mjs
       - name: Create a disposable screening invitation

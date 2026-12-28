@@ -153,6 +153,7 @@ export default function Tracklets({
   data,
   tracklet: { field, total, coverage, scope, ids, residuals },
 }: Props) {
+  const board = { data, route: 'tracklets' } as const
   return (
     <>
       <div className="mb-7 flex flex-wrap items-end justify-between gap-5">
@@ -176,10 +177,10 @@ export default function Tracklets({
         </dl>
       </div>
       <div className="research-grid">
-        <ResultList data={data} />
+        <ResultList {...board} />
         <div className="min-w-0 space-y-5">
           <Trajectory key={data.selection?.oid.raw} field={field} ids={ids} scope={scope} />
-          <Evidence data={data}>
+          <Evidence {...board}>
             {residuals && (
               <div className="my-5 grid gap-2 text-sm sm:grid-cols-2">
                 {residuals.map(({ label, value }) => (
@@ -191,7 +192,7 @@ export default function Tracklets({
             )}
           </Evidence>
         </div>
-        <Opportunities data={data} />
+        <Opportunities {...board} />
       </div>
     </>
   )

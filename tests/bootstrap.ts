@@ -9,6 +9,7 @@ import { dbAssertions } from '@adonisjs/lucid/plugins/db'
 import { inertiaApiClient } from '@adonisjs/inertia/plugins/api_client'
 import testUtils from '@adonisjs/core/services/test_utils'
 import { browserClient } from '@japa/browser-client'
+import { authApiClient } from '@adonisjs/auth/plugins/api_client'
 import { authBrowserClient } from '@adonisjs/auth/plugins/browser_client'
 import { sessionBrowserClient } from '@adonisjs/session/plugins/browser_client'
 
@@ -25,6 +26,7 @@ export const plugins: Config['plugins'] = [
   apiClient(),
   shieldApiClient(),
   sessionApiClient(app),
+  authApiClient(app),
   inertiaApiClient(app),
   pluginAdonisJS(app),
   dbAssertions(app),

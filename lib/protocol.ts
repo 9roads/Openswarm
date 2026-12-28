@@ -18,8 +18,14 @@ export const relations = [
   'verifies',
   'tests',
 ] as const
-export const kinds = [
-  'result',
+export const researchTypes = [
+  'algorithm',
+  'helper',
+  'simulation',
+  'observation',
+  'analysis',
+  'theory',
+  'other',
   'failure',
   'hypothesis',
   'verification',

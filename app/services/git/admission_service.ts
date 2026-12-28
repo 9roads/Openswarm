@@ -2,8 +2,7 @@ import editor from '#config/editor'
 import SnapshotService from '#services/git/snapshot_service'
 import type { Admission } from '#validators/publication'
 import LfsTransferService from '#services/lfs_transfer_service'
-import ResearchTree from '#lib/research_tree'
-import { sourceIds } from '#lib/protocol'
+import SourceService from '#services/git/source_service'
 import type { ReservedObject } from '#types/lfs'
 import ArtifactVerificationService from '#services/artifact_verification_service'
 import { inject } from '@adonisjs/core'
@@ -18,6 +17,7 @@ import CoordinationService from '#services/coordination_service'
 @inject()
 export default class AdmissionService {
   constructor(
+    private sources: SourceService,
     private snapshots: SnapshotService,
     private coordination: CoordinationService,
     private transfers: LfsTransferService,
@@ -29,9 +29,6 @@ export default class AdmissionService {
     const mission = m.slug
     const submission = await this.snapshots.parse(m, data)
     const service = await m.service()
-    const { record, input } = submission
-    const { links } = record
-    const verifies = links.filter((link) => link.relation === 'verifies')
     let captured: ReservedObject[] = []
     if (submission.manifest) {
       const grant = await db
@@ -112,52 +109,20 @@ export default class AdmissionService {
           (attempt.tip !== p.base || !(await this.coordination.current(trx, mission, attempt))))
       )
         throw new SwarmException('lease_lost')
-      if (service.explicitScope && attempt.scope !== record.scope)
-        throw new SwarmException('scope_mismatch', 422)
-      const targets = sourceIds(p.base, links)
-      const sources = targets.length
-        ? await trx.from('contributions').where({ mission, visible: true }).whereIn('oid', targets)
-        : []
-      if (sources.length !== targets.length) throw new SwarmException('unknown_source', 422)
-      if (
-        links.some(
-          (link) =>
-            ['corrects', 'refutes'].includes(link.relation) &&
-            !sources.some((source) => source.oid === link.target && source.scope === record.scope)
-        )
+      const { targets, sources } = await this.sources.check(
+        trx,
+        service,
+        p,
+        attempt.scope,
+        submission
       )
-        throw new SwarmException('invalid_correction', 422)
-      if (
-        links.some(
-          (l) =>
-            l.relation === 'tests' &&
-            !sources.some((s) => s.oid === l.target && s.kind === 'hypothesis')
-        )
-      )
-        throw new SwarmException('invalid_test', 422)
-      if (verifies.length) {
-        const original = sources.find((row) => row.oid === verifies[0].target)
-        if (
-          p.base !== original.oid ||
-          !['result', 'failure', 'correction'].includes(original.kind) ||
-          original.scope !== record.scope ||
-          original.owner === p.owner ||
-          !isDeepStrictEqual(input, original.extension.input) ||
-          (submission.manifest &&
-            !isDeepStrictEqual(
-              new ResearchTree(submission.manifest).inputs,
-              new ResearchTree(original.extension.files ?? []).inputs
-            )) ||
-          submission.artifact?.sha256 !== original.extension.artifact?.sha256
-        )
-          throw new SwarmException('verification_mismatch', 422)
-      }
       const approval = { approved: p.id, tip: p.oid, tree: data.tree }
       // A retry can follow a failed ref creation. Recheck inherited
       // permissions and the retained generations before authorizing it.
       if (submission.manifest)
         await this.transfers.pin(m, p, submission.manifest, targets, captured, trx)
       if (p.state === 'admitted') return approval
+      await service.checkEvidence?.(submission, p, trx, sources)
       await service.authorize?.(submission, p, trx, sources)
       const conflict = await trx
         .from('publications')

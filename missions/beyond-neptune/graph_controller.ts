@@ -1,6 +1,6 @@
 import { inject } from '@adonisjs/core'
 import type { HttpContext } from '@adonisjs/core/http'
-import BeyondGraphTransformer from '#transformers/beyond_graph_transformer'
+import BeyondGraphTransformer from './transformers/beyond_graph_transformer.js'
 import BeyondJournalService from './beyond_journal_service.js'
 
 export default class GraphController {

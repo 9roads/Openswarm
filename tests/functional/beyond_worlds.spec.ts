@@ -10,7 +10,7 @@ import BeyondPilot, {
   track,
 } from '#tests/helpers/beyond'
 import type { BeyondCheck as Check } from '#tests/helpers/types'
-import type { Finding } from '#types/beyond_neptune'
+import type { Finding } from '#missions/beyond-neptune/types/research'
 
 test.group('Beyond Neptune worlds', (group) => {
   group.each.setup(async ({ context }) => {

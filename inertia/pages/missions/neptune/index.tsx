@@ -130,14 +130,13 @@ function ResearchGuide({ data }: { data: Data.Mission }) {
       </div>
       <div className="np-status">
         <span>{data.research.probability}</span>
-        <span>{data.research.coverage}</span>
-        {data.research.backlog && <span>{data.research.backlog}</span>}
       </div>
     </div>
   )
 }
 
 function Research({ data, target }: { data: Data.Mission; target: string | null }) {
+  const board = { data, route: 'neptune' } as const
   const empty =
     !data.items.length && !data.query && !data.offset && !data.selection && !data.active.length
   useEffect(() => {
@@ -154,13 +153,13 @@ function Research({ data, target }: { data: Data.Mission; target: string | null 
         <ResearchGuide data={data} />
       ) : (
         <div className={data.selection ? 'research-grid' : 'np-start'}>
-          <ResultList data={data} view="research" />
+          <ResultList {...board} view="research" />
           {data.selection && (
             <div id="evidence" className="min-w-0 space-y-5">
-              <Evidence data={data} />
+              <Evidence {...board} />
             </div>
           )}
-          <Opportunities data={data} />
+          <Opportunities {...board} />
         </div>
       )}
     </section>

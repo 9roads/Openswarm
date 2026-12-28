@@ -1,3 +1,4 @@
+import PublicationTypes from '../../git/publication_types.js'
 import type { IndexRecord, Publication, Published, Trx } from '#types/swarm'
 
 export default class ProjectionService {
@@ -8,7 +9,7 @@ export default class ProjectionService {
   async indexBatch(trx: Trx, records: IndexRecord[], replay = false) {
     if (!records.length) return
     const bases = records
-      .filter(({ contribution }) => contribution.record.kind !== 'hypothesis')
+      .filter(({ contribution }) => !contribution.record.types.includes('hypothesis'))
       .map(({ grant }) => grant.base)
       .filter((oid) => oid !== null)
     const parents = bases.length
@@ -24,7 +25,7 @@ export default class ProjectionService {
       const { record, input, digests, oid } = c
       // A restore batch can contain both a parent and its descendants.
       const inherited = grant.base === null ? null : branches.get(grant.base)
-      const branch = record.kind === 'hypothesis' ? oid : (inherited ?? null)
+      const branch = record.types.includes('hypothesis') ? oid : (inherited ?? null)
       branches.set(oid, branch)
       return {
         branch,
@@ -32,7 +33,8 @@ export default class ProjectionService {
         oid,
         push: grant.id,
         owner: grant.owner,
-        kind: record.kind,
+        types: record.types,
+        kind: new PublicationTypes(record.types).role,
         version: record.v,
         scope: record.scope,
         title: record.title ?? '',

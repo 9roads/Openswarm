@@ -25,7 +25,7 @@ test.group('Neptune survey', (group) => {
     const { data } = page.body().props
     assert.lengthOf(data.items, 2)
     assert.equal(data.active[0].tip, hypothesis)
-    assert.include(data.research.coverage, '1 recent Develop investigation')
+    assert.equal(data.research.probability, '10% Explore')
 
     const search = await client.get(route('neptune')).qs({ q: 'parallax' }).withInertia()
     search.assertStatus(200)
@@ -201,7 +201,7 @@ test.group('Neptune survey', (group) => {
       peer.token,
       source,
       {
-        kind: 'verification',
+        types: ['verification'],
         links: [{ target: source, relation: 'verifies', why: 'Same inputs.' }],
       },
       observation
@@ -348,7 +348,7 @@ test.group('Neptune survey', (group) => {
         peer.token,
         source.tip,
         {
-          kind: 'verification',
+          types: ['verification'],
           links: [{ target: source.tip, relation: 'verifies', why: 'Copied the supplied track.' }],
         },
         match,
@@ -378,7 +378,7 @@ test.group('Neptune survey', (group) => {
       peer.token,
       source.tip,
       {
-        kind: 'verification',
+        types: ['verification'],
         links: [{ target: source.tip, relation: 'verifies', why: 'Same track.' }],
       },
       match,

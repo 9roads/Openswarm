@@ -19,6 +19,7 @@ export function journal(directory, runId, reader) {
   const file = join(directory, 'research-' + alias + '.jsonl')
   const flags = constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW
   return (action, data = {}) => {
+    const graph = action === 'graph' ? data : undefined
     const row = {
       version: 1,
       run,
@@ -30,12 +31,21 @@ export function journal(directory, runId, reader) {
       activity: data.activity,
       branch: data.branch,
       probability: data.decision?.probability,
-      sample: data.decision?.sample,
+      skySearchProbability: data.decision?.skySearchProbability,
       draw: data.decision?.draw,
       suggestion: data.suggestion,
-      displayed: data.items?.map(({ oid, id }, i) => ({
+      displayed: (graph?.nodes ?? data.items)?.map(({ oid, id, branch, depth }, i) => ({
         id: oid ?? id,
         rank: i + 1,
+        branch,
+        depth,
+      })),
+      root: graph?.root,
+      truncated: graph?.truncated,
+      edges: graph?.edges?.map(({ source, dependent, relation }) => ({
+        source,
+        dependent,
+        relation,
       })),
       events: data.events?.map(({ seq, type, entity }) => ({ seq, type, entity })),
       active: data.active?.map(({ id }) => id),

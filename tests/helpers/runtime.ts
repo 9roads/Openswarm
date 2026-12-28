@@ -1,16 +1,9 @@
 import { spawnSync } from 'node:child_process'
-import { join } from 'node:path'
+import { participantBinary } from './participant_cli.js'
 
 export default class Runtime {
   static doctor(home: string, env: Record<string, string> = {}) {
-    const args = [
-      '--import',
-      import.meta.resolve('@poppinss/ts-exec'),
-      join(import.meta.dirname, '../../cli/openswarm.ts'),
-      'doctor',
-      '--json',
-    ]
-    return spawnSync(process.execPath, args, {
+    return spawnSync(participantBinary(), ['doctor', '--json'], {
       cwd: home,
       encoding: 'utf8',
       timeout: 10000,

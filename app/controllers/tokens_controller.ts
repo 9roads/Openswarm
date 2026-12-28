@@ -12,7 +12,8 @@ export default class TokensController {
     response.header('Cache-Control', 'private, no-store')
     const user = auth.use('api').getUserOrFail()
     await bouncer.authorize(identifyParticipant, user.currentAccessToken)
-    return this.devices.identity(user.id, user.currentAccessToken.name)
+    const identity = await this.devices.identity(user.id, user.currentAccessToken.name)
+    return { ...identity, tokenExpiresAt: user.currentAccessToken.expiresAt }
   }
 
   async store({ request, response }: HttpContext) {

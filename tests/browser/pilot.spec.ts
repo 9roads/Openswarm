@@ -13,12 +13,18 @@ test.group('Pilot pages and device handoff', (group) => {
     return context.pilot.setup()
   })
 
-  test('the home page and empty Tracklets board use the configured origin', async ({
+  test('the directory offers device login without joining a mission', async ({ visit, route }) => {
+    const page = await visit(route('directory'))
+    const login = `unset SWARM_TOKEN && export SWARM_API='${new URL(appUrl).origin}' && openswarm login`
+    await page.assertVisible(page.getByText(login, { exact: true }))
+  })
+
+  test('the Tracklets board offers setup for the selected mission', async ({
     visit,
     route,
     assert,
   }) => {
-    const page = await visit(route('home'))
+    const page = await visit(route('directory'))
     const environment = `unset SWARM_TOKEN && export SWARM_API='${new URL(appUrl).origin}'`
     const setup = [
       environment,
@@ -26,11 +32,24 @@ test.group('Pilot pages and device handoff', (group) => {
       'openswarm join tracklets',
       'openswarm --mission tracklets mission readme',
     ]
-    await page.assertVisible(page.getByText(setup.join(' && '), { exact: true }))
     await page.getByRole('link', { name: '01 / Motion Tracklets', exact: false }).click()
     await page.assertVisible(page.getByRole('heading', { name: 'Tracklets', exact: true }))
     const block = page.getByText('openswarm --mission tracklets mission readme', { exact: false })
     assert.equal(await block.innerText(), setup.join(' &&\n'))
+  })
+
+  test('ordinary sign-in opens the mission directory', async ({ pilot: f, visit, route }) => {
+    const { owner } = await f.user()
+    const account = await User.findOrFail(owner)
+    const password = randomBytes(24).toString('hex')
+    account.password = password
+    await account.save()
+    const page = await visit(route('login'))
+    await page.getByLabel('Email', { exact: true }).fill(account.email)
+    await page.getByLabel('Password', { exact: true }).fill(password)
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await page.assertVisible(page.getByText('Signed in.', { exact: true }))
+    await page.assertPath(route('directory'))
   })
 
   test('a suspended contributor can sign out without leaving approval details in history', async ({
@@ -50,10 +69,12 @@ test.group('Pilot pages and device handoff', (group) => {
     await browserContext.loginAs(account)
     const page = await visit(route('authorize', { challenge }))
     await page.assertVisible(page.getByText('private-device@example.invalid', { exact: false }))
-    await page.getByRole('link', { name: 'Tracklets', exact: true }).click()
-    await page.assertVisible(page.getByRole('heading', { name: 'Tracklets', exact: true }))
+    await page.assertNotExists(page.getByRole('navigation', { name: 'Missions', exact: true }))
+    await page.getByRole('link', { name: 'OpenSwarm', exact: true }).click()
+    await page.assertPath(route('directory'))
     await page.getByRole('button', { name: 'Sign out', exact: true }).click()
     await page.assertVisible(page.getByText('Signed out.', { exact: true }))
+    await page.assertPath(route('directory'))
     await page.goBack()
     await page.goBack()
     await page.assertNotVisible(page.getByText('private-device@example.invalid', { exact: false }))
@@ -102,7 +123,7 @@ test.group('Pilot pages and device handoff', (group) => {
   }) => {
     const { token } = await f.user()
     const { data } = await f.grant(token)
-    data.files['swarm.json'] = JSON.stringify({ ...record, kind: 'failure', score: 1234.125 })
+    data.files['swarm.json'] = JSON.stringify({ ...record, types: ['failure'], score: 1234.125 })
     data.files['track.json'] = '{"ids":["a","b","c","x"]}'
     await f.publish(token, data)
     const page = await visit(route('tracklets'))
@@ -156,7 +177,7 @@ test.group('Pilot pages and device handoff', (group) => {
     first.data.files['swarm.json'] = JSON.stringify({
       ...record,
       scope: 'toy-01',
-      kind: 'failure',
+      types: ['failure'],
       summary: 'Horizontal residual for x',
     })
     first.data.files['track.json'] = '{"ids":["a","b","c","x"]}'
@@ -221,17 +242,17 @@ test.group('Pilot pages and device handoff', (group) => {
     await page.assertVisible(square(true))
   })
 
-  test('home reflects the current web session', async ({
+  test('the directory reflects the current web session', async ({
     pilot: f,
     visit,
     route,
     browserContext,
   }) => {
     const { owner } = await f.user()
-    const guest = await visit(route('home'))
+    const guest = await visit(route('directory'))
     await guest.assertVisible(guest.getByRole('link', { name: 'Sign in', exact: true }))
     await browserContext.loginAs(await User.findOrFail(owner))
-    const page = await visit(route('home'))
+    const page = await visit(route('directory'))
     await page.assertVisible(page.getByRole('button', { name: 'Sign out', exact: true }))
     await page.assertNotVisible(page.getByRole('link', { name: 'Sign in', exact: true }))
   })
@@ -457,7 +478,7 @@ test.group('Pilot pages and device handoff', (group) => {
     })
     verification.data.files['swarm.json'] = JSON.stringify({
       ...record,
-      kind: 'verification',
+      types: ['verification'],
       links: [link('verifies')],
     })
     await f.publish(peer.token, verification.data)
@@ -478,7 +499,7 @@ test.group('Pilot pages and device handoff', (group) => {
     const dispute = await f.grant(peer.token, { complete: true })
     dispute.data.files['swarm.json'] = JSON.stringify({
       ...record,
-      kind: 'dispute',
+      types: ['dispute'],
       links: [link('refutes')],
     })
     await f.publish(peer.token, dispute.data)

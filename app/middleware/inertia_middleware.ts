@@ -1,33 +1,19 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
-import participant from '#config/participant'
 import swarm from '#config/swarm'
-import BeyondTransformer from '#transformers/beyond_transformer'
+import { boardRoutes } from '#start/mission_features'
 import MissionTransformer from '#transformers/mission_transformer'
 import BaseInertiaMiddleware from '@adonisjs/inertia/inertia_middleware'
 
 export default class InertiaMiddleware extends BaseInertiaMiddleware {
   share(ctx: HttpContext) {
-    const slug = ctx.mission?.slug
+    const board = ctx.mission && boardRoutes.some((route) => route === ctx.route?.name)
     return {
       errors: ctx.inertia.always(this.getValidationErrors(ctx)),
       signedIn: ctx.inertia.always(Boolean(ctx.auth?.user)),
-      beyondEnabled: ctx.inertia.always(swarm.beyond),
       researchEnabled: ctx.inertia.always(swarm.research),
-      homeCommands: ctx.inertia.always(
-        ctx.route?.name === 'home' && participant.origin
-          ? MissionTransformer.connection('tracklets', participant.origin)
-          : null
-      ),
       missionCommands: ctx.inertia.always(
-        slug && slug !== 'beyond-neptune'
-          ? MissionTransformer.commands(slug, participant.origin)
-          : null
-      ),
-      swarmPrompt: ctx.inertia.always(
-        slug === 'beyond-neptune'
-          ? BeyondTransformer.joinPrompt(participant.origin, participant.release)
-          : null
+        board ? MissionTransformer.commands(ctx.mission.slug) : undefined
       ),
     }
   }

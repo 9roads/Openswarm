@@ -137,6 +137,81 @@ test.group('Git recovery and the signed inbox', (group) => {
     assert.lengthOf(await db.from('mission_events').where('type', 'completed'), 1)
   })
 
+  test('an acknowledged gap survives a database error during expiry', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const { data, confirm, input } = await f.grant(token)
+    await f.publish(token, data)
+    f.repo.refs.delete(data.repo + '/refs/swarm/c/' + data.tip)
+    await db
+      .from('attempts')
+      .where('id', input.attempt)
+      .update({ expires_at: new Date(0) })
+    const initial = await f.mission()
+    const previous = await initial.startAudit()
+    await previous.advanceAudit({ after: '~', seen: '~', from: 2 })
+    f.repo.gap = [2, 18]
+    // Fail the real expiry transaction after the bridge consumes its one-shot
+    // gap report, before either promotion or the first audit network call.
+    await db.rawQuery(
+      "ALTER TABLE attempts ADD CONSTRAINT fail_expiry CHECK (outcome <> 'expired') NOT VALID"
+    )
+    try {
+      const interrupted = await f.internal('/internal/reconcile', {})
+      interrupted.assertStatus(503)
+    } finally {
+      await db.rawQuery('ALTER TABLE attempts DROP CONSTRAINT fail_expiry')
+    }
+    f.repo.gap = undefined
+    const saved = await f.mission()
+    assert.equal(saved.auditFrom, 1)
+    assert.isNull(saved.auditAfter)
+    assert.isNull(saved.auditSeen)
+    const retry = await f.internal('/internal/reconcile', {})
+    retry.assertStatus(200)
+    const held = await f.request(confirm, token, {})
+    held.assertStatus(409)
+    held.assertBodyContains({ state: 'held', error: 'ref_conflict' })
+  })
+
+  test('an older audit cannot clear a new gap after its snapshot', async ({ pilot: f }) => {
+    const { token } = await f.user()
+    const { data, confirm } = await f.grant(token)
+    await f.publish(token, data)
+    f.repo.afterAuditSnapshot = async (repo) => {
+      if (repo !== data.repo) return
+      f.repo.afterAuditSnapshot = undefined
+      f.repo.refs.delete(repo + '/refs/swarm/c/' + data.tip)
+      f.repo.gap = [2, 18]
+      f.repo.unavailable = true
+      try {
+        const interrupted = await f.internal('/internal/reconcile', {})
+        interrupted.assertStatus(503)
+      } finally {
+        f.repo.gap = undefined
+        f.repo.unavailable = false
+      }
+    }
+    const original = await f.internal('/internal/reconcile', { audit: true })
+    original.assertStatus(200)
+    const resumed = await f.internal('/internal/reconcile', {})
+    resumed.assertStatus(200)
+    const held = await f.request(confirm, token, {})
+    held.assertStatus(409)
+    held.assertBodyContains({ state: 'held', error: 'ref_conflict' })
+  })
+
+  test('the bridge cannot request an audit with a malformed range')
+    .with([[0, 5], [6, 2], [1], [1, 2, 3], [1.5, 2], [1, Number.MAX_SAFE_INTEGER + 1]])
+    .run(async ({ pilot: f, assert }, gap) => {
+      f.repo.gap = gap
+      const result = await f.internal('/internal/reconcile', {})
+      result.assertStatus(503)
+      assert.isFalse(f.repo.audited)
+    })
+
   test('out-of-order redelivery and a retention gap replay the same finalizer', async ({
     pilot: f,
     assert,

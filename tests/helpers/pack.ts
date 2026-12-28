@@ -72,7 +72,7 @@ export async function prepare(
     'swarm.json': JSON.stringify({
       ...record,
       scope: 'sensors',
-      kind: target ? 'verification' : 'result',
+      types: [target ? 'verification' : 'analysis'],
       score: 1,
       links,
     }),

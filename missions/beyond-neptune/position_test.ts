@@ -1,4 +1,4 @@
-import type { Evidence, Finding, PositionTest as Offset } from '#types/beyond_neptune'
+import type { Evidence, Finding, PositionTest as Offset } from './types/research.js'
 import Exposure from './exposure.js'
 import ObservationTime from './observation_time.js'
 

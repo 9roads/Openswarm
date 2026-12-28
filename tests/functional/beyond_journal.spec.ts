@@ -1,5 +1,6 @@
 import { test } from '@japa/runner'
 import db from '@adonisjs/lucid/services/db'
+import beyond from '#missions/beyond-neptune/config'
 import BeyondPilot, {
   distant,
   dissent,
@@ -69,7 +70,7 @@ test.group('Beyond Neptune journal', (group) => {
     assert.equal(direct.checks.find((c: { id: string }) => c.id === 'M2').verifiers.raw, 1)
     await f.submit(other.token, {
       base: directId,
-      kind: 'dispute',
+      types: ['dispute'],
       links: [
         { target: directId, relation: 'refutes', why: 'The repeat uses an incorrect calibration.' },
       ],
@@ -336,7 +337,7 @@ test.group('Beyond Neptune journal', (group) => {
 
   test('the disabled mission refuses a bookmark for {routeName}')
     .with([
-      { routeName: 'beyond-neptune' },
+      { routeName: 'home' },
       { routeName: 'beyond.discoveries' },
       { routeName: 'beyond.research' },
       { routeName: 'beyond.evidence' },
@@ -354,9 +355,33 @@ test.group('Beyond Neptune journal', (group) => {
       try {
         const disabled = await client.get(path).header('accept', 'application/json')
         disabled.assertStatus(404)
+        disabled.assertBodyContains({ error: 'unknown_mission' })
       } finally {
         await db.from('missions').where({ slug: mission }).update({ enabled: true })
       }
+    })
+
+  test('a closed site refuses the {name} bookmark')
+    .with([
+      { name: 'beyond.discoveries' },
+      { name: 'beyond.research' },
+      { name: 'beyond.evidence' },
+      { name: 'beyond.history' },
+      { name: 'beyond.cursor' },
+      { name: 'beyond.graph' },
+    ] as const)
+    .run(async ({ beyond: f, client, route, cleanup }, { name }) => {
+      const { token } = await f.user()
+      const oid = await f.submit(token)
+      const path = name === 'beyond.evidence' ? route(name, { oid }) : route(name)
+      const previous = beyond.enabled
+      cleanup(() => {
+        beyond.enabled = previous
+      })
+      beyond.enabled = false
+      const response = await client.get(path).header('accept', 'application/json')
+      response.assertStatus(404)
+      response.assertBodyContains({ error: 'unknown_mission' })
     })
 
   test('the discovery journal rejects unknown objectives', async ({ client, route }) => {

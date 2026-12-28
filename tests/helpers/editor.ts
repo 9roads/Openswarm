@@ -1,3 +1,5 @@
+import { digest } from '#lib/protocol'
+import { editorPrompt } from '#missions/beyond-neptune/editor_prompt'
 import { journalExamples } from '#missions/beyond-neptune/journal_examples'
 import { getActiveTestOrFail } from '@japa/runner'
 import app from '@adonisjs/core/services/app'
@@ -12,11 +14,49 @@ export const invitation = 'editor-fixture-'.repeat(3)
 export const screeningInvitation = 'screening-fixture-'.repeat(3)
 export const reservations = api + '/editor/reservations'
 export const headline = 'A new analysis puts the search method to the test'
+export const subtitle =
+  'A second look at the same images could reveal where the method misses faint objects.'
 export const title = 'A check on the measurements'
 export const description = 'Can a second analysis reproduce the result?'
-export const skip = { cover: null, headline: null, items: [], highlights: [], retire: [] }
+export const skip = {
+  cover: null,
+  title: null,
+  subtitle: null,
+  items: [],
+  highlights: [],
+  retire: [],
+}
 export function edition() {
-  return { ...skip, cover: journalExamples[1], headline, items: [{ title, description }] }
+  return {
+    ...skip,
+    cover: journalExamples[1],
+    title: headline,
+    subtitle,
+    items: [{ title, description }],
+  }
+}
+
+export function fieldStory(field: string) {
+  return {
+    ...edition(),
+    title: 'Searching the ' + field + ' field',
+    subtitle: 'A new comparison of images in the ' + field + ' field.',
+    items: [
+      {
+        title: 'A closer look at the ' + field + ' field',
+        description: 'We compared faint points in the ' + field + ' images.',
+      },
+    ],
+  }
+}
+
+// Simulate the CLI receipt without network access in the test suite.
+export function readingFor(id: string) {
+  return digest(id + '\n' + editorPrompt.journalReading)
+}
+
+export function journalSources(id: string, oids: string[]) {
+  return { oids, reading: readingFor(id) }
 }
 
 export default class TestEditor {
@@ -104,8 +144,17 @@ export default class TestEditor {
     await collect()
     const oids = this.sources ?? reports.reverse().slice(0, 27)
     this.sources = undefined
-    if (!oids.length) return this.pilot.request(path + '/submissions', token, skip)
-    const chosen = await this.pilot.request(path + '/sources', token, { oids })
+    if (!oids.length)
+      return this.pilot.request(
+        path + '/submissions',
+        token,
+        task === 'journal' ? { ...skip, reading: readingFor(id) } : skip
+      )
+    const chosen = await this.pilot.request(
+      path + '/sources',
+      token,
+      task === 'journal' ? journalSources(id, oids) : { oids }
+    )
     chosen.assertStatus(200)
     this.prompts.push(JSON.stringify({ ...input, ...chosen.body() }))
     await this.beforeReturn?.()

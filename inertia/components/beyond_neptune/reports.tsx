@@ -10,7 +10,7 @@ export default function Reports({ rows }: { rows: Report[] }) {
         <li key={r.oid + (r.relation ?? '')}>
           <Link route="beyond.evidence" routeParams={{ oid: r.oid }}>
             <div className="bn-meta">
-              {r.date} · {r.handle} · {r.kind}
+              {r.date} · {r.handle} · {r.typeLabel}
               {r.relation && ' · ' + r.relation}
               {r.disputed && <strong> · Disputed</strong>}
             </div>

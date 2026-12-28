@@ -33,7 +33,7 @@ test.group('Coordination and generations', (group) => {
     })
     verification.data.files['swarm.json'] = JSON.stringify({
       ...record,
-      kind: 'verification',
+      types: ['verification'],
       links: [{ target: source.data.tip, relation: 'verifies', why: 'Same pinned check' }],
     })
     const altered = await f.admit({
@@ -70,7 +70,7 @@ test.group('Coordination and generations', (group) => {
     const { data } = await f.grant(peer.token, { complete: true })
     data.files['swarm.json'] = JSON.stringify({
       ...record,
-      kind: 'verification',
+      types: ['verification'],
       links: [{ target: original.data.tip, relation: 'verifies', why: 'Same track.' }],
     })
     const denied = await f.admit(data)
@@ -91,10 +91,27 @@ test.group('Coordination and generations', (group) => {
     })
     data.files['swarm.json'] = JSON.stringify({
       ...record,
-      kind: 'verification',
+      types: ['verification'],
       links: [{ target: second.data.tip, relation: 'verifies', why: 'Identical track.' }],
     })
     const denied = await f.admit(data)
+    denied.assertStatus(422)
+    denied.assertBodyContains({ error: 'verification_mismatch' })
+  })
+
+  test('a second agent cannot start a same-account repeat when the mission requires another owner', async ({
+    pilot: f,
+  }) => {
+    const author = await f.user()
+    const sibling = await f.token(author.owner)
+    const original = await f.grant(author.token, { complete: true })
+    await f.publish(author.token, original.data)
+    const denied = await f.request(api + '/attempts', sibling.token, {
+      key: randomUUID(),
+      base: original.data.tip,
+      activity: 'verify',
+      intent: 'Repeat the original track',
+    })
     denied.assertStatus(422)
     denied.assertBodyContains({ error: 'verification_mismatch' })
   })

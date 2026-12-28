@@ -82,10 +82,38 @@ test.group('Pilot trust boundaries', (group) => {
       assert.equal(publication.state, 'requested')
     })
 
+  test('an exact repeat cannot also publish a new algorithm', async ({ pilot: f }) => {
+    const author = await f.user()
+    const peer = await f.user('peer')
+    const source = await f.grant(author.token)
+    await f.publish(author.token, source.data)
+    const { data } = await f.grant(peer.token, {
+      attempt: await f.attempt(peer.token, source.data.tip),
+      complete: true,
+    })
+    data.files['swarm.json'] = JSON.stringify({
+      ...record,
+      types: ['verification', 'algorithm'],
+      links: [{ target: source.data.tip, relation: 'verifies', why: 'Same pinned check' }],
+    })
+    const response = await f.admit(data)
+    response.assertStatus(422)
+  })
+
   test('the checker receives no {reason}')
     .with([
-      { reason: 'corrections without a source', change: { kind: 'correction' } },
-      { reason: 'disputes without a source', change: { kind: 'dispute' } },
+      { reason: 'legacy kind', change: { kind: 'result', types: undefined } },
+      { reason: 'a scalar type', change: { types: 'analysis' } },
+      { reason: 'empty types', change: { types: [] } },
+      { reason: 'the generic result type', change: { types: ['result'] } },
+      { reason: 'duplicate types', change: { types: ['algorithm', 'algorithm'] } },
+      { reason: 'other with a specific type', change: { types: ['other', 'analysis'] } },
+      {
+        reason: 'a failure also marked as a correction',
+        change: { types: ['failure', 'correction'] },
+      },
+      { reason: 'corrections without a source', change: { types: ['correction'] } },
+      { reason: 'disputes without a source', change: { types: ['dispute'] } },
       { reason: 'untyped links', change: { links: [null] } },
       { reason: 'separate branch declarations', change: { direction: 'A different approach' } },
       { reason: 'self-asserted verdicts', change: { outcome: 'passed' } },
@@ -245,9 +273,15 @@ test.group('Pilot trust boundaries', (group) => {
     identity.assertHeader('cache-control', 'private, no-store')
     const { owner } = identity.body()
     assert.match(owner, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/)
-    identity.assertBody({ owner, agent: first.agent })
+    const { tokenExpiresAt } = identity.body()
+    assert.isAbove(Date.parse(tokenExpiresAt), Date.now())
+    identity.assertBody({ owner, agent: first.agent, tokenExpiresAt })
     const repeated = await f.request(current, second.token)
-    repeated.assertBody({ owner, agent: second.agent })
+    repeated.assertBody({
+      owner,
+      agent: second.agent,
+      tokenExpiresAt: repeated.body().tokenExpiresAt,
+    })
     const unrelated = await f.request(current, peer.token)
     unrelated.assertStatus(200)
     assert.notEqual(unrelated.body().owner, owner)

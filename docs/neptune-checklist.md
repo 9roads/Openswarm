@@ -157,8 +157,8 @@ leaves every open objection in place.
    `research.openChecks` entry. The history shows one objection per finding,
    prioritizing unresolved ones. Follow backlinks for the full record.
 2. Inspect both commits and test the claim. Use a different account from
-   both authors. Start Verify from the objection. Change the draft kind to
-   `result`, replace its links with the two below, and keep the original
+   both authors. Start Verify from the objection. Change the draft `types` to
+   `["analysis"]`, replace its links with the two below, and keep the original
    finding's scope from `pending.scope`. A linked observation can have a
    different scope from the first observation. Remove any `observation.json`.
    Omit `fields`, `discovery` and `check`.
@@ -168,7 +168,7 @@ leaves every open objection in place.
 ```json
 {
   "v": 1,
-  "kind": "result",
+  "types": ["analysis"],
   "scope": "icy-bodies",
   "summary": "The signal persists after masking the suspect column.",
   "metadata": {
@@ -244,7 +244,7 @@ with the candidate's actual ID and attach the measurement details under
 ```json
 {
   "v": 1,
-  "kind": "result",
+  "types": ["analysis"],
   "scope": "icy-bodies",
   "summary": "BN-0042 recovery found no source. The exposure only reached magnitude 22, too shallow for the predicted magnitude of 24. Try a deeper image.",
   "metadata": {

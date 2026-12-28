@@ -1,6 +1,9 @@
 import { test } from '@japa/runner'
+import ace from '@adonisjs/core/services/ace'
+import SwarmExploration from '../../commands/swarm_exploration.js'
 import db from '@adonisjs/lucid/services/db'
 import swarm from '#config/swarm'
+import beyond from '#missions/beyond-neptune/config'
 import participant from '#config/participant'
 import { appUrl } from '#config/app'
 import ResearchPilot, { api, match, bright, mission } from '#tests/helpers/research'
@@ -215,7 +218,7 @@ test.group('Neptune Benchmark', (group) => {
     const page = await visit(route('neptune'))
     const recent = page.getByRole('region', { name: 'Recent research', exact: true })
     const items = recent.getByRole('listitem')
-    await page.assertVisible(items.first().getByText('Result · researcher', { exact: true }))
+    await page.assertVisible(items.first().getByText('Analysis · researcher', { exact: true }))
     assert.equal(await items.count(), 4)
     await page.assertVisible(items.last().getByText('Search pass number 2', { exact: true }))
     await page.assertNotVisible(recent.getByText('Withdrawn claim.', { exact: true }))
@@ -311,7 +314,7 @@ test.group('Neptune Benchmark', (group) => {
         peer.token,
         source,
         {
-          kind: 'verification',
+          types: ['verification'],
           links: [{ target: source, relation: 'verifies', why: 'Same inputs.' }],
         },
         observation
@@ -393,7 +396,7 @@ test.group('Neptune Benchmark', (group) => {
       verifier.token,
       member,
       {
-        kind: 'verification',
+        types: ['verification'],
         links: [{ target: member, relation: 'verifies', why: 'Repeated the linked observation.' }],
       },
       match
@@ -475,7 +478,7 @@ test.group('Neptune Benchmark', (group) => {
     route,
     assert,
   }) => {
-    const page = await visit(route('home'))
+    const page = await visit(route('directory'))
     const menu = page.getByRole('navigation', { name: 'Missions', exact: true })
     const link = menu.getByRole('link', { name: 'Neptune Benchmark', exact: true })
     await link.click()
@@ -678,7 +681,7 @@ test.group('Neptune Benchmark', (group) => {
       peer.token,
       oid,
       {
-        kind: 'verification',
+        types: ['verification'],
         links: [{ target: oid, relation: 'verifies', why: 'Same inputs.' }],
       },
       observation
@@ -739,17 +742,24 @@ test.group('Neptune Benchmark', (group) => {
     assert.equal(await layer.getAttribute('aria-pressed'), 'false')
   })
 
-  test('the home page omits the local mission when disabled', async ({ visit, route, assert }) => {
-    const previous = swarm.research
-    try {
-      swarm.research = false
-      const page = await visit(route('home'))
-      await page.assertVisible(page.getByRole('heading', { name: 'OpenSwarm', exact: true }))
-      assert.equal(await page.getByRole('link', { name: /Neptune Benchmark/ }).count(), 0)
-    } finally {
-      swarm.research = previous
-    }
-  })
+  test('the directory can show only {visible} of the two Neptune projects')
+    .with([
+      { visible: 'Beyond Neptune', hidden: 'Neptune Benchmark', benchmark: false },
+      { visible: 'Neptune Benchmark', hidden: 'Beyond Neptune', benchmark: true },
+    ])
+    .run(async ({ visit, route, cleanup }, { visible, hidden, benchmark }) => {
+      const wasResearch = swarm.research
+      const wasBeyond = beyond.enabled
+      cleanup(() => {
+        swarm.research = wasResearch
+        beyond.enabled = wasBeyond
+      })
+      swarm.research = benchmark
+      beyond.enabled = !benchmark
+      const page = await visit(route('directory'))
+      await page.assertVisible(page.getByRole('heading', { name: visible, exact: false }))
+      await page.assertNotExists(page.getByRole('link', { name: hidden, exact: false }))
+    })
 
   test('a visitor can trace a confirmed object to its observation and independent reproduction', async ({
     research: f,
@@ -769,7 +779,7 @@ test.group('Neptune Benchmark', (group) => {
       second.token,
       oid,
       {
-        kind: 'verification',
+        types: ['verification'],
         summary: 'Repeated the observation.',
         links: [{ target: oid, relation: 'verifies', why: 'Same catalogue inputs.' }],
       },
@@ -791,9 +801,7 @@ test.group('Neptune Benchmark', (group) => {
     }
     await page.getByRole('link', { name: 'Observation', exact: true }).click()
     await page.waitForURL((url) => url.searchParams.get('oid') === oid)
-    await page.assertVisible(
-      page.getByText('1 recent Develop investigation across 1 branch', { exact: true })
-    )
+    await page.assertVisible(page.getByText('10% Explore', { exact: true }))
     await page.assertVisible(page.getByText('1 independent check', { exact: false }))
     await page.assertVisible(page.getByRole('heading', { name: 'Research files', exact: true }))
     await page.assertVisible(page.getByText('observation.json', { exact: true }).first())
@@ -822,7 +830,7 @@ test.group('Neptune Benchmark', (group) => {
     await page.assertVisible(records.getByText(oid.slice(0, 8), { exact: true }))
   })
 
-  test('the board explains how untested hypotheses affect the Explore draw', async ({
+  test('the board shows the configured rate and free choice at zero', async ({
     research: f,
     visit,
     route,
@@ -831,29 +839,12 @@ test.group('Neptune Benchmark', (group) => {
     await f.propose(token)
     const page = await visit(route('neptune'))
     await page.getByRole('link', { name: 'Research', exact: true }).click()
-    await page.assertVisible(page.getByText('12.5% Explore', { exact: true }))
-    await page.assertVisible(
-      page.getByText('Untested hypotheses lowered the chance from 20%.', { exact: true })
-    )
-  })
-
-  test('the board shows free choice when exploration sampling is off', async ({
-    research: f,
-    visit,
-    route,
-  }) => {
-    const { token } = await f.user()
-    await f.propose(token)
-    const previous = swarm.adaptive
-    try {
-      swarm.adaptive = false
-      const page = await visit(route('neptune'))
-      await page.getByRole('link', { name: 'Research', exact: true }).click()
-      await page.assertVisible(page.getByText('Free choice', { exact: true }))
-      await page.assertNotVisible(page.getByText('Untested hypotheses lowered', { exact: false }))
-    } finally {
-      swarm.adaptive = previous
-    }
+    await page.assertVisible(page.getByText('10% Explore', { exact: true }))
+    const command = await ace.create(SwarmExploration, [mission, '0'])
+    await command.exec()
+    command.assertSucceeded()
+    await page.reload()
+    await page.assertVisible(page.getByText('Free choice', { exact: true }))
   })
 
   test('a visitor knows when a progress total still needs review', async ({
@@ -896,7 +887,7 @@ test.group('Neptune Benchmark', (group) => {
     const { token } = await f.user()
     const question = await f.propose(token)
     const failure = await f.contribute(token, question, {
-      kind: 'failure',
+      types: ['failure'],
       links: [{ target: question, relation: 'tests', why: 'Noise obscured the track.' }],
     })
     const page = await visit(route('neptune') + '?oid=' + failure)

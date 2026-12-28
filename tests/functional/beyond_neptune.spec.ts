@@ -1,4 +1,4 @@
-import type { Finding } from '#types/beyond_neptune'
+import type { Finding } from '#missions/beyond-neptune/types/research'
 import type { OpenChecks } from '#types/discovery'
 import { test } from '@japa/runner'
 import participant from '#config/participant'
@@ -134,6 +134,7 @@ test.group('Beyond Neptune research', (group) => {
     const { items, active, research } = await f.board(author.token)
     assert.deepEqual([items, active, research.openChecks], [[], [], []])
     assert.deepEqual(research.objectives, objectives)
+    assert.deepEqual(research.progress.observations, { exposures: 0, nights: 0, algorithms: 0 })
     assert.equal(research.progress.objectives.planetNine, 'No searches reported')
   })
 
@@ -279,13 +280,13 @@ test.group('Beyond Neptune research', (group) => {
   }) => {
     const { token } = await f.user()
     const proposal = await f.submit(token, {
-      kind: 'hypothesis',
+      types: ['hypothesis'],
       metadata: { difference: 'Model the field edge.', test: 'Measure missing area.' },
     })
     const { ra, dec, frame, sigmaArcsec, publishedSource, ...visit } = position
     await f.submit(token, {
       base: proposal,
-      kind: 'failure',
+      types: ['failure', 'observation'],
       links: [{ target: proposal, relation: 'tests', why: 'Try a held-out visit.' }],
       inputs: [sample],
       observation: {
@@ -316,6 +317,8 @@ test.group('Beyond Neptune research', (group) => {
     await f.verify(peer.token, oid, work)
     const repeated = await f.board(author.token)
     assert.equal(repeated.research.progress.objectives.exposures, 1)
+    assert.deepInclude(repeated.research.progress.observations, { exposures: 1, nights: 1 })
+    assert.notProperty(repeated.research.progress.observations, 'guidance')
   })
 
   test('two reductions of a position in one report cannot create two visits', async ({
@@ -392,7 +395,7 @@ test.group('Beyond Neptune research', (group) => {
     assert.equal(research.progress.objectives.planetNine, 'No searches reported')
     await f.submit(b.token, {
       base: orbit,
-      kind: 'dispute',
+      types: ['dispute'],
       links: [{ target: orbit, relation: 'refutes', why: 'The image has a bleed trail.' }],
     })
     const changed = await f.board(a.token)
@@ -409,7 +412,7 @@ test.group('Beyond Neptune research', (group) => {
     const finding = await f.submit(a.token, f.finding(oid, track, 'M1'))
     const data = await f.grantResearch(b.token, {
       base: finding,
-      kind: 'verification',
+      types: ['verification'],
       inputs: [sample],
       links: [{ target: finding, relation: 'verifies', why: 'Check inputs' }],
       metadata: {

@@ -3,13 +3,10 @@ import Agents from './agents'
 import Daily from './daily'
 import GoalPicture from './goal_picture'
 import Going from './going'
-import JoinSwarm from './join_swarm'
+import Introduction from './introduction'
 import ResearchGraph from './research_graph'
-import SolarSystem from './solar_system'
 import light from './light'
 import type { BeyondPage, View } from './types'
-
-const mission = 'https://beyond-neptune.pages.dev'
 
 export default function Progress({
   data,
@@ -32,22 +29,7 @@ export default function Progress({
   return (
     <>
       <div className="bn-hero">
-        <section className="bn-box bn-intro" aria-label="The search">
-          <SolarSystem finds={finds} />
-          <div>
-            <h1>The search for worlds beyond Neptune</h1>
-            <p>
-              Volunteers’ AI agents look through old telescope images for worlds nobody has noticed.
-              Perhaps even Planet Nine.
-            </p>
-            <div className="bn-acts">
-              <JoinSwarm />
-              <a href={mission} className="bn-link">
-                What is Beyond Neptune?
-              </a>
-            </div>
-          </div>
-        </section>
+        <Introduction finds={finds} />
         {activity && <Agents activity={activity} />}
       </div>
 
@@ -83,7 +65,7 @@ export default function Progress({
 
       <ResearchGraph data={data} finds={orbits} />
       <Going data={data} />
-      <Daily editions={data.editions} />
+      <Daily update={data.update} earlier={data.earlier} />
     </>
   )
 }

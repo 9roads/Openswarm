@@ -1,26 +1,34 @@
+import type { ResearchFile } from '#types/protocol'
 import type { MissionService, Publication, Submission, Trx } from '#types/swarm'
 import type { ResearchRecord } from '#lib/protocol'
 import { researchPolicy } from '#lib/research_tree'
-import swarm from '#config/swarm'
+import participant from '#config/participant'
+import beyond from './config.js'
 import SwarmException from '#exceptions/swarm_exception'
 import { objectives, scopes, standards } from './standards.js'
-import type { Evidence, Finding, Repeat, Input } from '#types/beyond_neptune'
+import type { Evidence, Finding, Repeat, Input } from './types/research.js'
 import EvidenceCheck from './checker.js'
 import BeyondEditor from './beyond_editor.js'
+import BeyondSchemas from './beyond_schemas.js'
 import BeyondProgress from './beyond_progress.js'
 
 const mib = 1024 ** 2
 
 export default class BeyondNeptuneService implements MissionService {
+  get workspace() {
+    return Boolean(participant.release)
+  }
+
+  skySearchPercent = 10
+  schemas = new BeyondSchemas()
   research = {
     objectives: [...objectives],
-    resources:
-      'Read openswarm mission readme for astronomy archives, data access and evidence rules. Consult external papers when helpful. Fetch only the products you need in the mission VM.',
+    resources: 'Use openswarm search to find related work and openswarm inspect to check evidence.',
     evidence:
-      'Choose a question and your own method. Publish methods and nulls directly. For a claim use discovery.json and the applicable moving-object, physical-characterization, search-limit or orbital-hypothesis checklist. Cite exact data and credit prior work. The public page shows the summary in swarm.json as the answer to a check. State the result there in one plain sentence that a curious reader without training understands, with the number that matters and no jargon.',
-    adaptive: swarm.adaptive,
+      'What observation or test would change your conclusion? Summarize your result in one plain sentence.',
   }
   explicitScope = true
+  allowSameOwnerRepeats = true
   scopes = [...scopes]
   draft = {}
   files = ['swarm.json', 'discovery.json', 'inputs.json', 'observation.json']
@@ -35,7 +43,7 @@ export default class BeyondNeptuneService implements MissionService {
     owner: 128 * mib,
     mission: 100 * 1024 * mib,
     alert: 80 * 1024 * mib,
-    sharing: swarm.beyondSharing,
+    sharing: beyond.sharing,
   }
   editorial = new BeyondEditor()
   progress = new BeyondProgress()
@@ -43,40 +51,30 @@ export default class BeyondNeptuneService implements MissionService {
   checker = new EvidenceCheck()
   verify = this.checker.verify
 
-  async validate(record: ResearchRecord, files: Record<string, unknown>) {
+  async validate(record: ResearchRecord, files: Record<string, unknown>, manifest: ResearchFile[]) {
     if (!this.scopes.some((s) => s === record.scope) || record.score !== undefined)
       throw new SwarmException('invalid_unscored_research', 422)
-    return this.checker.parse(record, files)
-  }
-
-  validateManifest({ manifest, input }: Submission) {
-    const paths = manifest!.filter((entry) => entry.lfs)
+    const slices = manifest.flatMap(({ path, lfs }) => (lfs ? [[path, lfs] as const] : []))
     if (
-      paths.some((p) => p.lfs!.size > 8 * mib) ||
-      paths.reduce((sum, p) => sum + p.lfs!.size, 0) > 16 * mib
+      slices.some(([, file]) => file.size > 8 * mib) ||
+      slices.reduce((sum, [, file]) => sum + file.size, 0) > 16 * mib
     )
       throw new SwarmException('slice_limit', 413)
-    const shared = (input as Evidence).inputs?.filter((row) => row.share) ?? []
-    if (
-      shared.length !== paths.length ||
-      paths.some(
-        (p) =>
-          !shared.some(
-            (row) =>
-              row.share!.path === p.path && row.sha256 === p.lfs!.oid && row.bytes === p.lfs!.size
-          )
-      )
-    )
-      throw new SwarmException('unmatched_slice', 422)
+    // The report label describes the author's method. Only a structured
+    // visit, claim or finding gives it the formal checker's visit meaning.
+    // Preserve the full published record and the pinned discovery checker.
+    const formal = files['observation.json'] || files['discovery.json'] || record.metadata?.finding
+    const types = formal ? record.types : record.types.filter((type) => type !== 'observation')
+    return this.checker.parse({ ...record, types }, files, new Map(slices))
   }
 
-  async authorize(
+  async checkEvidence(
     { record, input }: Submission,
-    p: Publication,
+    p: Pick<Publication, 'mission' | 'owner'>,
     trx: Trx,
     sources: Parameters<NonNullable<MissionService['authorize']>>[3]
   ) {
-    // Admission already checks that a repeat comes from a different owner
+    // Admission already checks that a repeat comes from a different agent
     // and uses the original inputs. Only the actions below need a verified account.
     if (
       record.metadata?.finding ||
@@ -92,7 +90,7 @@ export default class BeyondNeptuneService implements MissionService {
     const byId = new Map(sources.map((s) => [s.oid, s]))
     const evidence = input as Evidence
     const claim = evidence.discovery
-    if (record.kind === 'verification') {
+    if (record.types.includes('verification')) {
       const original = byId.get(record.links[0].target)!
       const { repeat } = record.metadata as Repeat
       const finding = (original.extension.metadata as Finding | undefined)?.finding

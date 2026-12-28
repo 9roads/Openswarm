@@ -15,7 +15,9 @@ export const attemptValidator = vine.create(
       decision: vine
         .object({
           probability: vine.number({ strict: true }).range([0, 1]).nullable(),
-          sample: vine.number({ strict: true }).withoutDecimals().range([0, 2147483647]),
+          skySearchProbability: vine.number({ strict: true }).range([0, 1]).optional(),
+          // Preserve the recorded sample when retrying a decision made before fixed rates.
+          sample: vine.number({ strict: true }).withoutDecimals().range([0, 2147483647]).optional(),
           draw: vine.number({ strict: true }).range([0, 1]).nullable(),
           reason: publicText.clone().minLength(1).maxLength(240).optional(),
         })

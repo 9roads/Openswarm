@@ -1,3 +1,4 @@
+import type { Secret } from '@adonisjs/core/helpers'
 import type EditorDrawing from '../app/editorial/editor_drawing.js'
 import type { tasks } from '../app/values/editorial.js'
 import type { Edition } from '#validators/edition'
@@ -7,10 +8,15 @@ export type DrawingLimits = typeof EditorDrawing.cardLimits | typeof EditorDrawi
 export type DrawingBudget = DrawingLimits & { left: number }
 
 export type EditorScope = 'screening' | 'editorial'
+export type EditorialMission = {
+  slug: string
+  screening: boolean
+  invites: Record<EditorScope, Secret<string> | undefined>
+}
 export type Fact = {
   oid: string
   scope: string
-  kind: string
+  types: string[]
   summary: string
   status: string | null
   fingerprint: string
@@ -19,9 +25,11 @@ export type Fact = {
   measurement: string | null
 }
 export type EditorialBrief = {
-  instructions: string
-  diagramExamples: string
-  coverExamples: string
+  prompt: {
+    version: Record<EditorialTask, number>
+    journalReading: string
+    instructions: Record<EditorialTask, string>
+  }
   eligibility: string
   check: (text: string, sources: Fact[]) => void
   facts: (mission: string, oids: string[], trx: Trx) => Promise<Fact[]>
@@ -31,10 +39,11 @@ export type PublicEdition = {
   id: string
   published: string
   drawing: NonNullable<Edition['drawing']>
-  headline: string
+  title: string
+  subtitle: string
   items: { title: string; description: string }[]
 }
-export type StoredEdition = Omit<PublicEdition, 'published'> & {
+export type StoredEdition = Omit<PublicEdition, 'published' | 'items'> & {
   published_at: Date
   sources: { oid: string; fingerprint: string }[]
 }

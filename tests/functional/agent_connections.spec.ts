@@ -2,6 +2,7 @@ import { test } from '@japa/runner'
 import { randomUUID } from 'node:crypto'
 import db from '@adonisjs/lucid/services/db'
 import ace from '@adonisjs/core/services/ace'
+import limiter from '@adonisjs/limiter/services/main'
 import editor from '#config/editor'
 import Agent from '#models/agent'
 import LfsPilot, { object } from '#tests/helpers/lfs'
@@ -36,6 +37,23 @@ test.group('Agents sharing one account login', (group) => {
     await db.rawQuery('TRUNCATE users,missions CASCADE')
   })
 
+  test('local agents share 1800 requests per minute within the 6000 request source limit', async ({
+    beyond: f,
+  }) => {
+    const { token, owner } = await f.user()
+    const agent = await connect(f, token, 'north')
+    const budget = limiter.use({ requests: 1800, duration: '1 minute' })
+    await budget.set('account_account:' + owner, 1799)
+    const last = await f.request(api + '/explore', token).header(header, agent)
+    last.assertStatus(200)
+    last.assertHeader('x-ratelimit-limit', '6000')
+    const denied = await f.request(connections, token)
+    denied.assertStatus(429)
+    const peer = await f.user('peer')
+    const allowed = await f.request(connections, peer.token)
+    allowed.assertStatus(200)
+  })
+
   test('ten {access} agents connect, take distinct leases and share the account cap')
     .with([
       { access: 'normal', elevated: false },
@@ -58,19 +76,21 @@ test.group('Agents sharing one account login', (group) => {
       overflow.assertBodyContains({ error: 'active_limit' })
     })
 
-  test('the private connection list returns only names and identities for this login', async ({
+  test('the private connection list reports the same expiry as the device login', async ({
     beyond: f,
   }) => {
     const { token } = await f.user()
     const login = await deviceIdentity(f, token)
     const south = await connect(f, token, 'south')
     const north = await connect(f, token, 'north')
+    const current = await f.request('/api/v1/tokens/current', token)
     const listed = await f.request(connections, token)
     listed.assertStatus(200)
     listed.assertHeader('cache-control', 'private, no-store')
     listed.assertBody({
       owner: login.owner,
       device: login.agent,
+      tokenExpiresAt: current.body().tokenExpiresAt,
       agents: [
         { profile: 'north', agent: north },
         { profile: 'south', agent: south },

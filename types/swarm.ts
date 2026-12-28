@@ -75,13 +75,25 @@ export interface Attempt extends Actor {
   expires_at: Date
   created_at: Date
 }
+export type DraftIssue = { file: string; field: string; code: string; message: string }
+
 export interface MissionService {
+  readonly workspace?: boolean
   filePolicy?: FilePolicy
   storage?: { owner: number; mission: number; alert: number; sharing: boolean }
-  validateManifest?(submission: Submission): void
   editorial?: import('#types/editor').EditorialBrief
   explicitScope?: boolean
+  allowSameOwnerRepeats?: boolean
+  // A Verify investigation can also resolve a formal objection with a new result.
+  allowObjectionReviews?: boolean
   research: ResearchPolicy
+  skySearchPercent?: number
+  schemas?: {
+    names: readonly string[]
+    describe(name: string, variant?: string): object | undefined
+    omitScore?: boolean
+    diagnose?(issue: DraftIssue, files: Record<string, string>): DraftIssue
+  }
   // Metadata references inherit the visibility of their corresponding Git links.
   metadataLinks?: Record<string, string | readonly string[]>
   checklist?(
@@ -101,6 +113,13 @@ export interface MissionService {
     index(contributions: Published[], trx: Trx): Promise<void>
   }
   proofPath?: string
+  // Only read-only checks run for staged drafts. Authorization may record a proof.
+  checkEvidence?(
+    submission: Submission,
+    context: Pick<Publication, 'mission' | 'owner'>,
+    trx: Trx,
+    sources: Parameters<NonNullable<MissionService['authorize']>>[3]
+  ): Promise<void>
   authorize?(
     submission: Submission,
     publication: Publication,
@@ -121,7 +140,11 @@ export interface MissionService {
   scopes: string[]
   draft: Record<string, unknown>
   artifactPath: string | null
-  validate(record: ResearchRecord, files: Record<string, unknown>): Promise<Record<string, unknown>>
+  validate(
+    record: ResearchRecord,
+    files: Record<string, unknown>,
+    manifest: ResearchFile[]
+  ): Promise<Record<string, unknown>>
   verify(submission: Submission): Verdict
   resetProjection?(mission: string, trx: Trx): Promise<void>
   // Restore streams each derived table separately. Give each a stable, unique order.

@@ -57,15 +57,15 @@ export default function Filters({ data }: { data: List }) {
           {!discoveries && (
             <label>
               Report type
-              <select name="kind" defaultValue={data.kind}>
+              <select name="reportType" defaultValue={data.reportType}>
                 <option value="">All reports</option>
-                {data.kinds.map(({ kind, label }) => (
-                  <option key={kind} value={kind}>
+                {data.reportTypes.map(({ type, label }) => (
+                  <option key={type} value={type}>
                     {label}
                   </option>
                 ))}
               </select>
-              {'kind' in errors && <span role="alert">{String(errors.kind)}</span>}
+              {'reportType' in errors && <span role="alert">{String(errors.reportType)}</span>}
             </label>
           )}
           <label>

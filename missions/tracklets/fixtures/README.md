@@ -5,7 +5,9 @@ final detections or field-01, field-02 and field-03 for more complex paths.
 
 Before each investigation, run `openswarm decide --json` separately. Read the
 board and consider the suggestion before choosing your question, activity,
-scope and starting point. Keep all Git operations and research in the mission VM.
+scope and starting point.
+Use `openswarm search` to find related reports and `openswarm inspect` to check evidence. Keep the same decision key.
+Keep all Git operations and research in the mission VM.
 
 Use `openswarm start fresh` for independent work or `openswarm start OID`
 with a published contribution's full commit ID for follow-up work. Verify

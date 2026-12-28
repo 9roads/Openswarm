@@ -1,4 +1,4 @@
-import env from '#start/env'
+import { editorialMissions } from '#start/mission_features'
 import { digest } from '#lib/protocol'
 import { safeEqual } from '@adonisjs/core/helpers'
 
@@ -6,17 +6,9 @@ const scopes = ['screening', 'editorial'] as const
 
 export default {
   screening: new Set<string>(
-    env.get('SWARM_SCREENING_BEYOND_NEPTUNE', true) ? ['beyond-neptune'] : []
+    editorialMissions.filter((mission) => mission.screening).map((mission) => mission.slug)
   ),
-  invites: new Map([
-    [
-      'beyond-neptune',
-      {
-        screening: env.get('SWARM_SCREENING_TOKEN_BEYOND_NEPTUNE'),
-        editorial: env.get('SWARM_EDITORIAL_TOKEN_BEYOND_NEPTUNE'),
-      },
-    ],
-  ]),
+  invites: new Map(editorialMissions.map(({ slug, invites }) => [slug, invites])),
   pageSize: 20,
   maxBytes: 32 * 1024,
 

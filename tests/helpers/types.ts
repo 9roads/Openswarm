@@ -1,14 +1,17 @@
-import type { Claim, Input, Item, Observation } from '#types/beyond_neptune'
+import type { Claim, InputRecipe, Item, Observation } from '#missions/beyond-neptune/types/research'
 import type { ResearchRecord } from '#lib/protocol'
 import type { ResearchActivity } from '#types/protocol'
 
 export type ResearchChange = Partial<ResearchRecord> & { activity?: ResearchActivity }
 
 export type BeyondWork = Partial<ResearchRecord> & {
+  complete?: boolean
+  attempt?: { id: string; generation: number }
+  attemptActivity?: ResearchActivity
   attemptScope?: string
   base?: string
   claim?: Claim
-  inputs?: Input[]
+  inputs?: InputRecipe[]
   observation?: Observation
   extra?: Record<string, string>
 }

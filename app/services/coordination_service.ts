@@ -1,9 +1,11 @@
+import editor from '#config/editor'
+import type { Transfer } from '#types/lfs'
 import db from '@adonisjs/lucid/services/db'
 import type Mission from '#models/mission'
 import swarm from '#config/swarm'
 import SwarmException from '#exceptions/swarm_exception'
 import { isDeepStrictEqual } from 'node:util'
-import type { Actor, Attempt, Publication, Published, Trx } from '#types/swarm'
+import type { Actor, Attempt, MissionService, Publication, Published, Trx } from '#types/swarm'
 import type { AttemptInput, SettlementQuery } from '#validators/attempt'
 
 export default class CoordinationService {
@@ -17,6 +19,38 @@ export default class CoordinationService {
       .count('* as n')
       .first()
     return Number(active?.n) >= swarm.activeAttemptsPerOwner
+  }
+
+  async assertVerifier(
+    trx: Trx,
+    service: MissionService,
+    actor: Actor,
+    source: {
+      mission: string
+      oid: string
+      owner: number | null
+      push: string | null
+      kind: string
+      scope: string
+    },
+    scope: string | null
+  ) {
+    if (!['result', 'failure', 'correction'].includes(source.kind))
+      throw new SwarmException('invalid_verification_target', 422)
+    if (scope !== null && scope !== source.scope)
+      throw new SwarmException('verification_scope_mismatch', 422)
+    const { mission, oid, owner, push } = source
+    if (owner !== actor.owner) return
+    if (!service.allowSameOwnerRepeats) throw new SwarmException('verification_mismatch', 422)
+
+    // Use the authenticated publisher, never the author in the Git commit.
+    const author = await trx
+      .from('publications')
+      .where({ mission, oid, owner, id: push, state: 'published' })
+      .select('agent')
+      .first()
+    if (!author || author.agent === actor.agent)
+      throw new SwarmException('verification_same_agent', 422)
   }
 
   async start(m: Mission, actor: Actor, input: AttemptInput) {
@@ -54,9 +88,13 @@ export default class CoordinationService {
         const source = await trx
           .from('contributions')
           .where({ mission, oid: base, visible: true })
-          .select('oid')
+          .select('mission', 'oid', 'owner', 'push', 'kind', 'scope')
           .first()
         if (!source) throw new SwarmException('unknown_base', 404)
+        // An objection review publishes a new result, never a verifies link.
+        const review = service.allowObjectionReviews && source.kind === 'dispute'
+        if (activity === 'verify' && !review)
+          await this.assertVerifier(trx, service, actor, source, scope)
       }
       if (await this.#atCapacity(trx, actor.owner)) throw new SwarmException('active_limit', 429)
       const [attempt] = await trx
@@ -286,6 +324,58 @@ export default class CoordinationService {
       )
       return expired.length
     })
+  }
+
+  // Drafts and transfers can build on a private step of the same active investigation.
+  async publicationBase(
+    trx: Trx,
+    m: Mission,
+    actor: Actor,
+    input: Pick<Transfer, 'attempt' | 'generation' | 'base' | 'pending_base'>,
+    sources: string[] = [],
+    readOnly = false
+  ) {
+    const query = trx.from('attempts').where({
+      mission: m.slug,
+      id: input.attempt,
+      owner: actor.owner,
+      agent: actor.agent,
+      generation: input.generation,
+    })
+    if (!readOnly) query.forUpdate()
+    const attempt: Attempt = await query.first()
+    if (!attempt || !(await this.current(trx, m.slug, attempt)))
+      throw new SwarmException('lease_lost')
+    const base = input.pending_base ?? input.base
+    const ancestors = new Map<string, string>()
+    if (attempt.tip === base) return { scope: attempt.scope, anchor: base, ancestors }
+    if (base === null || !editor.screening.has(m.slug)) throw new SwarmException('lease_lost')
+    const active = trx
+      .from('screenings as s')
+      .where({
+        's.mission': m.slug,
+        's.owner': actor.owner,
+        's.agent': actor.agent,
+        's.attempt': attempt.id,
+        's.generation': input.generation,
+      })
+      .whereIn('s.state', ['pending', 'approved'])
+      .whereRaw('s.expires_at>clock_timestamp()')
+      .select('s.id', 's.oid', 's.parent')
+    const parent = active.clone().where({ 's.oid': base, 's.action': 'publish' })
+    // Only a reservation citing more than its base needs the private chain.
+    // UNION stops cycles. Each step stays within the agent's 20 active submissions.
+    const rows =
+      sources.length > 1
+        ? await trx
+            .from('chain')
+            .withRecursive('chain', parent.union(active.join('chain', 's.id', 'chain.parent')))
+            .whereIn('oid', sources)
+            .select('id', 'oid')
+        : await parent.limit(1)
+    for (const row of rows) ancestors.set(row.oid, row.id)
+    if (!ancestors.has(base)) throw new SwarmException('lease_lost')
+    return { scope: attempt.scope, anchor: attempt.tip, ancestors }
   }
 
   async current(trx: Trx, mission: string, a: Attempt) {

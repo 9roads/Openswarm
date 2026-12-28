@@ -1,3 +1,4 @@
+import PublicationTypes from '../../app/git/publication_types.js'
 import { isDeepStrictEqual } from 'node:util'
 import CandidateInvestigations from './candidate_investigations.js'
 import {
@@ -12,7 +13,6 @@ import SkyCheck, { ResearchProject } from './checker.js'
 import { survey } from './survey.js'
 import NeptuneProgress from './neptune_progress.js'
 import { researchPolicy } from '#lib/research_tree'
-import swarm from '#config/swarm'
 import SwarmException from '#exceptions/swarm_exception'
 import type { ResearchRecord } from '#lib/protocol'
 import type { MissionService, Publication, Submission, Trx } from '#types/swarm'
@@ -21,6 +21,7 @@ export default class NeptuneService implements MissionService {
   investigations = new CandidateInvestigations()
   progress = new NeptuneProgress(survey.catalogue)
   verify = new SkyCheck().verify
+  allowObjectionReviews = true
   filePolicy = researchPolicy
   research = {
     objectives: [
@@ -32,7 +33,6 @@ export default class NeptuneService implements MissionService {
       'Search 64 DECam and PS1 regions. See the FITS bundle, three practice fields and separate Rubin leads in followup.json.',
     evidence:
       'Compare tracks before opening a discovery. Join matches via metadata.discovery and builds_on. For research.openChecks or research.rechecks, read the discovery history, choose an observation and cite the exact track tested. Reproduce only peer tracks. See README.md.',
-    adaptive: swarm.adaptive,
   }
   metadataLinks = { discovery: 'builds_on' }
   files = ['swarm.json', 'observation.json']
@@ -61,7 +61,7 @@ export default class NeptuneService implements MissionService {
       )
     }
     if (!record.metadata?.check) return
-    const relation = record.kind === 'verification' ? 'verifies' : 'builds_on'
+    const relation = record.types.includes('verification') ? 'verifies' : 'builds_on'
     const source = record.links.find((l) => l.relation === relation)!
     await this.investigations.requireCandidate(
       trx,
@@ -73,6 +73,7 @@ export default class NeptuneService implements MissionService {
   }
 
   async validate(record: ResearchRecord, files: Record<string, unknown>) {
+    const role = new PublicationTypes(record.types).role
     await researchValidator.validate(record)
     const sweep =
       record.metadata && Object.hasOwn(record.metadata, 'fields')
@@ -84,7 +85,7 @@ export default class NeptuneService implements MissionService {
       if (
         !sweep ||
         raw === undefined ||
-        !['result', 'correction'].includes(record.kind) ||
+        !['result', 'correction'].includes(role) ||
         !record.links.some((l) => l.relation === 'builds_on' && l.target === discovery)
       )
         throw new SwarmException('invalid_discovery_link', 422)
@@ -92,7 +93,7 @@ export default class NeptuneService implements MissionService {
     if (record.metadata && Object.hasOwn(record.metadata, 'resolution')) {
       await resolutionValidator.validate(record.metadata)
       if (
-        record.kind !== 'result' ||
+        role !== 'result' ||
         raw !== undefined ||
         sweep ||
         Object.hasOwn(record.metadata, 'check') ||
@@ -111,10 +112,8 @@ export default class NeptuneService implements MissionService {
       if (
         sweep ||
         (repeat
-          ? record.kind !== 'verification' || !raw || targets.length > 0
-          : !['result', 'failure'].includes(record.kind) ||
-            raw !== undefined ||
-            targets.length !== 1)
+          ? role !== 'verification' || !raw || targets.length > 0
+          : !['result', 'failure'].includes(role) || raw !== undefined || targets.length !== 1)
       )
         throw new SwarmException('invalid_check_finding', 422)
     }

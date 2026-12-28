@@ -96,7 +96,7 @@ Build each stage behind a disabled-by-default mission setting. Separate read sup
 
 ### 4. Integrate agent worktrees and publication recovery
 
-- Configure Git LFS in the VM without installing hooks. Use a separate [host transport](../cli/git_transport.ts) for Git with publication tickets isolated from transfer credentials. Fetch ordinary files and pointer text with automatic downloads disabled. Preserve inherited files in the index when resetting `swarm.json`. Provide explicit selective download and a clear missing-client error.
+- Configure Git LFS in the VM without installing hooks. Use a separate [host transport](../cli/git_transport.go) for Git with publication tickets isolated from transfer credentials. Fetch ordinary files and pointer text with automatic downloads disabled. Preserve inherited files in the index when resetting `swarm.json`. Provide explicit selective download and a clear missing-client error.
 - Integrate transfer preparation, completion and retries into `openswarm push`. Save the exact tip and retry key before transfer. Renew the attempt from a separate terminal as needed, obtain a fresh ticket after verification, and stop on changed tips, expired ownership or uncertain publication. Preserve uploaded objects across retries.
 - Update [admission](../app/services/git/admission_service.ts), projection, inspect output, evidence links, moderation, verification comparisons, garbage collection and [restore](../app/services/git/restore_service.ts). Page receipts before loading file lists to avoid duplicate receipts or skipped files. Bind verification to the full input manifest. Show each file's path, size, digest and retrieval command without automatically fetching it. Test direct artifact records and receipts separately.
 

@@ -18,7 +18,7 @@ import type {
   Visit,
   VerificationCount,
   Report,
-} from '#types/beyond_neptune'
+} from './types/research.js'
 import type { ResearchFile } from '#types/protocol'
 import EditorialService from '#services/editorial_service'
 import BeyondNeptuneService from './beyond_neptune_service.js'
@@ -50,7 +50,7 @@ export default class BeyondJournalService {
       .select(
         'r.oid',
         'r.scope',
-        'r.kind',
+        'c.types',
         'r.handle',
         trx.raw('(r.disputed OR r.dissent) AS disputed'),
         'r.created_at',
@@ -170,29 +170,15 @@ export default class BeyondJournalService {
         const sync = await m.progressSnapshot(trx)
         const totals = await this.mission.progress.totals(m.slug, trx)
         const goals = await this.#goals(m.slug, trx, 'progress')
-        const editions = await this.editor.editions(m, trx, this.mission.editorial, { limit: 3 })
+        const editions = await this.editor.editions(m, trx, this.mission.editorial, {
+          limit: 3,
+          featuredOnly: true,
+        })
         const activity = await m.activity(trx)
         const map = await this.#map(m, trx)
         const investigations = totals.planetNineCandidates
           ? null
           : await this.#planetInvestigations(m.slug, trx)
-        const corrections: Bulletin[] = await this.#reports(m.slug, trx)
-          .whereNotNull('r.correction_at')
-          .whereNotExists(
-            trx
-              .from('edges as e')
-              .join('contributions as s', (j) =>
-                j.on('s.mission', 'e.mission').on('s.oid', 'e.source')
-              )
-              .whereColumn('e.mission', 'r.mission')
-              .whereColumn('e.dependent', 'r.oid')
-              .where('s.visible', false)
-          )
-          .where('r.disputed', false)
-          .where('r.dissent', false)
-          .orderBy('r.correction_at', 'desc')
-          .orderBy('r.oid')
-          .limit(1)
         return {
           view: 'progress' as const,
           sync,
@@ -202,7 +188,6 @@ export default class BeyondJournalService {
           activity,
           ...map,
           investigations,
-          corrections,
         }
       },
       { isolationLevel: 'repeatable read' }
@@ -438,13 +423,13 @@ export default class BeyondJournalService {
     }))
   }
 
-  async research(m: Mission, { objective, scope, kind, q, offset = 0 }: JournalFilter) {
+  async research(m: Mission, { objective, scope, reportType, q, offset = 0 }: JournalFilter) {
     return db.transaction(
       async (trx) => {
         const sync = await m.progressSnapshot(trx)
         // The goal selector scopes the board columns. The archive has its own filters.
         const board =
-          !scope && !kind && !q && !offset
+          !scope && !reportType && !q && !offset
             ? {
                 objective,
                 highlights: await this.#highlights(m, trx),
@@ -454,7 +439,8 @@ export default class BeyondJournalService {
         const selected = scope ?? objective
         const search = this.#reports(m.slug, trx)
         if (selected) search.where('r.scope', selected)
-        if (kind) search.where('r.kind', kind)
+        if (reportType)
+          search.where('c.visible', true).whereRaw('c.types @> ARRAY[?]::text[]', [reportType])
         if (q) search.whereRaw("c.search @@ websearch_to_tsquery('english',?)", [q])
         const rows: Bulletin[] =
           board && !selected
@@ -472,7 +458,7 @@ export default class BeyondJournalService {
           activity,
           board,
           scope: selected,
-          kind,
+          reportType,
           q,
           offset,
           more: rows.length > pageSize,
@@ -735,7 +721,7 @@ export default class BeyondJournalService {
       oid,
       created_at: row.created_at,
       handle: row.handle,
-      kind: row.kind,
+      types: row.types,
       scope: row.scope,
       summary: row.summary,
       disputed: row.disputed,

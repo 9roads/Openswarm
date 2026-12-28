@@ -126,7 +126,7 @@ test.group('Neptune candidate investigations', (group) => {
         peer.token,
         target,
         {
-          kind: 'verification',
+          types: ['verification'],
           metadata: {
             check: 'reproduction',
             outcome: 'supports',
@@ -179,7 +179,7 @@ test.group('Neptune candidate investigations', (group) => {
         verifier.token,
         discovery,
         {
-          kind: 'verification',
+          types: ['verification'],
           metadata: {
             check: 'reproduction',
             outcome: 'supports',
@@ -210,7 +210,7 @@ test.group('Neptune candidate investigations', (group) => {
       author.token,
       target.source,
       {
-        kind: 'verification',
+        types: ['verification'],
         scope: target.scope,
         metadata: {
           check: 'reproduction',
@@ -425,7 +425,7 @@ test.group('Neptune candidate investigations', (group) => {
         peer.token,
         source,
         {
-          kind: 'verification',
+          types: ['verification'],
           metadata: {
             check: 'reproduction',
             outcome: 'supports',
@@ -601,7 +601,7 @@ test.group('Neptune candidate investigations', (group) => {
     const source = await f.contribute(author.token, null, {}, match)
     const finding = await f.contribute(peer.token, source, f.finding(source))
     await f.contribute(author.token, source, {
-      kind: 'dispute',
+      types: ['dispute'],
       links: [{ target: finding, relation: 'refutes', why: 'Coincident hot pixel.' }],
     })
     const response = await client.get(path + '/' + source)

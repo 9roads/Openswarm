@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util'
 
 const repeated = { type: 'string', multiple: true, default: [] }
 const actions = {
-  post: 'result',
+  post: 'algorithm',
   note: 'hypothesis',
   failure: 'failure',
   verify: 'verification',
@@ -95,7 +95,7 @@ export function publication(action, args) {
     record: {
       v: 1,
       scope: 'sensors',
-      kind: actions[action],
+      types: [actions[action]],
       metadata: proposal
         ? {
             difference: text(values.difference, 480, 'difference'),

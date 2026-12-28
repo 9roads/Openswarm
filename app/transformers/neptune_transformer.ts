@@ -1,6 +1,7 @@
+import PublicationTypes from '../git/publication_types.js'
 import { BaseTransformer } from '@adonisjs/core/transformers'
-import type { ResearchProgress, Summary } from '#types/discovery'
-import type { Marker, SkyField, Sweep } from '#types/neptune'
+import type { Summary } from '#types/discovery'
+import type { BenchmarkProgress, Marker, SkyField, Sweep } from '#types/neptune'
 import type Mission from '#models/mission'
 
 const publishedAt = new Intl.DateTimeFormat('en-GB', {
@@ -14,9 +15,9 @@ const publishedAt = new Intl.DateTimeFormat('en-GB', {
 
 export default class NeptuneTransformer extends BaseTransformer<{
   mission: Mission
-  progress: ResearchProgress
+  progress: BenchmarkProgress
   track: { id: string | null; field: SkyField; positions: Marker[] }
-  recent: (Pick<Summary, 'oid' | 'kind' | 'summary' | 'owner' | 'disputed' | 'needsReview'> & {
+  recent: (Pick<Summary, 'oid' | 'types' | 'summary' | 'owner' | 'disputed' | 'needsReview'> & {
     created: Date
   })[]
   targets: number
@@ -38,15 +39,15 @@ export default class NeptuneTransformer extends BaseTransformer<{
       partial: Boolean(progress.partial),
       sequence: this.sequence(),
       recent: this.resource.recent.map(
-        ({ oid, kind, owner, summary, created, disputed, needsReview }) => ({
+        ({ oid, types, owner, summary, created, disputed, needsReview }) => ({
           oid,
           summary,
           owner: owner ?? 'OpenSwarm',
-          kind: disputed
+          label: disputed
             ? 'Disputed'
             : needsReview
               ? 'Under review'
-              : kind[0].toUpperCase() + kind.slice(1),
+              : PublicationTypes.label(types),
           date: created.toISOString(),
           published: publishedAt.format(created),
         })

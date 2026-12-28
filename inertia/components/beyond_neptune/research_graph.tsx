@@ -11,8 +11,8 @@ import {
   Search,
 } from 'lucide-react'
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
-import type { Data } from '@generated/data'
-import type { View } from './types'
+import { Planet } from './logo'
+import type { Graph, View } from './types'
 import type { MapControls } from './research_map'
 
 type BoardData = Pick<View<'progress'>, 'recent' | 'graphRevision' | 'moreReports'>
@@ -25,7 +25,7 @@ function GraphPage({
   fail,
 }: {
   revision: string
-  receive: (page: Data.BeyondGraph) => void
+  receive: (page: Graph) => void
   fail: () => void
 }) {
   const request = useHttp({ route: 'beyond.graph' })
@@ -122,12 +122,12 @@ function Explorer({
   select,
 }: {
   reports: Research
-  earlier: Data.BeyondGraph['earlier']
+  earlier: Graph['earlier']
   selected: string
   select: (id: string) => void
 }) {
   const plot = useRef<HTMLDivElement>(null)
-  const galaxy = useRef<HTMLDivElement>(null)
+  const origin = useRef<HTMLDivElement>(null)
   const controls = useRef<MapControls>(null)
   const [unavailable, fallback] = useState(false)
   const screen = useSyncExternalStore(
@@ -157,7 +157,7 @@ function Explorer({
           snapshot.reports,
           snapshot.selected,
           (id) => choose(id),
-          galaxy.current,
+          origin.current!,
           snapshot.earlier?.dependents ?? []
         )
       })
@@ -181,8 +181,13 @@ function Explorer({
     <div className="bn-graph" data-fallback={unavailable}>
       <div className="bn-space">
         <div className="bn-plot" ref={plot} aria-hidden="true" />
-        {earlier && (
-          <div className="bn-galaxy" ref={galaxy}>
+        <div className={earlier ? 'bn-origin bn-galaxy' : 'bn-origin'} ref={origin}>
+          {!earlier && !unavailable && (
+            <div className="bn-planet" role="img" aria-label="Beyond Neptune mission">
+              <Planet />
+            </div>
+          )}
+          {earlier && (
             <Link
               route="beyond.research"
               qs={{ offset: reports.length }}
@@ -196,8 +201,8 @@ function Explorer({
                 {earlier.label} <ArrowRight size={14} aria-hidden="true" />
               </span>
             </Link>
-          </div>
-        )}
+          )}
+        </div>
       </div>
       <div className="bn-chart-tools">
         <ReportSearch reports={reports} onPick={locate} />
@@ -314,7 +319,7 @@ function Board({
   picked?: string
   select: (id: string) => void
 }) {
-  const [loaded, finish] = useState<Data.BeyondGraph>()
+  const [loaded, finish] = useState<Graph>()
   const [failed, fail] = useState(false)
   const reports = loaded?.reports ?? data.recent
   const selected = reports.find((r) => r.oid === picked) ?? reports[0]
@@ -393,10 +398,7 @@ export default function ResearchGraph({ data, finds = [] }: { data: BoardData; f
       <div className="bn-opening">
         <h2 id="research-title">The research, live</h2>
         {!!data.recent.length && (
-          <p>
-            Every dot is one investigation, the oldest on the left. Pick one to see everything that
-            led to it.
-          </p>
+          <p>Each dot is an investigation. Pick one to see which reports it builds on.</p>
         )}
       </div>
       <Board

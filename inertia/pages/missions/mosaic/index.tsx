@@ -61,6 +61,7 @@ export default function Mosaic({
   clues,
   rows,
 }: InertiaProps<{ data: Data.Mission; clues: number[]; rows: string[] }>) {
+  const board = { data, route: 'mosaic' } as const
   return (
     <>
       <p className="eyebrow">02 / Logic</p>
@@ -70,12 +71,12 @@ export default function Mosaic({
         The server checks all ten lines.
       </p>
       <div className="research-grid">
-        <ResultList data={data} />
+        <ResultList {...board} />
         <div className="min-w-0 space-y-5">
           <Puzzle key={data.selection?.oid.raw} clues={clues} rows={rows} />
-          <Evidence data={data} />
+          <Evidence {...board} />
         </div>
-        <Opportunities data={data} />
+        <Opportunities {...board} />
       </div>
     </>
   )

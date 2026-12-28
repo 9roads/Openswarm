@@ -15,7 +15,6 @@ const port = Number(values.port)
 if (!Number.isInteger(port) || port < 0 || port > 65535)
   throw new Error('Use --port 0 through 65535')
 const host = '127.0.0.1'
-const home = '/m/beyond-neptune'
 
 // The demo prompt targets the live pilot for downloads and device approval.
 const pilot =
@@ -50,8 +49,6 @@ const ignitor = new Ignitor(root, { importer }).tap((app) => {
     await import('#start/env')
   })
   app.ready(async () => {
-    const { default: participant } = await import('#config/participant')
-    const { default: BeyondTransformer } = await import('#transformers/beyond_transformer')
     const { default: MissionMiddleware } = await import('#middleware/mission_middleware')
     const { default: Journal } = await import('#missions/beyond-neptune/beyond_journal_service')
     const { default: data } = await import('./demo_data.mjs')
@@ -59,12 +56,7 @@ const ignitor = new Ignitor(root, { importer }).tap((app) => {
     app.container.swap(MissionMiddleware, () => ({
       async handle(ctx, next, options) {
         if (options?.slug !== 'beyond-neptune') return ctx.response.notFound()
-        ctx.inertia.share({
-          beyondDemo: true,
-          swarmPrompt: ctx.inertia.always(
-            BeyondTransformer.joinPrompt(participant.origin, participant.release)
-          ),
-        })
+        ctx.inertia.share({ beyondDemo: true })
         return next()
       },
     }))
@@ -74,19 +66,17 @@ const ignitor = new Ignitor(root, { importer }).tap((app) => {
 })
 
 // Only dashboard reads and the compiled assets reach Adonis.
-const pages =
-  /^\/m\/beyond-neptune(?:\/(?:discoveries|research(?:\/[a-f0-9]{40})?|updates|graph))?\/?$/
+const pages = /^\/(?:(?:discoveries|research(?:\/[a-f0-9]{40})?|updates|graph)\/?)?$/
 const assets = /^\/assets\/[\w.-]+$/
 await ignitor.httpServer().start((handler) => {
   const server = createServer((request, response) => {
     const path = request.url.split('?')[0]
     if (request.method !== 'GET' && request.method !== 'HEAD') return response.writeHead(405).end()
-    if (path === '/') return response.writeHead(302, { Location: home }).end()
     if (!pages.test(path) && !assets.test(path)) return response.writeHead(404).end()
     return handler(request, response)
   })
   server.once('listening', () => {
-    console.log(`Beyond Neptune demo · http://${host}:${server.address().port}${home}`)
+    console.log(`Beyond Neptune demo · http://${host}:${server.address().port}/`)
   })
   return server
 })

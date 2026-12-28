@@ -1,11 +1,39 @@
 import { test } from '@japa/runner'
 import db from '@adonisjs/lucid/services/db'
+import User from '#models/user'
 import Pilot, { api, record } from '#tests/helpers/pilot'
 
 test.group('Discovery and changes', (group) => {
   group.each.setup(async ({ context }) => {
     context.pilot = new Pilot(context.client)
     return context.pilot.setup()
+  })
+
+  test('the signed-in directory disallows shared caching for {format}')
+    .with([{ format: 'HTML' }, { format: 'Inertia' }])
+    .run(async ({ pilot: f, client, route }, { format }) => {
+      const { owner } = await f.user()
+      const request = client.get(route('directory')).loginAs(await User.findOrFail(owner))
+      const directory = await (format === 'Inertia' ? request.withInertia() : request)
+      directory.assertStatus(200)
+      directory.assertHeader('cache-control', 'private, no-store')
+    })
+
+  test('a mission without a progress provider has no default science metrics', async ({
+    pilot: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const board = await f.request(api + '/explore', token)
+    board.assertStatus(200)
+    assert.deepEqual(board.body().research.progress, {})
+  })
+
+  test('a guest can probe the public change feed without a redirect', async ({ client, route }) => {
+    const response = await client
+      .head(route('public_changes', { mission: 'tracklets' }))
+      .redirects(0)
+    response.assertStatus(200)
   })
 
   test('{resource} continues across byte and count boundaries')
@@ -78,12 +106,16 @@ test.group('Discovery and changes', (group) => {
   }) => {
     const { token } = await f.user()
     const { data } = await f.grant(token)
+    const types = ['algorithm', 'simulation']
+    data.files['swarm.json'] = JSON.stringify({ ...JSON.parse(data.files['swarm.json']), types })
     await f.publish(token, data)
     const before = await f.request(api + '/changes?since=0', token)
     before.assertStatus(200)
     const event = before.body().events.find((e: { type: string }) => e.type === 'published')
     assert.equal(event.entity, data.tip)
     assert.equal(event.data.outcome, 'passed')
+    assert.deepEqual(event.data.types, types)
+    assert.notProperty(event.data, 'kind')
     const m = await f.mission()
     await db.transaction(async (trx) => {
       await m.lock(trx)

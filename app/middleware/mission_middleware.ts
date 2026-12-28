@@ -21,7 +21,10 @@ export default class MissionMiddleware {
       throw new SwarmException('artifacts_disabled', 403)
     if (Object.hasOwn(ctx.request.all(), 'mission') || Object.hasOwn(ctx.request.all(), 'repo'))
       throw new SwarmException('unexpected_scope', 422)
-    if (ctx.request.method() === 'GET' && (options?.slug || ctx.route?.name === 'public_changes')) {
+    if (
+      ['GET', 'HEAD'].includes(ctx.request.method()) &&
+      (options?.slug || ctx.route?.name === 'public_changes')
+    ) {
       await ctx.bouncer.with(MissionPolicy).authorize('view', mission)
       return next()
     }

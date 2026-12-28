@@ -19,7 +19,11 @@ export default class MotionChecker {
     const ids = input.ids as string[]
     const measurements = this.#residuals(ids.map((id) => catalog[record.scope][id]))
     const measured = Math.max(...measurements.flatMap((r) => [Math.abs(r.x), Math.abs(r.y)]))
-    const outcome = record.kind === 'hypothesis' ? 'unscored' : measured === 0 ? 'passed' : 'failed'
+    const outcome = record.types.includes('hypothesis')
+      ? 'unscored'
+      : measured === 0
+        ? 'passed'
+        : 'failed'
     return {
       checker,
       dataset: digest(dataset + record.scope),

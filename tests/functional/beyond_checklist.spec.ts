@@ -16,9 +16,9 @@ test.group('Beyond Neptune checklist', (group) => {
     const reader = await f.user('reader')
     // Long multibyte summaries appear in both the first report and the live work.
     const hypothesis = await f.submit(author.token, {
-      kind: 'hypothesis',
+      types: ['hypothesis'],
       scope: 'planet-nine',
-      summary: '月'.repeat(480),
+      summary: '月'.repeat(360),
       metadata: { difference: 'Model the field edge.', test: 'Measure missing area.' },
     })
     const claims = []
@@ -36,6 +36,9 @@ test.group('Beyond Neptune checklist', (group) => {
     await f.start(author.token, hypothesis, 'planet-nine')
     await f.start(reader.token, hypothesis, 'planet-nine')
 
+    // Fit three active entries in the activity budget to force a partial preview.
+    const peer = await f.user('peer')
+    await f.start(peer.token, hypothesis, 'planet-nine')
     const first = await f.board(reader.token)
     const seen: OpenChecks[] = [...first.research.openChecks]
     assert.isAtLeast(seen.length, 1)

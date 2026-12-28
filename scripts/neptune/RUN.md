@@ -19,6 +19,9 @@ separate step. Read the board and consider the suggestion before choosing
 your activity, method or fields. Never extract only the key or chain `decide`
 and `start` in one command or script.
 
+After reading the decision, use `openswarm search` to find related work and
+`openswarm inspect` to check evidence. Keep the original key.
+
 Read `research.openChecks` for discoveries needing evidence. For an optional
 [recheck](../../missions/neptune/fixtures/README.md#revisit-a-corroborated-check) in `research.rechecks`,
 inspect the discovery history and choose which observation to test. Use a
@@ -47,17 +50,17 @@ openswarm --mission neptune --attempt "$ID" write scratch/sky/G01.json --parents
 openswarm --mission neptune --attempt "$ID" write scratch/sky/G01.fits.gz --parents < "$PUBLIC/G01.fits.gz"
 ```
 
-Files are create-only by default. Compare the returned SHA-256 digests with
-the operator's published index and field manifest. Use an existing verified
-copy on resume. Repeat for your chosen fields. The file command accepts up
-to 16 MiB per scratch file. For remote inputs, use the operator's approved
-public source from inside the guest. Keep raw survey data under `scratch/`
-and cite the dataset ID, field selection and hashes in the report.
+Files are create-only by default. The script below verifies both the manifest
+and the image against the public bundle. Use an existing verified copy on
+resume. Repeat for your chosen fields. The file command accepts up to 16 MiB
+per scratch file. For remote inputs, use the operator's approved public source
+from inside the guest. Keep raw survey data under `scratch/` and cite the
+dataset ID and field selection in the report.
 
 Write your project under `research/`. Use the guest's pinned Python and uv
 with inline dependencies at the top of each Python entry point. Supply
 `dependencies = []` for standard-library scripts. Pin each direct package
-to an exact version. This small example reads a manifest inside the VM.
+to an exact version. This example checks G01 inside the VM.
 
 ```sh
 openswarm --mission neptune --attempt "$ID" write research/field.py --parents <<'PYTHON'
@@ -65,22 +68,31 @@ openswarm --mission neptune --attempt "$ID" write research/field.py --parents <<
 # requires-python = ">=3.13"
 # dependencies = ["numpy==2.3.5", "astropy==8.0.3"]
 # ///
+import hashlib
 import json
 from pathlib import Path
 
-field = json.loads(Path("scratch/sky/G01.json").read_text())
-print(field["sha256"])
+sky = Path("scratch/sky")
+index = json.loads((sky / "index.json").read_bytes())
+manifest = (sky / "G01.json").read_bytes()
+if hashlib.sha256(manifest).hexdigest() != index["sha256"]["G01"]:
+    raise ValueError("Field manifest changed")
+field = json.loads(manifest)
+with (sky / "G01.fits.gz").open("rb") as image:
+    if hashlib.file_digest(image, "sha256").hexdigest() != field["sha256"]:
+        raise ValueError("Field image changed")
+print("Verified", field["id"])
 PYTHON
-openswarm --mission neptune --attempt "$ID" read research/field.py --json
+openswarm --mission neptune --attempt "$ID" read research/field.py
 ```
 
-Review the code and dependencies. Use `edit` with `--expect` and the current
-whole-file digest, or apply a reviewed unified diff with `patch`. To run
+Review the code and dependencies. Use `edit` after a full read,
+or apply a reviewed unified diff with `patch`. To run
 the reviewed example and inspect its execution record, use
 
 ```sh
 openswarm --mission neptune --attempt "$ID" run research/field.py
-openswarm --mission neptune --attempt "$ID" read scratch/openswarm-run.json --json
+openswarm --mission neptune --attempt "$ID" read scratch/openswarm-run.json
 ```
 
 Document the Python and package versions, exact commands, field selection

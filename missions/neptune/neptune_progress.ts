@@ -1,8 +1,13 @@
 import { checker, dataset, parameters } from './checker.js'
 import db from '@adonisjs/lucid/services/db'
 import type { Published, Trx } from '#types/swarm'
-import type { ResearchProgress } from '#types/discovery'
-import type { CatalogueMatch, ConfirmedTrack, Marker, Sweep } from '#types/neptune'
+import type {
+  BenchmarkProgress,
+  CatalogueMatch,
+  ConfirmedTrack,
+  Marker,
+  Sweep,
+} from '#types/neptune'
 import { answers, practice, survey } from './survey.js'
 
 const windowSize = 9
@@ -127,7 +132,7 @@ export default class NeptuneProgress {
     return rows
   }
 
-  async read(mission: string): Promise<ResearchProgress> {
+  async read(mission: string): Promise<BenchmarkProgress> {
     const { progress } = await this.#matches(mission, false)
     return progress
   }

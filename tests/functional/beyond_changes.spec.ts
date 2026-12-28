@@ -97,7 +97,7 @@ test.group('Changes to shared evidence', (group) => {
       const before = await f.page()
       const detail = await f.page('/research/' + oid)
       assert.equal(detail.entry.details.checks[0].status, 'Supported')
-      assert.equal(before.editions[0]?.headline, headline)
+      assert.equal(before.update?.title, headline)
       assert.isTrue(f.repo.refs.delete('test/' + mission + '/refs/swarm/c/' + source))
       const recovery = await f.internal('/internal/reconcile', { audit: true })
       recovery.assertStatus(200)
@@ -105,7 +105,7 @@ test.group('Changes to shared evidence', (group) => {
       const after = await f.page('/research/' + oid)
       assert.notEqual(after.entry.details.checks[0].status, 'Supported')
       assert.notEqual(current.sync.edition, before.sync.edition)
-      assert.notEqual(current.editions[0]?.headline, headline)
+      assert.notEqual(current.update?.title, headline)
       const history = await f.page('/updates')
       assert.isEmpty(history.editions)
       assert.lengthOf(editor.prompts, 1)
@@ -123,8 +123,8 @@ test.group('Changes to shared evidence', (group) => {
     await db.rawQuery(
       `
       WITH inputs AS (
-        INSERT INTO contributions(mission,oid,owner,kind,scope,summary,extension)
-        SELECT ?,lpad(n::text,40,'0'),?,'result','icy-bodies','Test input','{"input":{}}'::jsonb
+        INSERT INTO contributions(mission,oid,owner,kind,types,scope,summary,extension)
+        SELECT ?,lpad(n::text,40,'0'),?,'result',ARRAY['analysis'],'icy-bodies','Test input','{"input":{}}'::jsonb
         FROM generate_series(1,129) n RETURNING mission,oid
       )
       INSERT INTO beyond_reports(mission,oid,version,requirements,exposures,independent,viable,content_key)
@@ -182,8 +182,8 @@ test.group('Changes to shared evidence', (group) => {
     await db.rawQuery(
       `
       WITH copies AS (
-        INSERT INTO contributions(mission,oid,owner,kind,scope,summary,extension)
-        SELECT mission,lpad(n::text,40,'0'),owner,kind,scope,summary,extension
+        INSERT INTO contributions(mission,oid,owner,kind,types,scope,summary,extension)
+        SELECT mission,lpad(n::text,40,'0'),owner,kind,types,scope,summary,extension
         FROM contributions CROSS JOIN generate_series(1,2048) n
         WHERE mission=? AND oid=? RETURNING mission,oid
       )

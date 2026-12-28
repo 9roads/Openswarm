@@ -1,10 +1,10 @@
 import { BaseTransformer } from '@adonisjs/core/transformers'
 import type Mission from '#models/mission'
-import type { ResearchProgress } from '#types/discovery'
+import type { BenchmarkProgress } from '#types/neptune'
 
 export default class NeptuneResultTransformer extends BaseTransformer<{
   mission: Mission
-  progress: ResearchProgress
+  progress: BenchmarkProgress
   checklists: Record<string, string>
   objectives: { scope: string; label: string }[]
 }> {

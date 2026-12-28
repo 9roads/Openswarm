@@ -1,7 +1,7 @@
 import db from '@adonisjs/lucid/services/db'
 import string from '@adonisjs/core/helpers/string'
 import SwarmException from '#exceptions/swarm_exception'
-import { tasks, editorialInstructions } from '../values/editorial.js'
+import { tasks } from '../values/editorial.js'
 import config from '#config/editor'
 import type Mission from '#models/mission'
 import { digest } from '#lib/protocol'
@@ -16,7 +16,6 @@ import type {
 import { taskSlots, editionValidator, type Edition } from '#validators/edition'
 import type { ResearchQuery } from '#validators/editorial_research'
 
-const promptVersion = 7
 const updates = ['published', 'disputed', 'policy_changed', 'restored', 'conflict']
 
 export default class EditorialService {
@@ -75,16 +74,18 @@ export default class EditorialService {
       offset = 0,
       limit = 1,
       selected,
+      featuredOnly = false,
     }: {
       offset?: number
       limit?: number
       selected?: string
+      featuredOnly?: boolean
     } = {}
   ) {
     const { rows }: { rows: StoredEdition[] } = await trx.rawQuery(
       `
       WITH page AS (
-        SELECT e.id,e.mission,e.revision,e.published_at,h.body AS headline,h.drawing FROM editor_editions e
+        SELECT e.id,e.mission,e.revision,e.published_at,h.headline AS title,h.body AS subtitle,h.drawing FROM editor_editions e
         JOIN editor_runs r USING (mission,id)
         JOIN editor_blocks h ON (h.mission,h.edition)=(e.mission,e.id)
           AND h.kind='headline' AND h.withdrawn_at IS NULL
@@ -92,30 +93,53 @@ export default class EditorialService {
           AND (?='' OR e.id=nullif(?,'')::uuid)
         ORDER BY e.revision DESC LIMIT ? OFFSET ?
       )
-      SELECT p.id,p.published_at,p.headline,p.drawing,
-        (
-          SELECT json_agg(json_build_object('title',b.headline,'description',b.body) ORDER BY b.position)
-          FROM editor_blocks b WHERE (b.mission,b.edition)=(p.mission,p.id) AND b.kind='item'
-        ) AS items,
+      SELECT p.id,p.published_at,p.title,p.subtitle,p.drawing,
         json_agg(json_build_object('oid',s.oid,'fingerprint',s.fingerprint)) AS sources
       FROM page p JOIN editor_sources s ON (s.mission,s.edition)=(p.mission,p.id) AND s.position=0
-      GROUP BY p.mission,p.id,p.published_at,p.revision,p.headline,p.drawing
+      GROUP BY p.mission,p.id,p.published_at,p.revision,p.title,p.subtitle,p.drawing
       ORDER BY p.revision DESC
     `,
-      [m.slug, m.version, promptVersion, selected ?? '', selected ?? '', limit, offset]
+      [
+        m.slug,
+        m.version,
+        brief.prompt.version.journal,
+        selected ?? '',
+        selected ?? '',
+        limit,
+        offset,
+      ]
     )
     const ids = [...new Set(rows.flatMap((r) => r.sources.map((s) => s.oid)))]
     const eligible = await brief.facts(m.slug, ids, trx)
     const facts = new Map(eligible.map((f) => [f.oid, f.fingerprint]))
-    return rows
-      .filter((row) => row.sources.every((s) => facts.get(s.oid) === s.fingerprint))
-      .map(({ id, headline, drawing, items, published_at: publishedAt }) => ({
-        id,
-        headline,
-        drawing,
-        items,
-        published: publishedAt.toISOString(),
-      }))
+    const visible = rows.filter((row) =>
+      row.sources.every((s) => facts.get(s.oid) === s.fingerprint)
+    )
+    if (!visible.length) return []
+    // On the homepage only the newest visible article can be expanded.
+    const articles = featuredOnly ? visible.slice(0, 1) : visible
+    const items = await trx
+      .from('editor_blocks')
+      .where({ mission: m.slug, kind: 'item' })
+      .whereIn(
+        'edition',
+        articles.map((row) => row.id)
+      )
+      .whereNull('withdrawn_at')
+      .orderBy('position')
+      .select('edition', 'headline as title', 'body as description')
+    const sections = Map.groupBy(items, (item) => item.edition)
+    return visible.map(({ id, title, subtitle, drawing, published_at: publishedAt }) => ({
+      id,
+      title,
+      subtitle,
+      drawing,
+      items: (sections.get(id) ?? []).map((item) => ({
+        title: item.title as string,
+        description: item.description as string,
+      })),
+      published: publishedAt.toISOString(),
+    }))
   }
 
   // Every slot is bound to its own evidence. Replacing or retiring a card
@@ -133,7 +157,7 @@ export default class EditorialService {
           AND b.kind='highlight' AND b.withdrawn_at IS NULL
         GROUP BY b.mission,b.edition,b.position ORDER BY b.story
       `,
-        [m.slug, m.version, promptVersion]
+        [m.slug, m.version, brief.prompt.version.highlights]
       )
     if (!rows.length) return []
     const ids = [...new Set(rows.flatMap((r) => r.sources.map((s) => s.oid)))]
@@ -184,7 +208,12 @@ export default class EditorialService {
     )
   }
 
-  async #claim(m: Mission, actor: Actor, task: EditorialTask): Promise<EditorialPass> {
+  async #claim(
+    m: Mission,
+    actor: Actor,
+    task: EditorialTask,
+    promptVersion: number
+  ): Promise<EditorialPass> {
     const mission = m.slug
     return db.transaction(async (trx) => {
       const active = await m.lock(trx, actor)
@@ -238,7 +267,14 @@ export default class EditorialService {
     })
   }
 
-  async #owned(m: Mission, actor: Actor, id: string, trx: Trx, readOnly = false) {
+  async #owned(
+    m: Mission,
+    actor: Actor,
+    id: string,
+    trx: Trx,
+    brief?: EditorialBrief,
+    readOnly = false
+  ) {
     if (!readOnly) await m.lock(trx, actor)
     const query = trx
       .from('editor_runs as r')
@@ -253,10 +289,12 @@ export default class EditorialService {
         'r.outcome': 'reserved',
       })
       .whereRaw('s.expires_at>clock_timestamp()')
-      .select('r.task', 'r.first_seq', 'r.last_seq', 'r.snapshot')
+      .select('r.task', 'r.prompt_version', 'r.first_seq', 'r.last_seq', 'r.snapshot')
     if (!readOnly) query.forUpdate()
     const run = await query.first()
-    if (!run) throw new SwarmException('reservation_unavailable')
+    // An obsolete lease can be released, but cannot supply an old draft or skip the reading step.
+    if (!run || (brief && run.prompt_version !== brief.prompt.version[run.task as EditorialTask]))
+      throw new SwarmException('reservation_unavailable')
     return {
       task: run.task as EditorialTask,
       first: String(run.first_seq),
@@ -302,7 +340,7 @@ export default class EditorialService {
   async reserve(m: Mission, actor: Actor, task: EditorialTask) {
     const { editorial: brief } = await m.service()
     if (!brief) throw new SwarmException('editor_unavailable', 403)
-    const pass = await this.#claim(m, actor, task)
+    const pass = await this.#claim(m, actor, task, brief.prompt.version[task])
     const mission = m.slug
     try {
       // Read the graph without holding a mission lock. Check visibility again
@@ -312,7 +350,7 @@ export default class EditorialService {
       if (Buffer.byteLength(prompt) > config.maxBytes)
         throw new SwarmException('editor_input_too_large', 503)
       await db.transaction(async (trx) => {
-        await this.#owned(m, actor, pass.id, trx)
+        await this.#owned(m, actor, pass.id, trx, brief)
         if (
           await trx
             .from('mission_events')
@@ -332,12 +370,7 @@ export default class EditorialService {
         id: pass.id,
         task,
         expiresAt: pass.expiresAt,
-        instructions: [
-          editorialInstructions.common,
-          brief.instructions,
-          editorialInstructions[task],
-          task === 'journal' ? brief.coverExamples : brief.diagramExamples,
-        ].join('\n'),
+        instructions: brief.prompt.instructions[task],
         slots: allowed,
         schema: editionValidator.responseSchema(allowed),
         input,
@@ -420,15 +453,18 @@ export default class EditorialService {
     if (!brief) throw new SwarmException('editor_unavailable', 403)
     return db.transaction(
       async (trx) => {
-        const pass = await this.#owned(m, actor, id, trx, true)
+        const pass = await this.#owned(m, actor, id, trx, brief, true)
         if (!pass.ready) throw new SwarmException('reservation_unavailable')
-        const { view, offset = 0, before, scope, kind, q, from, until } = query
+        const { view, offset = 0, before, scope, reportType, q, from, until } = query
         if (view === 'journal') {
           const editions = await this.editions(m, trx, brief, { offset, limit: 11 })
           return {
-            editions: editions
-              .slice(0, 10)
-              .map(({ published, headline, items }) => ({ published, headline, items })),
+            editions: editions.slice(0, 10).map(({ published, title, subtitle, items }) => ({
+              published,
+              title,
+              subtitle,
+              items,
+            })),
             nextOffset: editions.length > 10 ? offset + 10 : null,
           }
         }
@@ -448,13 +484,13 @@ export default class EditorialService {
           .select('r.oid', 'e.seq', 'e.created_at')
         if (view === 'discoveries') reports.whereNotNull('r.category')
         if (scope) reports.where('r.scope', scope)
-        if (kind) reports.where('r.kind', kind)
-        if (q)
-          reports
-            .join('contributions as c', function () {
-              this.on('c.mission', 'r.mission').andOn('c.oid', 'r.oid')
-            })
-            .whereRaw("c.search @@ websearch_to_tsquery('english',?)", [q])
+        if (reportType || q)
+          reports.join('contributions as c', function () {
+            this.on('c.mission', 'r.mission').andOn('c.oid', 'r.oid')
+          })
+        if (reportType)
+          reports.where('c.visible', true).whereRaw('c.types @> ARRAY[?]::text[]', [reportType])
+        if (q) reports.whereRaw("c.search @@ websearch_to_tsquery('english',?)", [q])
         const date = (day: NonNullable<ResearchQuery['from']>) =>
           Date.UTC(day.year, day.month - 1, day.day)
         if (from) reports.where('e.created_at', '>=', new Date(date(from)))
@@ -470,12 +506,12 @@ export default class EditorialService {
           reports: page.flatMap((row) => {
             const fact = byId.get(row.oid)
             if (!fact) return []
-            const { oid, scope: goal, kind: type, summary, status, details, measurement } = fact
+            const { oid, scope: goal, types, summary, status, details, measurement } = fact
             return [
               {
                 oid,
                 scope: goal,
-                kind: type,
+                types,
                 summary,
                 status,
                 details,
@@ -492,15 +528,23 @@ export default class EditorialService {
     )
   }
 
+  #requireReading(brief: EditorialBrief, id: string, receipt?: string) {
+    if (receipt !== digest(id + '\n' + brief.prompt.journalReading))
+      throw new SwarmException('journal_reading_required', 422)
+  }
+
   // Bind the editor's chosen reports once. Retrying the same selection keeps
   // aliases stable even if a response was lost or two clients raced.
-  async select(m: Mission, actor: Actor, id: string, oids: string[]) {
+  async select(m: Mission, actor: Actor, id: string, oids: string[], reading?: string) {
     const { editorial: brief } = await m.service()
     if (!brief) throw new SwarmException('editor_unavailable', 403)
     const mission = m.slug
     return db.transaction(async (trx) => {
-      const pass = await this.#owned(m, actor, id, trx)
+      const pass = await this.#owned(m, actor, id, trx, brief)
       if (!pass.ready) throw new SwarmException('reservation_unavailable')
+      // A journal cannot be submitted without these inputs. Bind the reading
+      // receipt to this reservation before accepting any of its evidence.
+      if (pass.task === 'journal') this.#requireReading(brief, id, reading)
       const previous = await trx
         .from('editor_inputs')
         .where({ mission, reservation: id })
@@ -513,6 +557,9 @@ export default class EditorialService {
       const published = await this.#publications(trx, mission, brief, pass.through)
         .whereIn('e.entity', oids)
         .select('e.entity', 'e.seq')
+      const allPublished = new Set(published.map((row) => row.entity)).size === oids.length
+      if (!allPublished && !previous.length)
+        throw new SwarmException('unknown_research_source', 422)
       const fresh = new Set(
         published.filter((row) => BigInt(row.seq) >= BigInt(pass.first)).map((row) => row.entity)
       )
@@ -520,15 +567,12 @@ export default class EditorialService {
       const byId = new Map(eligible.map((f) => [f.oid, f]))
       if (previous.some((row) => byId.get(row.oid)?.fingerprint !== row.fingerprint))
         throw new SwarmException('research_changed')
-      if (
-        byId.size !== oids.length ||
-        new Set(published.map((row) => row.entity)).size !== oids.length
-      )
+      if (byId.size !== oids.length || !allPublished)
         throw new SwarmException('unknown_research_source', 422)
       const facts = oids.map((oid) => byId.get(oid)!)
       if (
         pass.task === 'journal' &&
-        !facts.some((f) => fresh.has(f.oid) && f.kind !== 'hypothesis')
+        !facts.some((f) => fresh.has(f.oid) && !f.types.includes('hypothesis'))
       )
         throw new SwarmException('fresh_evidence_required', 422)
       const relations = await trx
@@ -540,11 +584,11 @@ export default class EditorialService {
         .orderBy(['dependent', 'source', 'relation'])
         .select('source', 'dependent', 'relation')
       const alias = (oid: string) => 'S' + (oids.indexOf(oid) + 1)
-      const reports = facts.map(({ oid, scope, kind, summary, status, measurement, details }) => ({
+      const reports = facts.map(({ oid, scope, types, summary, status, measurement, details }) => ({
         id: alias(oid),
         fresh: fresh.has(oid),
         scope,
-        kind,
+        types,
         summary,
         status,
         measurement,
@@ -575,11 +619,11 @@ export default class EditorialService {
     const { editorial } = await m.service()
     if (!editorial) throw new SwarmException('editor_unavailable', 403)
     const result = await db.transaction(async (trx) => {
-      const pass = await this.#owned(m, actor, id, trx)
+      const pass = await this.#owned(m, actor, id, trx, editorial)
       if (!pass.ready) throw new SwarmException('reservation_unavailable')
       const changes = [...edition.retire, ...edition.highlights.map((h) => h.slot)]
       if (
-        (pass.task !== 'journal' && edition.headline) ||
+        (pass.task !== 'journal' && (edition.title || edition.reading)) ||
         changes.some((slot) => !taskSlots[pass.task].includes(slot))
       )
         throw new SwarmException('wrong_editor_task', 422)
@@ -591,6 +635,9 @@ export default class EditorialService {
         .from('editor_inputs')
         .where({ mission, reservation: id })
         .orderBy('ordinal')
+      // A skip without selected evidence consumes this review period too.
+      if (pass.task === 'journal' && (edition.reading || (!inputs.length && !edition.title)))
+        this.#requireReading(editorial, id, edition.reading)
       const current = await editorial.facts(
         mission,
         inputs.map((r) => r.oid),
@@ -616,8 +663,7 @@ export default class EditorialService {
         await this.#close(trx, mission, id, 'stale')
         return null
       }
-      if (edition.headline && !facts.length)
-        throw new SwarmException('missing_research_sources', 422)
+      if (edition.title && !facts.length) throw new SwarmException('missing_research_sources', 422)
       const existing = changes.length ? await this.highlights(m, trx, editorial) : []
       const titles = new Set(
         existing.filter((h) => !changes.includes(h.slot)).map((h) => h.title.toLowerCase())
@@ -633,14 +679,14 @@ export default class EditorialService {
           if (!fact) throw new SwarmException('unknown_research_source', 422)
           return fact
         })
-        if (card.slot.startsWith('method') && evidence.every((f) => f.kind === 'hypothesis'))
+        if (card.slot.startsWith('method') && evidence.every((f) => f.types.includes('hypothesis')))
           throw new SwarmException('untested_method', 422)
         editorial.check(card.title + ' ' + card.description, evidence)
         return { ...card, position: edition.items.length + 1 + i, evidence }
       })
-      const publish = Boolean(edition.headline || changes.length)
-      if (edition.headline) {
-        editorial.check(edition.headline, [])
+      const publish = Boolean(edition.title || changes.length)
+      if (edition.title) {
+        editorial.check(edition.title + ' ' + edition.subtitle, [])
         editorial.check(
           edition.items.map((item) => item.title + ' ' + item.description).join(' '),
           facts
@@ -664,7 +710,7 @@ export default class EditorialService {
             .whereNull('withdrawn_at')
             .update({ withdrawn_at: trx.raw('clock_timestamp()') })
         }
-        if (edition.headline) {
+        if (edition.title) {
           await trx.table('editor_blocks').multiInsert([
             {
               mission,
@@ -672,8 +718,8 @@ export default class EditorialService {
               position: 0,
               kind: 'headline',
               drawing: edition.drawing,
-              headline: null,
-              body: edition.headline,
+              headline: edition.title,
+              body: edition.subtitle,
             },
             ...edition.items.map(({ title, description }, i) => ({
               mission,

@@ -3,9 +3,9 @@ import BeyondReviewService from './beyond_review_service.js'
 import { digest } from '#lib/protocol'
 import db from '@adonisjs/lucid/services/db'
 import type { Published, Trx } from '#types/swarm'
-import type { ResearchProgress, Checklist } from '#types/discovery'
-import type { PublicClaim, BeyondTotals, CheckSignals } from '#types/beyond_neptune'
-import type { Claim, Evidence, Finding, Repeat } from '#types/beyond_neptune'
+import type { Checklist } from '#types/discovery'
+import type { PublicClaim, BeyondTotals, CheckSignals } from './types/research.js'
+import type { Claim, Evidence, Finding, Repeat } from './types/research.js'
 import { creditedMetrics, checklistVersions, standards } from './standards.js'
 import Exposure from './exposure.js'
 
@@ -17,7 +17,7 @@ export default class BeyondProgress extends BeyondReviewService {
     const reports = batch.map(
       ({ mission: { slug: mission }, oid, record, input, owner, digests }) => {
         const data = input as Evidence
-        const verification = record.kind === 'verification'
+        const verification = record.types.includes('verification')
         const claim = !verification ? data.discovery : undefined
         const report = record.metadata?.finding ? (record.metadata as Finding) : undefined
         const test = report?.finding
@@ -55,7 +55,8 @@ export default class BeyondProgress extends BeyondReviewService {
           exposures,
           finding_at: test ? submittedAt : null,
           correction_at:
-            ['correction', 'dispute'].includes(record.kind) ||
+            record.types.includes('correction') ||
+            record.types.includes('dispute') ||
             test?.outcome === 'challenges' ||
             test?.outcome === 'rules-out' ||
             peer?.outcome === 'disagrees'
@@ -151,6 +152,10 @@ export default class BeyondProgress extends BeyondReviewService {
       hasPlanetEvidence: creditedMetrics['planet-nine'].some((metric) => counts[metric] > 0),
       planetNine,
       exposures: counts.visits ?? 0,
+      algorithms: counts.algorithms ?? 0,
+      observationReports: counts.observations ?? 0,
+      completedInvestigations: counts.completed ?? 0,
+      testedHypotheses: counts.tested ?? 0,
       nights: counts.nights ?? 0,
       spanDays: first && last ? (Date.parse(last) - Date.parse(first)) / 86400000 + 1 : 0,
       ruledOut: counts.ruledOut ?? 0,
@@ -159,9 +164,11 @@ export default class BeyondProgress extends BeyondReviewService {
     }
   }
 
-  async read(mission: string): Promise<ResearchProgress> {
+  async read(mission: string) {
     const objectives = await this.totals(mission)
-    return { confirmed: null, candidates: objectives.icyBodies, objects: [], objectives }
+    const { exposures, nights, algorithms } = objectives
+    const observations = { exposures, nights, algorithms }
+    return { candidates: objectives.icyBodies, objectives, observations }
   }
 
   async refresh() {

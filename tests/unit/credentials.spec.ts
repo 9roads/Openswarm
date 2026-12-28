@@ -1,13 +1,15 @@
 import { test } from '@japa/runner'
+import { deviceFixture } from '#tests/helpers/participant_cli'
 import DeviceCredentials from '#tests/helpers/credentials'
 
 test.group('Standalone device credentials', (group) => {
+  const contract = deviceFixture()
   const first = 'https://first.example.test'
   const second = 'https://second.example.test'
   group.each.timeout(15000)
 
   test('a named agent without a login gets a single sign-in instruction', ({ assert, cleanup }) => {
-    const device = new DeviceCredentials(cleanup)
+    const device = new DeviceCredentials(cleanup, contract)
     const missing = device.command('join beyond-neptune', {
       SWARM_API: first,
       SWARM_AGENT: 'north',
@@ -34,7 +36,7 @@ test.group('Standalone device credentials', (group) => {
       { reason: 'account logout', command: 'logout', error: 'Logout disconnects all agents' },
     ])
     .run(({ assert, cleanup }, { command, error }) => {
-      const device = new DeviceCredentials(cleanup)
+      const device = new DeviceCredentials(cleanup, contract)
       assert.equal(device.command('login', { SWARM_API: first }).status, 0)
       const result = device.command(command, { SWARM_API: first, SWARM_AGENT: 'north' })
       assert.equal(result.status, 1)
@@ -50,7 +52,7 @@ test.group('Standalone device credentials', (group) => {
       { command: 'logout', fault: 'forbidden' },
     ])
     .run(({ assert, cleanup }, row) => {
-      const device = new DeviceCredentials(cleanup)
+      const device = new DeviceCredentials(cleanup, contract)
       assert.equal(device.command('login', { SWARM_API: first }).status, 0)
       const denied = device.command(row.command, { FAULT: row.fault })
       assert.equal(denied.status, 1)
@@ -66,7 +68,7 @@ test.group('Standalone device credentials', (group) => {
     assert,
     cleanup,
   }) => {
-    const device = new DeviceCredentials(cleanup)
+    const device = new DeviceCredentials(cleanup, contract)
     const original = device.command('login', { SWARM_API: first })
     assert.equal(original.status, 0, original.stderr)
     assert.equal(device.command('login', { SWARM_API: second }).status, 0)
@@ -83,7 +85,7 @@ test.group('Standalone device credentials', (group) => {
   test('failed agent selection on a {login} login keeps the current deployment')
     .with([{ login: 'new' }, { login: 'saved' }])
     .run(({ assert, cleanup }, { login }) => {
-      const device = new DeviceCredentials(cleanup)
+      const device = new DeviceCredentials(cleanup, contract)
       if (login === 'saved') assert.equal(device.command('login', { SWARM_API: first }).status, 0)
       assert.equal(device.command('login', { SWARM_API: second }).status, 0)
       const failed = device.command('--agent north login', {
@@ -101,7 +103,7 @@ test.group('Standalone device credentials', (group) => {
   test('a {$self} exchange response warns about the live device without retrying')
     .with(['lost', 'truncated', 'malformed', 'gateway'])
     .run(({ assert, cleanup }, fault) => {
-      const device = new DeviceCredentials(cleanup)
+      const device = new DeviceCredentials(cleanup, contract)
       const failed = device.command('login', { SWARM_API: first, FAULT: fault })
       assert.equal(failed.status, 1)
       assert.match(failed.stderr, /outcome unknown.*operator.*revoke/)
@@ -109,7 +111,7 @@ test.group('Standalone device credentials', (group) => {
     })
 
   test('an expired device approval reports the definitive rejection', ({ assert, cleanup }) => {
-    const device = new DeviceCredentials(cleanup)
+    const device = new DeviceCredentials(cleanup, contract)
     const expired = device.command('login', { SWARM_API: first, FAULT: 'expired' })
     assert.equal(expired.status, 1)
     assert.include(expired.stderr, '410 device_expired')
@@ -122,7 +124,7 @@ test.group('Standalone device credentials', (group) => {
       { fault: 'throttle', code: 'rate_limited', message: /rate limit/ },
     ])
     .run(({ assert, cleanup }, { fault, code, message }) => {
-      const device = new DeviceCredentials(cleanup)
+      const device = new DeviceCredentials(cleanup, contract)
       const rejected = device.command('workspace', {
         SWARM_API: first,
         SWARM_TOKEN: 'override',
@@ -135,7 +137,7 @@ test.group('Standalone device credentials', (group) => {
     })
 
   test('a rate limit reports the wait without replaying the exchange', ({ assert, cleanup }) => {
-    const device = new DeviceCredentials(cleanup)
+    const device = new DeviceCredentials(cleanup, contract)
     const limited = device.command('login', { SWARM_API: first, FAULT: 'limit' })
     assert.equal(limited.status, 1)
     const result = JSON.parse(limited.stderr.trim().split('\n').at(-1)!)

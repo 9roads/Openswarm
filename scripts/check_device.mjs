@@ -45,8 +45,9 @@ async function identity(token) {
   assert.equal(res.status, 200)
   assert.match(res.headers.get('cache-control'), /private, no-store/)
   const value = await res.json()
-  assert.deepEqual(Object.keys(value).sort(), ['agent', 'owner'])
-  for (const id of Object.values(value)) {
+  assert.deepEqual(Object.keys(value).sort(), ['agent', 'owner', 'tokenExpiresAt'])
+  assert.ok(Date.parse(value.tokenExpiresAt) > Date.now())
+  for (const id of [value.owner, value.agent]) {
     assert.match(id, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/)
   }
   return value
@@ -122,14 +123,16 @@ async function approve(page, { failStorage = false, missingDevice } = {}) {
   }
 }
 
-// Exercise the installed CLI, the same browser session and one host home.
-// Only the VM is simulated. All profiles must attach to one disk.
+// Reuse the installed CLI's device login. The test binary substitutes only
+// the VM, so all profiles still use the same developer server and one home.
 async function checkAgents(participant) {
-  const fixture = join(import.meta.dirname, '../tests/helpers/fixture_vm.mjs')
+  const fixture = join(prefix, 'bin/contract')
+  execFileSync('sh', ['cli/go.sh', 'test', '-c', '-o', fixture, '.'])
+  const contract = ['--contract', 'fixture', realpathSync('cli')]
   const parallel = async (profile, command, ...args) => {
     const task = promisify(execFile)(
-      process.execPath,
-      ['--import', fixture, binary, '--agent', profile, command, ...args, '--json'],
+      fixture,
+      [...contract, '--agent', profile, command, ...args, '--json'],
       { cwd: home, env, timeout: 90000 }
     )
     if (command === 'write') task.child.stdin.end(profile + '\n')
@@ -137,7 +140,7 @@ async function checkAgents(participant) {
     return JSON.parse(stdout)
   }
   const run = (profile, ...args) => {
-    const result = spawnSync(process.execPath, ['--import', fixture, binary, ...args, '--json'], {
+    const result = spawnSync(fixture, [...contract, ...args, '--json'], {
       cwd: home,
       env: { ...env, SWARM_AGENT: profile },
       encoding: 'utf8',
@@ -180,6 +183,15 @@ async function checkAgents(participant) {
     const listed = run('north', 'agents')
     assert.equal(listed.owner, owner)
     assert.equal(listed.device, participant.agent)
+    assert.equal(listed.tokenExpiresAt, participant.tokenExpiresAt)
+    const finish = new Date(Date.now() + 60_000).toISOString()
+    const workspace = run('north', 'workspace', '--until', finish)
+    assert.equal(workspace.agent, north.agent)
+    assert.equal(workspace.tokenExpiresAt, participant.tokenExpiresAt)
+    assert.throws(
+      () => run('north', 'workspace', '--until', participant.tokenExpiresAt),
+      /Login expires/
+    )
     assert.deepEqual(
       listed.agents,
       joins.map(({ profile, agent }) => ({ profile, agent }))
@@ -380,15 +392,26 @@ esac
   try {
     const participant = await identity(token)
     assert.deepEqual(await identity(token), participant)
-    const other = compose('exec', '-T', 'app', 'node', 'ace', 'swarm:token', 'alice')
+    const other = compose(
+      'exec',
+      '-T',
+      'app',
+      'node',
+      'ace',
+      'swarm:token',
+      'alice',
+      '--minutes=240'
+    )
     assert.ok(other.startsWith('oat_'))
     try {
       const peer = await identity(other)
+      const remaining = Date.parse(peer.tokenExpiresAt) - Date.now()
+      assert.ok(remaining > 239 * 60_000 && remaining <= 240 * 60_000)
       assert.equal(peer.owner, participant.owner)
       assert.notEqual(peer.agent, participant.agent)
       if (
-        process.env.SWARM_BEYOND_NEPTUNE === 'true' &&
-        process.env.SWARM_SCREENING_BEYOND_NEPTUNE !== 'false'
+        compose('exec', '-T', 'app', 'printenv', 'SWARM_BEYOND_NEPTUNE') === 'true' &&
+        compose('exec', '-T', 'app', 'printenv', 'SWARM_SCREENING_BEYOND_NEPTUNE') !== 'false'
       ) {
         await checkScreening(token, other)
         if (!research) await checkAgents(participant)

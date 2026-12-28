@@ -1,10 +1,20 @@
 import limiter from '@adonisjs/limiter/services/main'
+import env from '#start/env'
+
+// Local trials run up to ten agents per login behind one address.
+const scale = env.get('NODE_ENV') === 'production' ? 1 : 10
 
 export const traffic = limiter.define('source', ({ request }) =>
-  limiter.allowRequests(600).every('1 minute').usingKey(`source:${request.ip()}`)
+  limiter
+    .allowRequests(600 * scale)
+    .every('1 minute')
+    .usingKey(`source:${request.ip()}`)
 )
 export const account = limiter.define('account', ({ auth }) =>
-  limiter.allowRequests(180).every('1 minute').usingKey(`account:${auth.getUserOrFail().id}`)
+  limiter
+    .allowRequests(180 * scale)
+    .every('1 minute')
+    .usingKey(`account:${auth.getUserOrFail().id}`)
 )
 // A publication normally requires two control requests before the ticket.
 export const transfer = limiter.define('transfer', ({ auth }) =>

@@ -32,7 +32,10 @@ router
   })
   .as('readiness')
 
-router.on('/').renderInertia('home', {}).use(middleware.silentAuth()).as('home')
+router
+  .get('/missions', [controllers.MissionDirectory, 'show'])
+  .use(middleware.silentAuth())
+  .as('directory')
 const web = middleware.auth({ guards: ['web'] })
 const api = middleware.auth({ guards: ['api'] })
 const challenge = /[a-f0-9]{64}/
@@ -103,8 +106,23 @@ router
           .get('/unpublished/:oid', [controllers.UnpublishedTips, 'show'])
           .where('oid', /[0-9a-f]{40}/)
           .as('unpublished')
+        router.get('/schemas', [controllers.Schemas, 'index']).as('schemas')
+        router
+          .get('/schemas/:name', [controllers.Schemas, 'show'])
+          .where('name', /[a-z][a-z0-9-]{0,47}/)
+          .as('schema')
         router.get('/explore', [controllers.Explorations, 'index']).as('explore')
         router.get('/search', [controllers.Searches, 'index']).as('search')
+        router.get('/graph', [controllers.Graphs, 'index']).as('graph')
+        router
+          .get('/graph/:oid', [controllers.Graphs, 'show'])
+          .where('oid', /[0-9a-f]{40}/)
+          .as('neighborhood')
+        router
+          .get('/branches/:oid', [controllers.Branches, 'show'])
+          .where('oid', /[0-9a-f]{40}/)
+          .as('branch')
+        router.get('/compare', [controllers.Comparisons, 'index']).as('compare')
         router
           .get('/contributions/:oid', [controllers.Contributions, 'show'])
           .where('oid', /[0-9a-f]{40}/)
@@ -141,6 +159,7 @@ router
             router
               .group(() => {
                 router.get('/settlement', [controllers.AttemptSettlements, 'show']).as('settlement')
+                router.post('/validations', [controllers.Validations, 'store']).as('validate')
                 router.post('/progress', [controllers.AttemptProgress, 'store']).as('progress')
                 router.post('/resume', [controllers.Resumptions, 'store']).as('resume')
                 router.post('/renew', [controllers.Renewals, 'store']).as('renew')

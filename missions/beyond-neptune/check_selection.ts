@@ -1,6 +1,6 @@
 import { digest } from '#lib/protocol'
 
-import type { CheckSignals } from '#types/beyond_neptune'
+import type { CheckSignals } from './types/research.js'
 
 // The discovery page has one unweighted pick and three weighted draws without
 // replacement. Only the first page is sampled. Browsing never depends on scores.

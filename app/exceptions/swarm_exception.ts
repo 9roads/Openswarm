@@ -20,7 +20,7 @@ export default class SwarmException extends Exception {
       request.method() !== 'GET'
     ) {
       session.flash('error', 'This operation is no longer available.')
-      if (error.code === 'unknown_mission') return response.redirect().toRoute('home')
+      if (error.code === 'unknown_mission') return response.redirect().toRoute('directory')
       return response.redirect().back()
     }
     return response.status(error.status).send({ error: error.code, ...this.details })

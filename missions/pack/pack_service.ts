@@ -1,3 +1,4 @@
+import PublicationTypes from '../../app/git/publication_types.js'
 import { createPublicKey, verify } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import vine from '@vinejs/vine'
@@ -35,7 +36,6 @@ export default class PackService implements MissionService {
     objectives: [{ scope: 'sensors', label: 'Compress the recording losslessly' }],
     resources: 'Use the shared development recording and the operator’s Pack evaluator.',
     evidence: 'Test a hypothesis with a signed round trip. Compare stream plus source bytes.',
-    adaptive: swarm.adaptive,
   }
   objectiveCohort = {
     checker: digest(PackReceipt.version),
@@ -44,21 +44,22 @@ export default class PackService implements MissionService {
   }
 
   async validate(record: ResearchRecord, files: Record<string, unknown>) {
+    const role = new PublicationTypes(record.types).role
     const config = swarm.pack
     if (!config || record.scope !== 'sensors') throw new SwarmException('invalid_pack_scope', 422)
     const raw = files['trial.json']
     if (
       isDeepStrictEqual(raw, {}) &&
       !files[this.proofPath] &&
-      !['result', 'verification'].includes(record.kind)
+      !['result', 'verification'].includes(role)
     )
       return {}
-    if (record.kind === 'hypothesis') throw new SwarmException('unexpected_trial', 422)
+    if (role === 'hypothesis') throw new SwarmException('unexpected_trial', 422)
     const input = await trialValidator.validate(raw)
     const proof = await proofValidator.validate(files[this.proofPath])
-    const rerun = record.kind === 'dispute' ? 'refutes' : 'verifies'
+    const rerun = role === 'dispute' ? 'refutes' : 'verifies'
     const targets = record.links.filter((link) => link.relation === rerun)
-    if (record.kind === 'dispute' && targets.length !== 1)
+    if (role === 'dispute' && targets.length !== 1)
       throw new SwarmException('invalid_pack_target', 422)
     const target = targets[0]?.target ?? null
     if (
@@ -123,7 +124,7 @@ export default class PackService implements MissionService {
   }
 
   verify({ record, input, proof }: Submission): Verdict {
-    const disputed = record.kind === 'dispute'
+    const disputed = record.types.includes('dispute')
     if (!proof)
       return {
         ...this.objectiveCohort,
@@ -132,7 +133,7 @@ export default class PackService implements MissionService {
         evidence: disputed ? { report: 'partial' } : {},
       }
     const exact = input.decoded === PackReceipt.dataset
-    const passed = exact && record.kind !== 'failure' && !disputed
+    const passed = exact && !record.types.includes('failure') && !disputed
     return {
       ...this.objectiveCohort,
       outcome: passed ? 'passed' : 'failed',

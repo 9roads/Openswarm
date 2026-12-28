@@ -1,7 +1,11 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+    && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 RUN npm ci --no-fund --no-audit
+COPY cli/go.mod cli/go.sum cli/go.sh cli/toolchain.sh cli/
+RUN npm run cli:tools
 COPY . .
 # Code generation needs valid development settings, never a production key.
 RUN cp .env.example .env && node ace generate:key && npm run build \

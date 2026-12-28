@@ -1,0 +1,122 @@
+{
+  "kind": "local",
+  "spec": {
+    "runtime": {
+      "workdir": null,
+      "shell": "/bin/sh",
+      "scripts": {},
+      "entrypoint": null,
+      "cmd": [
+        "python3"
+      ],
+      "hostname": null,
+      "user": "1000:1000",
+      "log_level": null,
+      "metrics_sample_interval_ms": 1000,
+      "disable_metrics_sample": false
+    },
+    "env": [
+      {
+        "key": "PATH",
+        "value": "/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      },
+      {
+        "key": "GPG_KEY",
+        "value": "7169605F62C751356D054A26A821E680E5FA6305"
+      },
+      {
+        "key": "PYTHON_VERSION",
+        "value": "3.13.14"
+      },
+      {
+        "key": "PYTHON_SHA256",
+        "value": "639e43243c620a308f968213df9e00f2f8f62332f7adbaa7a7eeb9783057c690"
+      }
+    ],
+    "rlimits": [],
+    "mounts": [],
+    "patches": [],
+    "network": {
+      "enabled": true,
+      "interface": {},
+      "ports": [],
+      "policy": {
+        "default_egress": "deny",
+        "default_ingress": "allow",
+        "rules": [
+          {
+            "direction": "egress",
+            "destination": {
+              "group": "host"
+            },
+            "protocols": [
+              "udp",
+              "tcp"
+            ],
+            "ports": [
+              {
+                "start": 53,
+                "end": 53
+              }
+            ],
+            "action": "allow"
+          },
+          {
+            "direction": "egress",
+            "destination": {
+              "group": "public"
+            },
+            "protocols": [],
+            "ports": [],
+            "action": "allow"
+          }
+        ]
+      },
+      "dns": {
+        "rebind_protection": true,
+        "nameservers": [],
+        "query_timeout_ms": 5000
+      },
+      "tls": {
+        "enabled": false,
+        "intercepted_ports": [
+          443
+        ],
+        "bypass": [],
+        "verify_upstream": true,
+        "block_quic_on_intercept": true,
+        "upstream_ca_cert": [],
+        "scoped_upstream_ca_cert": [],
+        "scoped_verify_upstream": [],
+        "intercept_ca": {
+          "cert_path": null,
+          "key_path": null
+        },
+        "cache": {
+          "capacity": 1000,
+          "validity_hours": 24
+        }
+      },
+      "strict": true,
+      "secrets": {
+        "secrets": [],
+        "violation_action": "block-and-log"
+      },
+      "max_connections": null,
+      "nat64_prefixes": [
+        "64:ff9b::/96"
+      ],
+      "trust_host_cas": false,
+      "http": {
+        "deny_response": true,
+        "deny_response_format": "json"
+      }
+    },
+    "init": null,
+    "pull_policy": "IfMissing",
+    "security_profile": "restricted",
+    "deployment_profile": "multi_tenant"
+  },
+  "unavailable": [],
+  "redacted": []
+}

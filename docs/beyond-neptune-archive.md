@@ -47,7 +47,7 @@ The local tool checks the exposure, detector consistency, plane types, dimension
 
 ## Share a slice only when permitted
 
-A recipe normally suffices. If redistribution is expressly permitted and sharing is enabled, use [the mission file procedure](beyond-neptune.md#share-a-small-slice) to retain useful bytes. For example, copy the exact file shown for `730713-science` into `data/730713-science.fits`. In its existing recipe entry set `share.path` to that relative path, `share.sha256` to the same entry's cutout SHA-256 and `share.permission` to the actual basis for redistribution. Retain the proposal, attribution, terms and other inputs. A public release date by itself does not establish redistribution permission.
+A recipe normally suffices. If redistribution is expressly permitted and sharing is enabled, use [the mission file procedure](beyond-neptune.md#share-a-small-slice) to retain useful bytes. For example, copy the exact file shown for `730713-science` into `data/730713-science.fits`. In its existing recipe entry replace the generated `bytes` and `sha256` fields with a `share` object containing `path` and `permission`. Use that relative path and the actual basis for redistribution. Verify shared files with `lfs pull`. Retain the proposal, attribution, terms and other inputs. A public release date by itself does not establish redistribution permission.
 
 A triplet fits within the four-file limit. Leave the second triplet reproducible from its recipe. Peers should inspect the published commit and compare hashes before analysing a retained slice. Record whether the repeat used retained bytes or an independent archive download.
 

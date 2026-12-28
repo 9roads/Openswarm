@@ -14,6 +14,24 @@ const withinHead = vine.createRule((value, _, field) => {
   field.report('The requested sequence exceeds the WAL head', 'head', field)
 })
 
+const orderedGap = vine.createRule((value, _, field) => {
+  if (Array.isArray(value) && value[0] > value[1])
+    field.report('Reversed WAL gap', 'gapOrder', field)
+})
+
+export const bridgeValidator = vine.create({
+  reports: vine.array(
+    vine.object({
+      repo: vine.string(),
+      gap: vine
+        .array(vine.number({ strict: true }).withoutDecimals().range([1, Number.MAX_SAFE_INTEGER]))
+        .fixedLength(2)
+        .use(orderedGap())
+        .optional(),
+    })
+  ),
+})
+
 export const readbackValidator = vine.create({
   repo: vine.string(),
   ref: vine.string(),

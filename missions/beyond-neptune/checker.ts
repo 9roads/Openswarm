@@ -1,9 +1,12 @@
+import PublicationTypes from '../../app/git/publication_types.js'
 import { readFileSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { digest } from '#lib/protocol'
+import type { LfsObject } from '#types/protocol'
 import type { ResearchRecord } from '#lib/protocol'
 import SwarmException from '#exceptions/swarm_exception'
 import type { Submission, Verdict } from '#types/swarm'
+import { checkerDependencies } from './assets.js'
 import { checklistVersions, standards } from './standards.js'
 import ObservationTime from './observation_time.js'
 import Exposure from './exposure.js'
@@ -14,12 +17,12 @@ import {
   observationValidator,
   repeatValidator,
 } from './records.js'
-import type { Claim, Evidence, Input, Observation, Finding } from '#types/beyond_neptune'
+import type { Claim, Evidence, Input, Observation, Finding } from './types/research.js'
 import catalogue from './sources.json' with { type: 'json' }
 
 const checker = digest(
-  ['checker', 'standards', 'records', 'observation_time', 'exposure']
-    .map((name) => digest(readFileSync(new URL('./' + name + '.ts', import.meta.url))))
+  ['checker.ts', ...checkerDependencies]
+    .map((name) => digest(readFileSync(new URL('./' + name, import.meta.url))))
     .join(':')
 )
 const dataset = digest(JSON.stringify(catalogue))
@@ -63,15 +66,39 @@ export default class EvidenceCheck {
     }
   }
 
-  async parse(record: ResearchRecord, files: Record<string, unknown>): Promise<Evidence> {
+  async parse(
+    record: ResearchRecord,
+    files: Record<string, unknown>,
+    slices: Map<string, LfsObject>
+  ): Promise<Evidence> {
+    const kind = new PublicationTypes(record.types).role
+    if (
+      record.types.includes('observation') &&
+      (!files['observation.json'] || !files['inputs.json'])
+    )
+      throw new SwarmException('observation_files_required', 422)
+    if (
+      files['observation.json'] &&
+      kind !== 'verification' &&
+      !record.types.includes('observation')
+    )
+      throw new SwarmException('observation_type_required', 422)
     const input: Evidence = {}
     if (files['inputs.json']) {
       const recipe = await inputsValidator.validate(files['inputs.json'])
       if (!isDeepStrictEqual(recipe, files['inputs.json']))
         throw new SwarmException('invalid_inputs', 422)
-      input.inputs = recipe.inputs
-      for (const row of recipe.inputs) this.#checkProduct(row)
+      // Each declared slice consumes exactly one validated Git LFS pointer.
+      input.inputs = recipe.inputs.map((row): Input => {
+        if (!('share' in row)) return row
+        const pointer = slices.get(row.share.path)
+        if (!pointer) throw new SwarmException('unmatched_slice', 422)
+        slices.delete(row.share.path)
+        return { ...row, bytes: pointer.size, sha256: pointer.oid }
+      })
+      for (const row of input.inputs) this.#checkProduct(row)
     }
+    if (slices.size) throw new SwarmException('unmatched_slice', 422)
     if (files['observation.json']) {
       const observations = await observationValidator.validate(files['observation.json'])
       if (!isDeepStrictEqual(observations, files['observation.json']))
@@ -86,7 +113,7 @@ export default class EvidenceCheck {
       this.#claim(discovery, input, record.scope)
       input.discovery = discovery
     }
-    const { kind, metadata, links } = record
+    const { metadata, links } = record
     if (kind === 'verification') {
       const report = await repeatValidator.validate(metadata ?? {})
       const { repeat } = report
@@ -185,8 +212,6 @@ export default class EvidenceCheck {
   }
 
   #checkProduct(row: Input) {
-    if (row.share && row.share.sha256 !== row.sha256)
-      throw new SwarmException('invalid_shared_digest', 422)
     if ([row.source, row.product, row.release].some((v) => /:\/\/|[?&#]/.test(v)))
       throw new SwarmException('expected_product_id', 422)
     if (

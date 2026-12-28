@@ -26,7 +26,16 @@ export default {
       },
     },
     contribution_embeddings: { skipColumns: ['embedding'] },
-    contributions: { skipColumns: ['search'] },
+    contributions: {
+      skipColumns: ['search'],
+      columns: {
+        types: {
+          tsType: "ResearchRecord['types']",
+          decorators: [{ name: '@column' }],
+          imports: [{ source: '#types/protocol', typeImports: ['ResearchRecord'] }],
+        },
+      },
+    },
   },
   types: { jsonb: { tsType: 'Record<string, unknown>', decorators: [{ name: '@column' }] } },
 } satisfies SchemaRules

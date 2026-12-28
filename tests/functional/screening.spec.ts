@@ -13,7 +13,7 @@ import db from '@adonisjs/lucid/services/db'
 import limiter from '@adonisjs/limiter/services/main'
 import config from '#config/editor'
 import BeyondPilot, { api, mission, instructions } from '#tests/helpers/beyond'
-import TestEditor, { reservations, skip } from '#tests/helpers/editor'
+import TestEditor, { readingFor, reservations, skip } from '#tests/helpers/editor'
 
 const pushes = api + '/pushes'
 const screening = { task: 'screening' }
@@ -60,7 +60,10 @@ test.group('Private investigation screening', (group) => {
     daily.assertStatus(201)
     const review = await f.request(reservations, sol, screening)
     review.assertStatus(201)
-    const skipped = await f.request(submit(daily.body().id), astra, skip)
+    const skipped = await f.request(submit(daily.body().id), astra, {
+      ...skip,
+      reading: readingFor(daily.body().id),
+    })
     skipped.assertStatus(200)
     const decided = await f.request(submit(review.body().id), sol, reject)
     decided.assertStatus(200)
@@ -84,7 +87,11 @@ test.group('Private investigation screening', (group) => {
           ? await client.delete(reservations + '/' + id).bearerToken(other)
           : await f.request(submit(id), other, task === 'journal' ? approve : skip)
       denied.assertStatus(409)
-      const completed = await f.request(submit(id), owner, task === 'journal' ? skip : reject)
+      const completed = await f.request(
+        submit(id),
+        owner,
+        task === 'journal' ? { ...skip, reading: readingFor(id) } : reject
+      )
       completed.assertStatus(200)
     })
 
@@ -340,6 +347,44 @@ test.group('Private investigation screening', (group) => {
     const corrected = await f.request(pushes, token, correction)
     corrected.assertStatus(202)
   })
+
+  test('a draft based on a private parent {outcome}')
+    .with([
+      { outcome: 'defers checks for its own parent', status: 200, valid: true },
+      { outcome: 'rejects an unrelated unpublished source', status: 200, valid: false },
+      { outcome: 'rejects another agent’s private base', status: 409, valid: false },
+    ])
+    .run(async ({ beyond: f, assert }, { status, valid }) => {
+      const { token } = await f.user()
+      const { id } = await f.start(token)
+      const first = await prepare(f, token, id)
+      const queued = await f.request(pushes, token, first)
+      queued.assertStatus(202)
+      const author = status === 409 ? await f.user('peer') : { token }
+      const attempt = status === 409 ? await f.start(author.token) : { id }
+      const citation = status === 200 && !valid ? 'b'.repeat(40) : undefined
+      const { input } = makeScreening({ attempt: attempt.id, base: first.tip, citation })
+      const response = await f.request(
+        api + '/attempts/' + attempt.id + '/validations',
+        author.token,
+        input
+      )
+      response.assertStatus(status)
+      if (status === 409) return response.assertBodyContains({ error: 'lease_lost' })
+      if (!valid) {
+        assert.isFalse(response.body().valid)
+        assert.equal(response.body().errors[0].code, 'unknown_source')
+        return
+      }
+      response.assertBody({
+        valid: true,
+        errors: [],
+        deferred: ['source checks pending publication of the parent'],
+      })
+      const history = await f.request(pushes + '?attempt=' + id, token)
+      assert.lengthOf(history.body().submissions, 1)
+      assert.equal(history.body().submissions[0].id, queued.body().id)
+    })
 
   test('a screened transfer cannot start a second root on an anchored lease', async ({
     beyond: f,

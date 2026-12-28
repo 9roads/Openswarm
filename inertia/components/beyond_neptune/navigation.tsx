@@ -20,7 +20,7 @@ export default function Navigation({ page }: { page: BeyondPage['page'] }) {
   const current = section(page)
   return (
     <nav className="bn-nav" aria-label="Mission">
-      <Link route="beyond-neptune" aria-current={current === 'progress' ? 'page' : undefined}>
+      <Link route="home" aria-current={current === 'progress' ? 'page' : undefined}>
         Overview
       </Link>
       <DiscoveriesMenu

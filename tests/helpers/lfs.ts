@@ -186,6 +186,7 @@ export default class LfsPilot extends ResearchPilot {
         push: id,
         owner: p.owner,
         kind: 'result',
+        types: ['analysis'],
         scope: 'icy-bodies',
         summary: 'Uses prior data.',
       }))

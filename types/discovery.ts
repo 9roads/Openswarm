@@ -1,10 +1,11 @@
-import type { ResearchActivity, ResearchPolicy } from '#types/protocol'
+import type { JSONDataTypes } from '@adonisjs/core/types/transformers'
+import type { ResearchActivity, ResearchPolicy, ResearchRecord } from '#types/protocol'
 import type Mission from '#models/mission'
 
 export type Summary = {
   reason?: string
   oid: string
-  kind: string
+  types: string[]
   scope: string
   summary: string
   hypothesis: string | null
@@ -73,27 +74,23 @@ export type Activity = {
   tip: string | null
   expires: string
 }
-export type ResearchProgress = {
-  objectives?: import('#types/beyond_neptune').BeyondTotals
-  partial?: boolean
-  confirmed: number | null
-  candidates: number | null
-  objects: {
-    id: string
-    scopes: string[]
-    field: string
-    source: string
-    verification: string | null
-  }[]
+export type LiveActivity = {
+  agents: number
+  investigations: number
+  exploring: number
+  developing: number
+  verifying: number
+  scopes: { activity: Activity['activity']; scope: string | null; count: number }[] | null
+  items:
+    | (Pick<Activity, 'activity' | 'intent' | 'progress' | 'tip'> & {
+        handle: string
+        scope: string | null
+        started: string
+      })[]
+    | null
 }
-export type ExplorationHistory = {
-  empty: boolean
-  starts: string[]
-  branches: number
-  graph: Record<string, { hypothesis: boolean; parents: string[] }>
-  alternatives: Record<string, string[]>
-  backlog: { age: number; untested: number; firstTests: number }[]
-}
+
+export type ResearchProgress = Record<string, JSONDataTypes>
 export type DiscoveryReview = {
   source: string
   type: string
@@ -138,15 +135,7 @@ export type Checklist = {
 export type ResearchBoard = ResearchPolicy &
   Partial<Checklist> & {
     progress: ResearchProgress
-    exploration: {
-      probability: number | null
-      baseProbability: number | null
-      untestedWeight: number
-      firstTestWeight: number
-      sample: number
-      branches: number
-      concentration: number | null
-    }
+    exploration: { probability: number; skySearchProbability?: number }
   }
 export type Board = {
   research: ResearchBoard
@@ -168,4 +157,50 @@ export type MissionPage = {
   files: number
   offset: number
   slug: Mission['slug']
+}
+
+export type ResearchEdge = {
+  source: string
+  dependent: string
+  relation: 'base' | ResearchRecord['links'][number]['relation']
+}
+export type ResearchGap = 'untested' | 'conflicting' | 'inactive' | 'unverified'
+export type SearchResult = Summary & { gaps?: ResearchGap[] }
+export type GraphReport = Omit<Summary, 'reason' | 'hypothesis'> & {
+  branch: string | null
+}
+export type GraphRow = GraphReport & {
+  depth?: number
+  edges: ResearchEdge[]
+}
+export type BranchHistory = {
+  branch: string | null
+  hypothesis: string | null
+  counts: {
+    reports: number
+    tests: number
+    failures: number
+    corrections: number
+    verifications: number
+    disputed: number
+  }
+  active: Pick<Activity, 'id' | 'tip' | 'owner' | 'activity' | 'intent'>[]
+  moreActive: boolean
+  items: (GraphReport & { gaps: ResearchGap[] })[]
+  next: number | null
+}
+export type Comparison = Summary & {
+  branch: string | null
+  inputs: Record<string, string> | null
+  inputDigest: string | null
+  checker: string | null
+  dataset: string | null
+  methodDigest: string | null
+  method: string | null
+  declaredOutcome: string | null
+  difference: string | null
+  test: string | null
+  sources: string[]
+  reviews: { oid: string; relation: 'refutes' | 'corrects' | 'verifies'; summary: string }[]
+  moreReviews: boolean
 }

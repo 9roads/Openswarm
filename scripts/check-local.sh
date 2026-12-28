@@ -15,7 +15,7 @@ ready
 before=$(instructions tracklets)
 second=$(instructions mosaic)
 if [ "${SWARM_RESEARCH:-false}" = true ]; then research=$(instructions neptune); fi
-if [ "${SWARM_BEYOND_NEPTUNE:-false}" = true ]; then beyond=$(instructions beyond-neptune); fi
+if [ "$(compose exec -T walgit printenv SWARM_BEYOND_NEPTUNE)" = true ]; then beyond=$(instructions beyond-neptune); fi
 fixture="select id from users where email = 'researcher@example.invalid'"
 user=$(sql openswarm "$fixture")
 test -n "$user"

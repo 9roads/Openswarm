@@ -14,9 +14,16 @@ export default class MissionsController {
   ): Promise<MissionInfo> {
     response.header('Cache-Control', 'private, no-store')
     const { slug, repo } = mission
-    const { files, artifactPath, draft, scopes, research, filePolicy, storage } =
-      await mission.service()
-    const workspace = slug !== 'beyond-neptune' || Boolean(participant.release)
+    const {
+      files,
+      artifactPath,
+      draft,
+      scopes,
+      research,
+      filePolicy,
+      storage,
+      workspace = true,
+    } = await mission.service()
     return {
       slug,
       guest: { workspace, exec: workspace, run: workspace && Boolean(filePolicy) },
@@ -32,6 +39,7 @@ export default class MissionsController {
       screening: editor.screening.has(slug) || undefined,
       screeningExempt: screeningGrant ? true : undefined,
       screeningExemptUntil: screeningGrant?.expiresAt?.toISOString(),
+      cliRelease: participant.release ?? undefined,
       instructions: await git.instructions(repo),
       repo,
       url: `${swarm.git}/${repo}.git`,

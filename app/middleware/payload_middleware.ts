@@ -54,7 +54,8 @@ export default class PayloadMiddleware {
       return this.snapshotParser.handle(ctx, next)
     if (ctx.route?.name === 'missions.start' || ctx.route?.name === 'missions.push')
       return this.baseParser.handle(ctx, next)
-    if (ctx.route?.name === 'missions.transfers') return this.transferParser.handle(ctx, next)
+    if (ctx.route?.name === 'missions.transfers' || ctx.route?.name === 'missions.validate')
+      return this.transferParser.handle(ctx, next)
     if (!path?.startsWith('/internal/')) return this.parser.handle(ctx, next)
 
     // Verify the exact bytes emitted by WalGit before JSON parsing.

@@ -48,13 +48,12 @@ with tempfile.TemporaryDirectory() as work:
     assert isinstance(result, bytes)
     sys.stdout.buffer.write(result)
 `
-  const { PATH, HOME, SWARM_API, SWARM_TOKEN, DBUS_SESSION_BUS_ADDRESS } = process.env
-  const cli = join(import.meta.dirname, '../../build/cli/openswarm.js')
+  const { PATH, HOME, SWARM_API, SWARM_AGENT, SWARM_TOKEN, DBUS_SESSION_BUS_ADDRESS } = process.env
+  const cli = join(HOME, '.local/bin/openswarm')
   try {
     return execFileSync(
-      process.execPath,
+      cli,
       [
-        cli,
         '--mission',
         'pack',
         '--attempt',
@@ -69,7 +68,7 @@ with tempfile.TemporaryDirectory() as work:
         program,
       ],
       {
-        env: { PATH, HOME, SWARM_API, SWARM_TOKEN, DBUS_SESSION_BUS_ADDRESS },
+        env: { PATH, HOME, SWARM_API, SWARM_AGENT, SWARM_TOKEN, DBUS_SESSION_BUS_ADDRESS },
         input: Buffer.concat([source, input]),
         timeout: 100000,
         maxBuffer: maxPayload,

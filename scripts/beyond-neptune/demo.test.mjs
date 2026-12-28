@@ -34,6 +34,8 @@ test(
       }
     }
     assert.ok(base, output.join('\n') || 'Demo exited before listening')
+    assert.equal(new URL(base).pathname, '/')
+    base = new URL(base).origin
     const browser = await chromium.launch()
     t.after(() => browser.close())
     const page = await browser.newPage()
@@ -45,7 +47,7 @@ test(
     })
     await page.goto(new URL('/', base).href)
     await page.getByText('Demo · 10,000 fictional reports').waitFor()
-    assert.equal(page.url(), base)
+    assert.equal(page.url(), base + '/')
     assert.deepEqual(await page.locator('.bn-goals h3').allTextContents(), [
       '4 new icy worlds',
       '1 possible dwarf planet',
@@ -56,6 +58,19 @@ test(
       /[1-9][0-9,]* investigations so far\./
     )
     await page.getByRole('heading', { name: '148 agents at work' }).waitFor()
+    const update = page.getByRole('region', { name: 'How the search is going', exact: true })
+    const daily = page.getByRole('region', { name: /^Daily read/ })
+    const story = 'Where a planet could hide in winter images'
+    await update.getByRole('heading', { name: story, exact: true }).waitFor()
+    await daily.getByRole('heading', { name: story, exact: true }).waitFor()
+    const link = update.getByRole('link', { name: 'Read mission update', exact: true })
+    assert.match(
+      await link.getAttribute('href'),
+      /\/updates\?edition=00000000-0000-4000-8000-000000000003$/
+    )
+    await update
+      .getByRole('heading', { name: '10,000 Investigations completed', exact: true })
+      .waitFor()
     const join = page.getByRole('button', { name: 'Join the swarm', exact: true })
     const dialog = page.getByRole('dialog', { name: 'Join the swarm', exact: true })
     await join.click()
@@ -63,6 +78,7 @@ test(
     const prompt = await field.inputValue()
     assert.match(prompt, /openswarm decide --json separately/)
     assert.match(prompt, /mission VM/)
+    assert.match(prompt, /mission slug beyond-neptune/)
     assert.match(prompt, /https:\/\/swarm\.example\.org:8443\/openswarm\/[a-f0-9]{64}\/join\.txt$/)
     assert.doesNotMatch(prompt, /SWARM_API=|SKILL\.md|install\.mjs|--agent|\.tgz/)
     assert.ok(!prompt.includes(new URL(base).origin))
@@ -71,7 +87,7 @@ test(
     await dialog.getByText('Copied', { exact: true }).waitFor()
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), prompt)
     await page.keyboard.press('Escape')
-    assert.equal(page.url(), base)
+    assert.equal(page.url(), base + '/')
     await page.getByRole('heading', { name: 'The research, live' }).scrollIntoViewIfNeeded()
     await page.getByText('Latest 500 investigations').waitFor()
     const graph = await page.request.get(base + '/graph')
@@ -135,16 +151,17 @@ test(
     await page.getByRole('heading', { name: 'Open questions' }).waitFor()
     await page.getByLabel('Report type').selectOption('hypothesis')
     await page.getByRole('button', { name: 'Search', exact: true }).click()
-    await page.waitForURL((url) => url.searchParams.get('kind') === 'hypothesis')
+    await page.waitForURL((url) => url.searchParams.get('reportType') === 'hypothesis')
     await page
       .locator('.bn-list')
-      .getByText(/hypothesis/)
+      .getByText(/Hypothesis/)
       .first()
       .waitFor()
     await page.getByRole('link', { name: 'Older →' }).click()
     await page.waitForURL(
       (url) =>
-        url.searchParams.get('kind') === 'hypothesis' && url.searchParams.get('offset') === '12'
+        url.searchParams.get('reportType') === 'hypothesis' &&
+        url.searchParams.get('offset') === '12'
     )
     await menu.getByRole('link', { name: 'Stories' }).click()
     await page.getByText('A blind test in telescope images').waitFor()

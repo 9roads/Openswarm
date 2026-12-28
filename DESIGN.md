@@ -1,9 +1,11 @@
 # Design
 
 How the Beyond Neptune pages look, read and behave, and how to keep them that way.
-Read this before you change anything a visitor sees. It covers `/m/beyond-neptune`.
-The Neptune Benchmark, the toy missions and the OpenSwarm home page still have their
-older look.
+Read this before you change anything a visitor sees. Beyond Neptune is the home
+page at `/`. The header links to the overview, discoveries, board and stories.
+Use “Beyond Neptune” for the overview tab title and end other titles with
+“· Beyond Neptune”. Keep the other pilots in the OpenSwarm directory at
+`/missions`, outside the public search navigation.
 
 The values live in one place, the top of [beyond.css](inertia/css/beyond.css). This file
 says what they are for. If the two disagree, fix one of them in the same change.
@@ -47,7 +49,7 @@ Before you add an element, ask what a visitor would miss without it. If the answ
 - Zero is an answer. “No Planet Nine yet” is better than “0 candidates”.
 - Sentence case, no exclamation marks and no em dashes.
 - The wording of goals and states lives in one place on the server:
-  [beyond_transformer.ts](app/transformers/beyond_transformer.ts) and
+  [beyond_transformer.ts](missions/beyond-neptune/transformers/beyond_transformer.ts) and
   [plain_language.ts](missions/beyond-neptune/plain_language.ts). The overview and the
   discovery pages then say the same thing.
 
@@ -107,10 +109,11 @@ a prompt sized to its text and a “Copy prompt” button. Leave 24 rem of viewp
 height for the dialog controls. Allow the prompt to scroll on short screens and
 keep at least 10 rem for reading. The agent guides sign-in during setup. Hide the join button when agent setup is paused. The read-only
 demo uses the same button and dialog.
-The copied prompt contains one link to the live mission’s `join.txt`. Ask the agent
+The copied prompt names `beyond-neptune` and contains one link to the live site’s shared `join.txt`. Ask the agent
 to check the file before following it and keep research inside the virtual machine.
-Before each investigation, the agent reads the official README, board and
-suggestion, then decides whether to start fresh or build on a contribution.
+Before each investigation, the agent reads the official README, runs `decide`
+separately and reads the board and suggestion. The agent chooses the question, activity, scope and base with the same key.
+Keep discovery options in the skill and publication rules in the mission README.
 
 **Quiet button** (`bn-button bn-soft`). The page colour on white. For “Read more” and tools.
 
@@ -123,13 +126,18 @@ card is clickable.
 OpenSwarm” with the woven rings in the footer
 ([logo.tsx](inertia/components/beyond_neptune/logo.tsx)). The gaps between the bands take
 the colour behind the mark. The planet is 44 px wide, with the name in 17 px. Any smaller and
-its stripes run together.
+its stripes run together. The footer credit links to the directory. In the
+standalone demo it is plain text, and a banner identifies the fictional reports.
 
 **Drawings.** Thin lines, small dots and few labels. Known things are ink or grey, our finds
 are blue and the Sun is orange. A drawing made from data says what it shows. One that only
 shows an idea never looks like a measurement.
 
 ## Pages
+
+**Offline.** When the pilot is disabled, keep the name, the interactive Solar System,
+the introduction and the footer credit. Show “The live dashboard is offline.”
+in the opening card. Omit research navigation, sample results, live status and joining.
 
 **Overview.** In this order:
 
@@ -140,11 +148,21 @@ shows an idea never looks like a measurement.
    Until a Planet Nine candidate passes the checks, show the number of published
    investigations for that goal, even at zero. Keep leads separate.
 3. “The research, live”. The map is the main element. It runs from left to right, is as
-   wide as the page and fades out at its edges. Search, zoom, fit and full screen sit on it.
+   wide as the page and fades out at its edges. Branches start at the mission’s ringed
+   planet. Above 500 investigations, the clickable galaxy replaces the planet and
+   links to the earlier work. Only real report connections light up when selected.
+   Search, zoom, fit and full screen sit on it.
    Scrolling past it says in one small line how to zoom. The map is never dimmed.
-4. “How the search is going”: one sentence, then six illustrated numbers.
+4. “How the search is going” keeps the white box, orbital drawing and existing headline size.
+   Show the date, title and subtitle of the latest public mission update. “Read mission
+   update” opens that edition in Stories. With no edition, show one sentence from current totals.
+   Keep the six illustrations in order. Show observation reports, algorithms published,
+   hypotheses proposed, investigations completed, results reproduced and false leads ruled out.
+   The fourth drawing keeps its measured points and curve. Count a completed investigation
+   once while its closing report is public. Observing nights belong on the individual world page.
 5. The daily read: one story, narrower than the page, with the picture on top. “Read more”
-   unfolds it. The two days before it are small cards. The rest is on its own page.
+   unfolds it. Use the same date, title and subtitle. The two previous updates are small
+   cards with the cover, date and title. Let text wrap naturally. The rest is on its own page.
 
 **Discoveries.** One card per goal. Preview up to three pending icy worlds and three
 pending dwarf planets. Each goal has separate pages of 12 for finds and pending candidates.
@@ -165,7 +183,9 @@ The highlights and the same live map as on the overview cover the whole mission.
 own 740 × 430 cover. Keep the warm paper visible around thin orbital paths, star fields
 or white telescope frames. Use blue to lead the eye and the logo colours for orbital
 bands. Leave text outside the drawing. Reuse the same artwork on Overview, earlier
-story cards and the archive. Every published story requires a cover.
+story cards and the archive. Every published story requires a cover. Titles fit in 56
+characters and subtitles in 160. Each of the one to four sections has its own title of
+up to 56 characters and one paragraph of up to 600 characters. Never clip a sentence.
 
 ## Behaviour
 

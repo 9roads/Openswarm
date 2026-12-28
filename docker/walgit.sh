@@ -29,7 +29,7 @@ if [ "${SWARM_RESEARCH:-false}" = true ]; then
   names="$names neptune"
   export SWARM_REPOS="$SWARM_REPOS,openswarm/neptune"
 fi
-if [ "${SWARM_BEYOND_NEPTUNE:-false}" = true ]; then
+if [ "${SWARM_BEYOND_NEPTUNE:-true}" = true ]; then
   names="$names beyond-neptune"
   export SWARM_REPOS="$SWARM_REPOS,openswarm/beyond-neptune"
 fi

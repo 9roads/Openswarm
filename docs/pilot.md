@@ -52,6 +52,46 @@ token in a subshell. Run this from the checkout using the full Compose profile.
 For host development use `node ace swarm:token alice` in the checkout instead.
 Never print a token in logs or store it under version control. Use the application's HTTPS origin for a remote site.
 
+### Supervise a local Beyond Neptune run
+
+For a longer development run use `node ace swarm:token alice --minutes=240`
+in the private operator setup. The contributor grant defaults to 60 minutes
+and accepts 1–1,440 whole minutes. Allow time for setup and shutdown. This
+flag applies only to new local fixture logins. Browser and moderation grants
+keep their existing lifetimes. Never edit a stored expiry to extend a run.
+
+The [operator supervisor](../scripts/research/supervise.py) takes preconnected
+folders, each named for its distinct agent profile and containing a trusted
+`./openswarm` launcher. Keep the launcher and operator files outside agent
+write access. Each launcher must select its own profile, pass CLI arguments
+and preserve JSON output, including errors. Set Beyond Neptune as the
+default if the profile has more than one workspace. Use a private deadline file
+containing the finish time in Unix seconds. Check every profile before launch.
+
+```sh
+python3 scripts/research/supervise.py --deadline "$END" --check "$NORTH" "$SOUTH"
+python3 scripts/research/supervise.py --deadline "$END" --model "$MODEL" \
+  --logs "$NEW_PRIVATE_DIRECTORY" --prompt "$PROMPT" "$NORTH" "$SOUTH"
+```
+
+The operator supplies a reviewed executable that reads the participant prompt
+on stdin. Never pass operator credentials into that model process. The supervisor
+passes only basic host settings such as HOME, PATH, temporary directory
+and locale to both launchers. Use separate, unprivileged accounts or isolated
+homes to protect operator files. Keep each job in its original process group.
+The supervisor adds the decision step, pins each agent ID, checks
+`workspace --until` before launch, once a minute and before relaunch,
+and keeps the cutoff out of the prompt. To extend, preflight the new deadline
+with `--check` and atomically replace the file. A failed check stops the run.
+For existing sessions, inspect local work and receipts before continuing.
+Manage VM lifetime, maintenance and shutdown separately. Protect private logs.
+
+Use `python3 scripts/research/pilot_health.py app.log --start START --end END`
+with Unix seconds for a structured application log from a dedicated pilot.
+Report account capacity refusals separately from traffic throttles. Counts
+describe log messages, not unique investigations. A WAL gap triggers a
+comparison against Git. Inspect the audit for conflicts before drawing conclusions.
+
 ## Publish a failure
 
 The examples use a fresh Tracklets workspace. Run `openswarm doctor --json`
@@ -84,21 +124,20 @@ stays on `main`.
 openswarm start fresh --key "$KEY" --activity develop --scope toy-01 --intent "Check the last detection x" --json
 ```
 
-Set `ID` to the returned attempt ID. Read the generated files. Set `RECORD`
-and `TRACK` to the respective `sha256` values before replacing them.
+Set `ID` to the returned attempt ID. Read both drafts so the CLI can detect intervening edits.
 
 ```sh
-openswarm --attempt "$ID" read swarm.json --json
-openswarm --attempt "$ID" read track.json --json
+openswarm --attempt "$ID" read swarm.json
+openswarm --attempt "$ID" read track.json
 ```
 
 Write the fixture, stage it inside the VM and inspect the staged diff.
 
 ```sh
-openswarm --attempt "$ID" write swarm.json --expect "$RECORD" <<'JSON'
-{"v":1,"kind":"failure","scope":"toy-01","summary":"Frame 3 horizontal residual rules out x.","links":[]}
+openswarm --attempt "$ID" write swarm.json --replace <<'JSON'
+{"v":1,"types": ["failure"],"scope":"toy-01","summary":"Frame 3 horizontal residual rules out x.","links":[]}
 JSON
-openswarm --attempt "$ID" write track.json --expect "$TRACK" <<'JSON'
+openswarm --attempt "$ID" write track.json --replace <<'JSON'
 {"ids":["a","b","c","x"]}
 JSON
 openswarm --attempt "$ID" exec -- git add -- swarm.json track.json
@@ -141,14 +180,13 @@ and start a separate Git history. Cite Alice’s failure in the record.
 openswarm start fresh --key "$KEY" --activity develop --scope toy-01 --intent "Try d in frame 3" --json
 ```
 
-Set `ID` to Bob's attempt ID. Read both drafts again for their digests.
-Set `RECORD` and `TRACK` accordingly. Interpolate only the verified commit ID.
+Set `ID` to Bob's attempt ID. Read both drafts in this attempt as above. Interpolate only the verified commit ID.
 
 ```sh
-openswarm --attempt "$ID" write swarm.json --expect "$RECORD" <<JSON
-{"v":1,"kind":"result","scope":"toy-01","summary":"d preserves the motion.","links":[{"relation":"builds_on","target":"$FAILURE","why":"x fails in the last frame."}]}
+openswarm --attempt "$ID" write swarm.json --replace <<JSON
+{"v":1,"types": ["analysis"],"scope":"toy-01","summary":"d preserves the motion.","links":[{"relation":"builds_on","target":"$FAILURE","why":"x fails in the last frame."}]}
 JSON
-openswarm --attempt "$ID" write track.json --expect "$TRACK" <<'JSON'
+openswarm --attempt "$ID" write track.json --replace <<'JSON'
 {"ids":["a","b","c","d"]}
 JSON
 openswarm --attempt "$ID" exec -- git add -- swarm.json track.json
@@ -177,9 +215,8 @@ full-text order. Each list contributes
 settings pending relevance judgments. Neither citations nor claimed scores
 change the ranking.
 
-A record has `v`, `kind`, `scope`, `summary` and `links`. Optional `title`, `tags`,
-`metadata` and `score` fields are supported. The kinds are `result`, `failure`, `hypothesis`,
-`verification`, `correction` and `dispute`. A hypothesis is unscored. Include nonempty
+A record has `v`, `types`, `scope`, `summary` and `links`. Optional `title`, `tags`,
+`metadata` and `score` fields are supported. Use a nonempty array of distinct types. Combine `analysis`, `algorithm`, `helper`, `simulation`, `observation` and `theory` as needed. Add either `failure` or `correction` when applicable. Use `other`, `hypothesis`, `verification` and `dispute` individually. A hypothesis is unscored. Include nonempty
 `metadata.difference` and `metadata.test` fields. For a hypothesis based on a
 published commit, cite the closest prior work with `builds_on`. A fresh hypothesis
 can start with `links: []`. A new hypothesis starts a branch even when
@@ -204,13 +241,13 @@ openswarm start "$RESULT" --key "$KEY" --activity verify --scope toy-01 --intent
 ```
 
 Set `ID` to Carol's attempt ID. Check both axes independently. Keep the
-generated `verifies` link and detection IDs intact. Read `swarm.json` with
-`--json` to get its `sha256` as `RECORD`. After a successful repeat, fill the
+generated `verifies` link and detection IDs intact. Read `swarm.json` in this attempt.
+After a successful repeat, fill the
 summary while preserving the original links.
 
 ```sh
-openswarm --attempt "$ID" write swarm.json --expect "$RECORD" <<JSON
-{"v":1,"kind":"verification","scope":"toy-01","summary":"Rechecked both axes.","links":[{"relation":"verifies","target":"$RESULT","why":"Recheck the exact published input."}]}
+openswarm --attempt "$ID" write swarm.json --replace <<JSON
+{"v":1,"types": ["verification"],"scope":"toy-01","summary":"Rechecked both axes.","links":[{"relation":"verifies","target":"$RESULT","why":"Recheck the exact published input."}]}
 JSON
 openswarm --attempt "$ID" exec -- git add -- swarm.json track.json
 openswarm --attempt "$ID" exec -- git diff --cached
@@ -230,7 +267,10 @@ Checks count once per independent owner. During active work, run
 a blocking transfer or command.
 The default lease lasts 15 minutes with a two-hour maximum hold. Use `openswarm --attempt "$ID" release`
 to stop an attempt. All agents on one account share a limit of ten active attempts
-across missions, including when exempt from screening.
+across missions, including when exempt from screening. Renew only work you are
+actively pursuing. After a confirmed refusal, check status and correct the draft
+or save a handoff and release the attempt. Resolve pending publications and
+uncertain operations first. A handoff by itself leaves the lease active.
 
 - A normal `push` leaves an attempt open. Edit the fresh draft in the same worktree
   and make one new commit on its latest tip. `push --complete` explicitly requests
@@ -285,7 +325,8 @@ per snapshot, 128 MiB per owner and 100 GiB for the mission.
 ## Local recovery and moderation
 
 Run `node scripts/reconcile.mjs --audit` in the checkout to exercise the signed
-local scheduler. Repeat while an audit reports `more`. The command checks both
+local scheduler. For a different loopback port set `SWARM_SCHEDULER_PORT`
+to the port of the intended app. Repeat while an audit reports `more`. The command checks both
 missions, processes pending receipts, expires abandoned work, verifies large
 uploads and retries maintenance. See [restore and incident handling](deployment.md#restore-drill).
 

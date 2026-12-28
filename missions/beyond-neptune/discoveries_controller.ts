@@ -1,8 +1,8 @@
 import { inject } from '@adonisjs/core'
 import type { HttpContext } from '@adonisjs/core/http'
-import BeyondTransformer from '#transformers/beyond_transformer'
+import BeyondTransformer from './transformers/beyond_transformer.js'
 import BeyondJournalService from './beyond_journal_service.js'
-import { beyondPageValidator } from '#validators/beyond_journal'
+import { beyondPageValidator } from './journal_validator.js'
 
 export default class DiscoveriesController {
   @inject()

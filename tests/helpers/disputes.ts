@@ -10,7 +10,7 @@ export default class Disputes {
     const dispute = await f.grant(peer.token, { complete: true })
     dispute.data.files['swarm.json'] = JSON.stringify({
       ...record,
-      kind: 'dispute',
+      types: ['dispute'],
       links: [{ target: source.data.tip, relation: 'refutes', why: 'Outlier' }],
     })
     await f.publish(peer.token, dispute.data)

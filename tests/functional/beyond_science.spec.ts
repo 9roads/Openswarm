@@ -15,7 +15,7 @@ import BeyondPilot, {
   dwarf,
   distant,
 } from '#tests/helpers/beyond'
-import type { Claim, Finding } from '#types/beyond_neptune'
+import type { Claim, Finding } from '#missions/beyond-neptune/types/research'
 import TestEditor, { headline } from '#tests/helpers/editor'
 
 test.group('Beyond Neptune evidence and scientific status', (group) => {
@@ -166,7 +166,7 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
         if (claim.conclusion === 'prediction') {
           const prediction = await f.submit(token, {
             scope,
-            kind: 'hypothesis',
+            types: ['hypothesis'],
             metadata: {
               difference: 'Predict a different region.',
               test: 'Check the held-out region.',
@@ -232,7 +232,7 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
       cleanup()
     }
     const first = await f.page()
-    assert.equal(first.editions[0]?.headline, headline)
+    assert.equal(first.update?.title, headline)
     assert.equal(first.goals[0].found, 1)
     const match: Claim = {
       ...track,
@@ -243,7 +243,7 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
     const found = await f.support(recovery.token, reviewer.token, match)
     const after = await f.page()
     assert.equal(after.goals[0].found, 0)
-    assert.notEqual(after.editions[0]?.headline, headline)
+    assert.notEqual(after.update?.title, headline)
     assert.include(after.overview, '2 telescope images')
     const history = await f.page('/updates')
     assert.isEmpty(history.editions)
@@ -685,7 +685,7 @@ test.group('Beyond Neptune evidence and scientific status', (group) => {
     assert.equal(incomplete.goals[0].found, 0)
     assert.notProperty(incomplete, 'unresolved')
     const updated = await f.submit(a.token, {
-      kind: 'correction',
+      types: ['correction', 'observation'],
       base: oid,
       claim: { ...track, revisionOf: oid },
       inputs: [sample],

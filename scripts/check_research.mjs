@@ -143,6 +143,11 @@ class Researcher extends Participant {
     const updated = { ...JSON.parse(draft.text), ...record, summary: record.summary + ' ' + run }
     this.write(attempt, 'swarm.json', JSON.stringify(updated) + '\n', draft.sha256)
     this.git(attempt, 'add', '-A')
+    if (this.mission === 'beyond-neptune') {
+      const validation = this.at(attempt, 'validate')
+      assert.equal(validation.snapshot, 'staged')
+      assert.equal(validation.valid, true)
+    }
     this.git(attempt, 'commit', '-qm', this.name + ' ' + run)
     return this.git(attempt, 'rev-parse', 'HEAD')
   }
@@ -160,7 +165,6 @@ try {
   assert.ok(Array.isArray(decision.items))
   assert.ok(Array.isArray(decision.active))
   assert.equal(decision.decision.probability, decision.research.exploration.probability)
-  assert.equal(decision.decision.sample, decision.research.exploration.sample)
   assert.throws(() => alice.cli('start', 'fresh', '--intent', 'Skip the board'), /openswarm decide/)
   assert.throws(() => alice.start('fresh', 'explore', randomUUID()), /openswarm decide/)
   assert.throws(() => alice.cli('decide', '--offset', '1'), /original --key/)
@@ -219,10 +223,10 @@ try {
   assert.ok(!page.items.some((item) => item.oid === refreshed.items[0].oid))
   console.log('Refreshed and paged the board without redrawing after publication.')
   const nextDecision = alice.cli('decide')
-  if (nextDecision.decision.probability === null) {
-    assert.equal(nextDecision.suggestion, 'free choice')
-    assert.equal(nextDecision.decision.draw, null)
-  }
+  assert.equal(
+    nextDecision.suggestion,
+    nextDecision.decision.draw < nextDecision.decision.probability ? 'explore' : 'free choice'
+  )
   const abandoned = alice.start(h, 'develop')
   alice.at(abandoned, 'release')
   assert.equal(alice.at(abandoned, 'status').outcome, 'released')
@@ -358,10 +362,11 @@ try {
   }
   if (!check.native) {
     noLfs(['fetch', tip])
-    assert.throws(() => bob.source(tip, 'read', method))
+    noLfs(['--source', tip, 'read', method])
   }
-  bob.cli('fetch', tip)
+  // With the guest tool restored, the first source read can finish checkout.
   assert.equal(bob.source(tip, 'read', method).text, original)
+  assert.equal(bob.cli('fetch', tip).existing, true)
   for (const path of paths) assert.ok(bob.source(tip, 'read', path).bytes < 160)
   const retryStart = (activity, ...flags) => {
     const args = [
@@ -486,7 +491,7 @@ try {
   )
   const objection = alice.start(next, 'develop')
   const dispute = alice.commit(objection, {
-    kind: 'dispute',
+    types: ['dispute'],
     summary: 'Check the endpoint displacement calculation',
     links: [{ target: next, relation: 'refutes', why: 'Was the final frame included?' }],
   })
@@ -500,7 +505,7 @@ try {
   })
   const review = carol.start(dispute, 'verify', undefined, pending.pending.scope)
   const resolution = carol.commit(review, {
-    kind: 'result',
+    types: ['analysis'],
     summary: 'Checked the endpoints using the published coordinates',
     metadata: {
       resolution: 'rejected',
@@ -533,7 +538,10 @@ try {
   console.log(
     'Selected exact LFS bytes in a clean checkout, reused both files, reproduced the observation and restored the graph.'
   )
-  if (process.env.SWARM_BEYOND_NEPTUNE === 'true' && process.env.SWARM_BEYOND_SHARING === 'true') {
+  if (
+    compose('exec', '-T', 'app', 'printenv', 'SWARM_BEYOND_NEPTUNE') === 'true' &&
+    compose('exec', '-T', 'app', 'printenv', 'SWARM_BEYOND_SHARING') === 'true'
+  ) {
     await waitForAccountBudget(sql)
     await checkBeyond({ Researcher, sql, ace, api, digest, check, origin })
   }

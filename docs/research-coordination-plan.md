@@ -57,8 +57,8 @@ An equal time budget alone cannot establish equal inference cost.
 |---|---|---|
 | A | Six private histories, best finalist selected on development | Independent parallel search |
 | B | Shared board with free choice | Effect of sharing relative to A |
-| C | The same board with a fixed exploration probability | Effect of a suggestion relative to B |
-| D | The same board with an adaptive exploration probability | Effect of adapting the suggestion relative to C |
+| C | The same board with a 10% Explore rate | Effect of a suggestion relative to B |
+| D | The same board with a 20% Explore rate | Effect of increasing the rate relative to C |
 
 Keep the model mix, evaluator, tools and budgets constant across the shared
 arms. Test early status visibility separately. Classify decisions only from

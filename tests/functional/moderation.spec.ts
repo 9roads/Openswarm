@@ -73,7 +73,7 @@ test.group('Policy history and projection restore', (group) => {
     const correction = await f.grant(peer.token)
     correction.data.files['swarm.json'] = JSON.stringify({
       ...record,
-      kind: 'dispute',
+      types: ['dispute'],
       links: [{ relation: 'refutes', target: source.data.tip, why: 'Re-examine the final frame.' }],
     })
     await f.publish(peer.token, correction.data)
@@ -167,6 +167,7 @@ test.group('Policy history and projection restore', (group) => {
         oid,
         owner: peer.owner,
         kind: 'result',
+        types: ['analysis'],
         scope: record.scope,
         summary: 'Direct reuse',
       }))
@@ -184,7 +185,7 @@ test.group('Policy history and projection restore', (group) => {
       const dispute = await f.grant(peer.token, { complete: true })
       dispute.data.files['swarm.json'] = JSON.stringify({
         ...record,
-        kind: 'dispute',
+        types: ['dispute'],
         links: ['refutes', 'corrects'].map((relation) => ({
           relation,
           target: origin,

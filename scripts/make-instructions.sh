@@ -5,7 +5,7 @@ dest=${1:?Usage: sh scripts/make-instructions.sh DIRECTORY [tracklets|mosaic|pac
 test -d "$dest"
 case "${2:-}" in
   tracklets|mosaic|pack|neptune|beyond-neptune) names=$2 ;;
-  '') names='tracklets mosaic' ;;
+  '') names='beyond-neptune tracklets mosaic' ;;
   *) exit 2 ;;
 esac
 unset GIT_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_WORK_TREE

@@ -3,7 +3,7 @@ import Sigma from 'sigma'
 import { pathCurvedS, pathLine } from 'sigma/rendering'
 import type { Research } from './research_graph'
 
-const archive = 'earlier'
+const origin = 'mission'
 
 // The cloud is one clickable point. Its stars are decoration, drawn once.
 function paintGalaxy(canvas: HTMLCanvasElement, blue: string, ink: string) {
@@ -111,16 +111,20 @@ export function mount(
   reports: Research,
   initial: string,
   select: (id: string) => void,
-  galaxy: HTMLDivElement | null,
+  anchor: HTMLDivElement,
   dependents: string[]
 ) {
   const colors = getComputedStyle(box)
   const blue = colors.getPropertyValue('--blue').trim()
   const graph = layout(reports, colors)
-  if (galaxy) {
-    paintGalaxy(galaxy.querySelector('canvas')!, blue, colors.getPropertyValue('--ink').trim())
-    graph.addNode(archive, { position: 0, y: 0, radius: 3, color: blue })
-    for (const id of dependents) graph.addDirectedEdge(archive, id)
+  const galaxy = anchor.querySelector('canvas')
+  if (galaxy) paintGalaxy(galaxy, blue, colors.getPropertyValue('--ink').trim())
+
+  // Connect starts after layout so guides never affect report positions or counts.
+  graph.addNode(origin, { position: 0, y: 0, radius: 3, color: blue })
+  for (const id of dependents) graph.addDirectedEdge(origin, id)
+  for (const { oid } of reports) {
+    if (!graph.inDegree(oid)) graph.addDirectedEdge(origin, oid, { guide: true })
   }
   const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 240
   const aspect = () => Math.max(0.4, (box.clientWidth - 110) / (box.clientHeight - 100))
@@ -130,12 +134,12 @@ export function mount(
     lastWidth = box.clientWidth
     lastHeight = box.clientHeight
     const width = aspect()
-    const inset = galaxy ? Math.min(0.4, 0.21 + 60 / lastWidth) : 0
+    const inset = Math.min(0.4, 0.21 + 60 / lastWidth)
     const sizeScale = Math.min(1, Math.sqrt(lastWidth / 960))
     graph.updateEachNodeAttributes(
       (id, attributes) => ({
         ...attributes,
-        x: (id === archive ? inset * 0.29 : inset + attributes.position * (1 - inset)) * width,
+        x: (id === origin ? inset * 0.29 : inset + attributes.position * (1 - inset)) * width,
         size: attributes.radius * sizeScale,
       }),
       { attributes: ['x', 'size'] }
@@ -187,6 +191,7 @@ export function mount(
       },
     },
     nodeReducer: (id, _data, attrs, state) => {
+      if (id === origin) return {}
       if (id === current || state.isHovered)
         return {
           color: blue,
@@ -205,9 +210,7 @@ export function mount(
     edgeReducer: (_, _data, _attrs, state) =>
       state.isHighlighted ? { color: blue, opacity: 0.9, size: 1.65, zIndex: 1 } : {},
   })
-  // Reserve space to the left of the first real node for the archive artwork.
   function frame() {
-    if (!galaxy) return
     renderer.setCustomBBox({ x: [0, aspect()], y: [-0.5, 0.5] })
     renderer.refresh()
   }
@@ -217,11 +220,9 @@ export function mount(
   marker.className = 'bn-marker'
   box.append(marker)
   function draw() {
-    if (galaxy) {
-      const center = renderer.framedGraphToViewport(renderer.getNodeDisplayData(archive)!)
-      galaxy.style.left = center.x + 'px'
-      galaxy.style.top = center.y + 'px'
-    }
+    const center = renderer.framedGraphToViewport(renderer.getNodeDisplayData(origin)!)
+    anchor.style.left = center.x + 'px'
+    anchor.style.top = center.y + 'px'
     const point = renderer.getNodeDisplayData(current)
     if (!point) return
     const { x, y } = renderer.framedGraphToViewport(point)
@@ -246,7 +247,8 @@ export function mount(
     const upstream = new Set([id])
     links = graph.outEdges(id)
     for (const child of upstream)
-      graph.forEachInEdge(child, (edge, _, source) => {
+      graph.forEachInEdge(child, (edge, data, source) => {
+        if (data.guide) return
         upstream.add(source)
         links.push(edge)
       })
@@ -271,10 +273,11 @@ export function mount(
   })
   resize.observe(box)
   renderer.on('clickNode', ({ node }) => {
-    if (node === archive) return
+    if (node === origin) return
     select(node)
   })
-  renderer.on('enterNode', () => {
+  renderer.on('enterNode', ({ node }) => {
+    if (node === origin) return
     box.style.cursor = 'pointer'
   })
   renderer.on('leaveNode', () => {

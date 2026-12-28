@@ -54,7 +54,7 @@ test.group('Search and citations', (group) => {
     const { data } = await pilot.grant(peer.token, { complete: true })
     data.files['swarm.json'] = JSON.stringify({
       ...record,
-      kind: 'dispute',
+      types: ['dispute'],
       summary: 'Residual sign ambiguous',
       links: [{ relation: 'refutes', target: older, why: 'Does not handle negative values' }],
     })

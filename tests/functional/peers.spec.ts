@@ -192,7 +192,7 @@ test.group('Peer handoffs', (group) => {
     const challenge = await f.grant(token, { complete: true })
     challenge.data.files['swarm.json'] = JSON.stringify({
       ...record,
-      kind: 'dispute',
+      types: ['dispute'],
       links: [{ target: data.tip, relation: 'refutes', why: 'Look at the missing frame' }],
     })
     await f.publish(token, challenge.data)

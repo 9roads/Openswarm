@@ -16,7 +16,7 @@ export const mosaicInstructions = '2'.repeat(40)
 export const api = '/api/v1/missions/tracklets'
 export const record: ResearchRecord = {
   v: 1,
-  kind: 'result',
+  types: ['analysis'],
   scope: 'toy-01',
   summary: 'Alternate detection preserves constant velocity.',
   links: [],

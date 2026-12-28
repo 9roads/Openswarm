@@ -1,6 +1,7 @@
 // Disposable integration check. No agent, optimization, or unseen measurement.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { Participant, Participants } from './cli_fixture.mjs'
 
@@ -24,6 +25,10 @@ const lab = join(import.meta.dirname, 'lab.mjs')
 class Worker extends Participant {
   constructor(name) {
     super(check, name, compose('exec', '-T', 'app', 'node', 'ace', 'swarm:token', name), 'pack')
+    // Lab and the built-in evaluator use the installed path under each participant's HOME.
+    const bin = join(this.home, '.local/bin')
+    mkdirSync(bin, { recursive: true, mode: 0o700 })
+    symlinkSync(check.binary, join(bin, 'openswarm'))
     this.join()
   }
 
@@ -82,6 +87,8 @@ function checkResearch(alice) {
   )
   const next = alice.run('decide')
   assert.ok(next.suggestion && next.items.some((item) => item.oid === idea.oid))
+  const gaps = alice.run('gaps', '--untested', '--scope', 'sensors')
+  assert.ok(gaps.items.some((item) => item.oid === idea.oid))
   const experiment = alice.run(
     'start',
     idea.oid,
@@ -95,7 +102,7 @@ function checkResearch(alice) {
   assert.equal(experiment.branch, idea.oid)
   const bob = new Worker('bob')
   const review = bob.run('decide')
-  assert.ok(review.research.exploration.sample >= 1)
+  assert.equal(review.research.exploration.probability, next.research.exploration.probability)
   const source = 'scratch/control.py'
   const code = `import os
 def encode(data):
@@ -121,6 +128,11 @@ decode = encode
   )
   assert.equal(result.measured, 262144 + Buffer.byteLength(code))
   assert.equal(bob.run('inspect', idea.oid).research.tests, 1)
+  const graph = bob.run('graph', idea.oid, '--direction', 'descendants', '--relation', 'tests')
+  assert.ok(graph.edges.some((link) => link.dependent === result.oid))
+  assert.equal(bob.run('branch', result.oid).branch, idea.oid)
+  const comparison = bob.run('compare', result.oid, idea.oid)
+  assert.deepEqual(comparison.items.map((item) => item.oid), [result.oid, idea.oid])
   const updated = bob.run('decide', '--key', review.key)
   assert.deepEqual(updated.decision, review.decision)
   assert.ok(updated.items.some((item) => item.oid === result.oid))

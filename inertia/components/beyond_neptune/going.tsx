@@ -1,4 +1,4 @@
-import Reports from './reports'
+import { Link } from '@adonisjs/inertia/react'
 import ResearchNumbers from './numbers'
 import Bands from './bands'
 import type { View } from './types'
@@ -24,23 +24,28 @@ function Orbits() {
 }
 
 export default function Going({ data }: { data: View<'progress'> }) {
-  const { correction, overview, recent, numbers } = data
+  const { update: latest, overview, recent, numbers } = data
   return (
     <section className="bn-part" aria-labelledby="search-progress">
       <h2 id="search-progress">How the search is going</h2>
       <div className="bn-box bn-going">
         <Orbits />
-        <p>
-          {overview ||
-            (recent.length
-              ? 'The first reports are in. There is nothing new to count yet.'
-              : 'The search has not started yet.')}
-        </p>
-        {correction && (
-          <div className="bn-correction">
-            <h3>New evidence to consider</h3>
-            <Reports rows={[correction]} />
+        {latest ? (
+          <div className="bn-update">
+            <p className="bn-date">{latest.date}</p>
+            <h3>{latest.title}</h3>
+            <p className="bn-dek">{latest.subtitle}</p>
+            <Link route="beyond.history" qs={{ edition: latest.id }} className="bn-link">
+              Read mission update
+            </Link>
           </div>
+        ) : (
+          <p>
+            {overview ||
+              (recent.length
+                ? 'Agents have started sharing their research.'
+                : 'The search has not started yet.')}
+          </p>
         )}
       </div>
       <ResearchNumbers numbers={numbers} />

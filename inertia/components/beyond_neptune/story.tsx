@@ -6,7 +6,6 @@ import type { Edition } from './types'
 export default function Story({ edition, folded }: { edition: Edition; folded?: boolean }) {
   const [open, toggle] = useState(!folded)
   const more = useId()
-  const [headline, dek] = edition.headline.split('\n')
   const Heading = folded ? 'h3' : 'h2'
   const Part = folded ? 'h4' : 'h3'
   return (
@@ -14,8 +13,8 @@ export default function Story({ edition, folded }: { edition: Edition; folded?: 
       <EditorArt cover drawing={edition.drawing} />
       <div>
         <p className="bn-date">{edition.date}</p>
-        <Heading>{headline}</Heading>
-        {dek && <p className="bn-dek">{dek}</p>}
+        <Heading>{edition.title}</Heading>
+        <p className="bn-dek">{edition.subtitle}</p>
         <div className="bn-unfold" id={more} data-open={open}>
           <div>
             {edition.items.map((item) => (

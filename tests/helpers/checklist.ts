@@ -25,7 +25,13 @@ export async function checklist(f: BeyondPilot, ownClaim = false) {
   )
   const token = credential.value!.release()
   const scope = 'planet-nine'
-  const contribution = { mission, scope, kind: 'result', summary: 'Check the orbit.' }
+  const contribution = {
+    mission,
+    scope,
+    kind: 'result',
+    types: ['analysis'],
+    summary: 'Check the orbit.',
+  }
   const report = { mission, version: 1, exposures: [], independent: false, viable: true }
   const ids = Array.from('abcde', (digit) => digit.repeat(40))
   await db.table('contributions').multiInsert(

@@ -1,9 +1,10 @@
+import PublicationTypes from '../git/publication_types.js'
 import RecordMetadata from '#lib/record_metadata'
 import vine from '@vinejs/vine'
 import { controlFiles, generation, objectId, requestKey } from '#validators/publication_fields'
 export { generation, objectId, requestKey }
 import { filePolicy, manifest } from '#validators/lfs'
-import { kinds, limits, relations, secretPattern } from '#lib/protocol'
+import { researchTypes, limits, relations, secretPattern } from '#lib/protocol'
 import type { Infer } from '@vinejs/vine/types'
 
 const safeText = vine.createRule((value, _, field) => {
@@ -47,6 +48,15 @@ const snapshotFields = {
   files: controlFiles.clone(),
 }
 
+export const draftValidator = vine.create({
+  generation: generation.clone(),
+  base: objectId.clone().nullable(),
+  files: controlFiles.clone(),
+  manifest: manifest.clone().optional(),
+  filePolicy: filePolicy.clone().optional(),
+})
+export type Draft = Infer<typeof draftValidator>
+
 export const snapshotValidator = vine.create(snapshotFields)
 export const admissionValidator = vine.create({
   ...snapshotFields,
@@ -64,9 +74,15 @@ const safeMetadata = vine.createRule((value, _, field) => {
   field.report('Unsafe or oversized metadata', 'invalidMetadata', field)
 })
 
+const compatibleTypes = vine.createRule((value, _, field) => {
+  if (!Array.isArray(value) || new PublicationTypes(value).valid) return
+  field.report('Incompatible publication types', 'incompatibleTypes', field)
+})
+
 const recordLinks = vine.createRule((value, _, field) => {
   if (!Array.isArray(value)) return
-  const { kind } = field.parent
+  if (!Array.isArray(field.parent.types)) return
+  const kind = new PublicationTypes(field.parent.types).role
   const verifies = value.filter((link) => link?.relation === 'verifies')
   if (
     (value.some((link) => link?.relation === 'tests') && !['result', 'failure'].includes(kind)) ||
@@ -74,12 +90,17 @@ const recordLinks = vine.createRule((value, _, field) => {
     (kind === 'correction' && !value.some((link) => link?.relation === 'corrects')) ||
     (kind === 'dispute' && !value.some((link) => link?.relation === 'refutes'))
   )
-    field.report('Links do not match the record kind', 'invalidLinks', field)
+    field.report('Links do not match the publication types', 'invalidLinks', field)
 })
 
 export const recordValidator = vine.create({
   v: vine.literal(1),
-  kind: vine.enum(kinds),
+  types: vine
+    .array(vine.enum(researchTypes))
+    .minLength(1)
+    .maxLength(researchTypes.length)
+    .distinct()
+    .use(compatibleTypes()),
   scope: vine.string().minLength(1).maxLength(48),
   summary: vine.string().minLength(1).maxLength(480).regex(/\S/),
   title: vine.string().minLength(1).maxLength(120).optional(),

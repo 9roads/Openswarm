@@ -141,7 +141,7 @@ test.group('Native publication control plane', (group) => {
     const failure = await f.grant(alice.token)
     failure.data.files['swarm.json'] = JSON.stringify({
       ...record,
-      kind: 'failure',
+      types: ['failure'],
       score: 100000,
       summary: 'Frame 3 horizontal residual rules out detection x.',
     })
@@ -226,7 +226,7 @@ test.group('Native publication control plane', (group) => {
       { ...record, links: [ref, ref] },
       { ...record, links: [{ ...ref, target: 'c'.repeat(40) }] },
       { ...record, links: [{ ...ref, target: 'HEAD' }] },
-      { ...record, kind: 'verification' },
+      { ...record, types: ['verification'] },
       { ...record, links: [{ ...ref, relation: 'verifies' }] },
     ]
     for (const item of invalid) {
@@ -363,7 +363,7 @@ test.group('Native publication control plane', (group) => {
       const { data } = await f.grant(token, { slug })
       data.files['swarm.json'] = JSON.stringify({
         ...JSON.parse(data.files['swarm.json']),
-        kind: 'hypothesis',
+        types: ['hypothesis'],
         metadata: { difference: 'Use alternative inputs', test: 'Compare checker output' },
         score: 9000,
       })
@@ -378,7 +378,7 @@ test.group('Native publication control plane', (group) => {
   test('a published {slug} {kind} identifies the complete checker source')
     .with(
       ['tracklets', 'mosaic'].flatMap((slug) =>
-        ['result', 'hypothesis'].map((kind) => ({ slug, kind }))
+        ['analysis', 'hypothesis'].map((kind) => ({ slug, kind }))
       )
     )
     .run(async ({ pilot: f }, { slug, kind }) => {
@@ -387,7 +387,7 @@ test.group('Native publication control plane', (group) => {
       data.files['swarm.json'] = JSON.stringify({
         ...JSON.parse(data.files['swarm.json']),
         metadata: { difference: 'Use alternative inputs', test: 'Compare checker output' },
-        kind,
+        types: [kind],
       })
       await f.publish(token, data)
       const bytes = await readFile(new URL(`../../missions/${slug}/checker.ts`, import.meta.url))

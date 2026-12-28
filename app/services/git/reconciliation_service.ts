@@ -10,7 +10,7 @@ import WalgitService from '#services/git/walgit_service'
 import ConflictService from '#services/git/conflict_service'
 import PromotionService from '#services/git/promotion_service'
 import PublicationService from '#services/git/publication_service'
-import { auditValidator } from '#validators/reconciliation'
+import { auditValidator, bridgeValidator } from '#validators/reconciliation'
 import { eventsValidator, type GitEvent } from '#validators/git_event'
 
 @inject()
@@ -233,10 +233,10 @@ export default class ReconciliationService {
     let bridge = false
     let gap: number[] | undefined
     try {
-      const reports = await this.git.request<{ repo: string; gap?: number[] }[]>(
-        '/_events/notify',
-        { key: `${swarm.prefix}repos/${m.repo}/manifest.pb` }
-      )
+      const raw = await this.git.request<unknown>('/_events/notify', {
+        key: `${swarm.prefix}repos/${m.repo}/manifest.pb`,
+      })
+      const { reports } = await bridgeValidator.validate({ reports: raw })
       const report = reports.find((r) => r.repo === m.repo)
       bridge = Boolean(report)
       gap = report?.gap
@@ -244,14 +244,15 @@ export default class ReconciliationService {
     } catch {
       logger.warn({ mission }, 'WalGit bridge unavailable')
     }
+    // The bridge may have acknowledged the gap. Persist the audit request
+    // before expiry, promotions or inbox processing can fail.
+    // A fresh gap can hide a ref behind a previously saved cursor.
+    if (gap) m = await m.startAudit(true)
+    else if (forceAudit && !m.auditFrom) m = await m.startAudit()
     const expired = await this.coordination.expire(m)
     await this.promotions.drain(m)
     const processed = await this.#drain(m)
-    if ((gap || processed.mismatched || forceAudit) && !m.auditFrom) {
-      // Record the need for comparison before the first network call. The
-      // bridge can already have acknowledged the gap when that call fails.
-      m = await m.startAudit()
-    }
+    if (processed.mismatched && !m.auditFrom) m = await m.startAudit()
     const audit = m.auditFrom ? await this.#audit(m) : null
     let maintenance: unknown
     if (bridge && m.dirty && !audit?.more) {

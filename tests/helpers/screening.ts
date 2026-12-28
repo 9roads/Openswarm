@@ -103,7 +103,7 @@ export function makeScreening({
       JSON.stringify({
         v: 1,
         scope: 'icy-bodies',
-        kind: 'failure',
+        types: ['failure'],
         links: targets.map((target) => ({
           relation: 'builds_on',
           target,

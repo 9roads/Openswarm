@@ -22,18 +22,17 @@ export default class SnapshotService {
       throw new SwarmException('invalid_snapshot', 422)
     }
     const record = await new RecordFile(raw).validate(recordValidator)
-    if (record.kind === 'hypothesis')
+    if (record.types.includes('hypothesis'))
       await proposalValidator.validate({ ...record, base: data.base })
     if (!service.filePolicy && files.length < 2) throw new SwarmException('invalid_snapshot', 422)
     const inputs: Record<string, Record<string, unknown>> = {}
     const digests: Record<string, string> = {}
     for (const name of files) {
-      const file = new RecordFile(data.files[name])
+      const file = new RecordFile(data.files[name], name)
       digests[name] = file.sha256
       if (name !== 'swarm.json' && name !== service.artifactPath) inputs[name] = file.parse()
     }
-    const input = await service.validate(record, inputs)
-    const submission: Submission = { record, input, digests }
+    let manifest: Submission['manifest']
     if (service.filePolicy || data.filePolicy || data.manifest) {
       if (
         !ResearchTree.accepts(service.filePolicy) ||
@@ -43,19 +42,24 @@ export default class SnapshotService {
         throw new SwarmException('unknown_file_policy', 422)
       const tree = new ResearchTree(data.manifest)
       if (!tree.valid(service.files, data.files)) throw new SwarmException('invalid_manifest', 422)
-      submission.filePolicy = data.filePolicy
-      submission.manifest = tree.entries
+      manifest = tree.entries
       // Bind evaluation history to every input without duplicating long paths.
       digests.manifest = tree.identity
-      service.validateManifest?.(submission)
+    }
+    const input = await service.validate(record, inputs, manifest ?? [])
+    const submission: Submission = { record, input, digests }
+    if (manifest) {
+      submission.filePolicy = data.filePolicy
+      submission.manifest = manifest
     }
     if (service.proofPath && inputs[service.proofPath]) {
       submission.proof = inputs[service.proofPath]
     }
     if (service.artifactPath && data.files[service.artifactPath]) {
-      submission.artifact = await new RecordFile(data.files[service.artifactPath]).validate(
-        pointerValidator
-      )
+      submission.artifact = await new RecordFile(
+        data.files[service.artifactPath],
+        service.artifactPath
+      ).validate(pointerValidator)
     }
     return submission
   }

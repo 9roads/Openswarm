@@ -1,19 +1,16 @@
-import type { Activity, OpenChecks } from '#types/discovery'
+import type { OpenChecks } from '#types/discovery'
 
-export type LiveActivity = {
-  agents: number
-  investigations: number
-  exploring: number
-  developing: number
-  verifying: number
-  scopes: { activity: Activity['activity']; scope: string | null; count: number }[] | null
-  items:
-    | (Pick<Activity, 'activity' | 'intent' | 'progress' | 'tip'> & {
-        handle: string
-        scope: string | null
-        started: string
-      })[]
-    | null
+export type BenchmarkProgress = {
+  partial?: boolean
+  confirmed: number | null
+  candidates: number | null
+  objects: {
+    id: string
+    scopes: string[]
+    field: string
+    source: string
+    verification: string | null
+  }[]
 }
 
 export type CatalogueMatch = {

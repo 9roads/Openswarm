@@ -127,17 +127,23 @@ def workspace():
             raise SystemExit(f"Unsafe workspace at {directory}")
 
 
-def install(request, wheel):
+def install(request, wheel, update):
     if os.getuid() != 0:
         raise SystemExit("Guest setup requires the installer identity")
     os.umask(0o022)
     for path in (ROOT.parent, ROOT, BIN):
-        path.mkdir(mode=0o755, exist_ok=True)
+        if not update:
+            path.mkdir(mode=0o755, exist_ok=True)
         trusted(path, stat.S_ISDIR)
     # A CLI can exit while the first installation is still running.
     lock = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY)
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    if VERSIONS.exists():
+    if update or VERSIONS.exists():
+        trusted(VERSIONS)
+        versions = json.loads(VERSIONS.read_bytes())
+        if any(versions[key] != request[key] for key in ("image", "python", "uv")):
+            raise SystemExit("Guest runtime changed")
+        write_helpers(request)
         return
     if Path("/work/repo").exists():
         raise SystemExit("Refusing to provision over existing research")
@@ -145,8 +151,7 @@ def install(request, wheel):
     install_uv(wheel)
     if not (BIN / "python3").is_symlink():
         (BIN / "python3").symlink_to(PYTHON)
-    for name, content in request["assets"].items():
-        publish(ROOT / name, base64.b64decode(content, validate=True))
+    write_helpers(request)
     workspace()
     versions = {
         "image": request["image"],
@@ -160,14 +165,21 @@ def install(request, wheel):
     publish(VERSIONS, json.dumps(versions).encode())
 
 
+def write_helpers(request):
+    for name, content in request["assets"].items():
+        if Path(name).name != name or not name.endswith(".py"):
+            raise SystemExit("Invalid guest helper name")
+        publish(ROOT / name, base64.b64decode(content, validate=True))
+
+
 def main():
     mode = sys.argv[1]
     request = json.load(sys.stdin)
     if platform.python_version() != request["python"]:
         raise SystemExit("Unexpected Python version")
     wheel = WHEELS[platform.machine()]
-    if mode == "install":
-        install(request, wheel)
+    if mode in ("install", "update"):
+        install(request, wheel, mode == "update")
     elif mode == "verify":
         if (os.getuid(), os.getgid()) != (1000, 1000) or 0 in os.getgroups():
             raise SystemExit("Expected an unprivileged research identity")

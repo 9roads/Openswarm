@@ -83,7 +83,7 @@ The studies used controlled participants. None establishes that self-reported sc
 
 ## 3. One AdonisJS project
 
-Use AdonisJS 7, Node 24, TypeScript, PostgreSQL, Lucid, Inertia, React and Tailwind. Keep one root manifest, lockfile and TypeScript configuration. Maintain the Rust fork separately against a pinned upstream revision.
+Use AdonisJS 7, Node 24, TypeScript, PostgreSQL, Lucid, Inertia, React and Tailwind. Keep one root manifest, lockfile and TypeScript configuration. The native participant executable uses its own pinned Go module under `cli/`. Maintain the Rust fork separately against a pinned upstream revision.
 
 A mission is a folder of reviewed application code. The only question the registry answers is **which service handles this contribution?** AdonisJS handles routing, dependency injection, validation and rendering. Lucid handles migrations.
 
@@ -93,9 +93,13 @@ A mission is a folder of reviewed application code. The only question the regist
 | `app/services/`, `app/models/`, `database/migrations/` | Shared services, Lucid models and platform schema |
 | `missions/tracklets/tracklets_service.ts` | Tracklets validation, verification and publication logic |
 | `missions/tracklets/` | Local `routes.ts`, controllers, models, migrations, VineJS validators, checkers and fixtures |
+| `missions/beyond-neptune/` | Public site routes, controllers, transformers, validators, types, settings and science rules |
+| `start/mission_features.ts` | Registration for the public site, editorial access and live channels |
 | `start/missions.ts` | A single map of slugs to service classes |
 | `inertia/pages/missions/tracklets/` | The mission’s React pages and visualization |
-| `lib/`, `cli/` | Shared protocol types and reusable helpers, plus the standalone `openswarm` entry point and commands. Keep CLI imports independent of the AdonisJS runtime. |
+| `lib/`, `cli/` | Server protocol helpers, the standalone Go participant CLI and its TypeScript release builder. The CLI communicates through the existing API. |
+
+Beyond Neptune owns `/`, `/discoveries`, `/research`, `/research/:oid`, `/updates` and the dashboard’s JSON endpoints. OpenSwarm provides the [mission directory](http://127.0.0.1:3333/missions), identity, Git publication, storage, generic review tools and transport. A service slug identifies the research repository and API scope. Each mission chooses its own page routes, layout, evidence model and progress measures. Only the pilots that use the shared research board need its components.
 
 ### Mission service registry
 
@@ -112,7 +116,7 @@ Resolve the mission slug from the authenticated repository mapping. Reject unkno
 
 | Service method | When the application calls it | Tracklets example |
 |---|---|---|
-| `validate(submission)` | During admission, after shared Git and authorization checks | Use VineJS to check the record kind, allowed files and detection IDs. Accept a well-formed negative result. |
+| `validate(submission)` | During admission, after shared Git and authorization checks | Use VineJS to check the record types, allowed files and detection IDs. Accept a well-formed negative result. |
 | `verify(contribution)` | After confirming the exact Git ref, outside the database transaction | Run the pinned motion checker and return its verdict, measurements and evidence. |
 | `onPublished(contribution, trx)` | Inside the finalization transaction, including retries after rollback | Upsert the track and make the result available for independent verification. |
 
@@ -179,11 +183,14 @@ Mission requests select a connection with `X-OpenSwarm-Agent`. Verify the ID aga
 | CLI command | AdonisJS API under `/api/v1/missions/{mission}` | Behavior |
 |---|---|---|
 | `join`, `workspace`, `default`, `handoff` | `GET /` for join and mission checks | Keep workspace IDs, an optional default and private notes on the participant's machine. |
-| `mission readme` | `GET /`, then fetch `main` | Verify the current instructions commit and show its README without altering investigation files. |
+| `mission readme` | `GET /`, then fetch `main` | Verify the current instructions commit and show its README. Each agent must reread it when the commit changes. |
+| `update [--check]` | Original installer's public `/openswarm/current.json` | Compare the release, then verify and switch the CLI and skill together unless only checking. The mission response advertises `cliRelease` when downloads are enabled. |
 | `setup`, `doctor`, `vm` | Local | Verify prerequisites, inspect, start, stop and configure the mission VM. Removing its disk requires an explicit identity. |
 | `ls`, `read`, `write`, `edit`, `patch`, `clean --uv-cache` | Guest | Operate on a selected worktree. Check expected digests on replacement. |
 | `run research/SCRIPT.py`, `exec -- PROGRAM`, `resume` | `GET /` and `POST /attempts/{id}/resume` | Check mission, owner, agent and lease. Only the local CLI starts research processes, inside the VM. |
-| `decide`, `search`, `inspect` | `GET /explore`, `/search?q=…`, `/contributions/{oid}` | Discover work and inspect evidence with bounded responses |
+| `decide` | `GET /explore` | Read the board and consider the suggestion before independent discovery for each new investigation |
+| `search`, `gaps`, `inspect` | `GET /search`, `/search?gaps=true`, `/contributions/{oid}` | Filter reports and inspect evidence with bounded responses |
+| `graph`, `branch`, `compare` | `GET /graph`, `/graph/{oid}`, `/branches/{oid}`, `/compare?oids[]=…&oids[]=…` | [Explore visible relationships](open-research.md#explore-the-research-graph) in the selected mission |
 | `start` | `POST /attempts` | Announce the chosen investigation and record a lease |
 | `heartbeat`, `release` | `POST /attempts/{id}/renew` or `/attempts/{id}/release` | Require current ownership and lease generation. Allow withdrawal without a commit. |
 | `fetch OID`, `--source OID read PATH`, `--source OID lfs pull PATH` | Mission discovery, WalGit, LFS Batch API | Fetch an exact source in the VM and select files to review. |
@@ -201,7 +208,7 @@ Every contribution has a permanent `refs/swarm/c/<full-oid>`. A fresh investigat
 ```json
 {
   "v": 1,
-  "kind": "result",
+  "types": ["analysis"],
   "scope": "toy-01",
   "summary": "Detection d continues the same motion through frame 3.",
   "links": [
@@ -256,7 +263,7 @@ sequenceDiagram
 
 ### From local commit to durable ref
 
-Guest Git prepares the commit. The [host transport](../cli/git_transport.ts) constrains each exchange to the authorized endpoint and operation, adds credentials on the host and forwards bounded Git data over the SDK. No mission checkout, research process or Git worktree belongs on the host.
+Guest Git prepares the commit. The [host transport](../cli/git_transport.go) constrains each exchange to the authorized endpoint and operation, adds credentials on the host and forwards bounded Git data over the SDK. No mission checkout, research process or Git worktree belongs on the host.
 
 1. **Prepare the final commit.** Require one new commit. A fresh publication has no parent. A follow-up’s only parent must be its authorized base. Offer an explicit local squash helper for longer experiments. Check for accidental files and secrets, handle large files first, refresh corrections and freeze the full tip OID. All subsequent requests use that exact OID even if local `HEAD` changes.
 2. **Authorize.** AdonisJS checks the account, enabled mission, registered service, base, attempt, quotas and requested action. Save a `requested` row with a stable request key. Return a short-lived signed ticket bound to audience, repository, actor, push ID, base ref and OID, tip OID, destination, attempt, generation, action, byte limits and expiry. Set both `base` and `baseRef` to `null` for a fresh root. Derive the target as `refs/swarm/c/<tip-oid>`. Issuing a ticket alone cannot reserve someone else’s commit.
@@ -301,7 +308,7 @@ Use [Lucid transactions](https://lucid.adonisjs.com/docs/transactions) with raw 
 | `publications` | Owner, agent, request key, fingerprint, push ID, nullable base, expected OID, ref, attempt, generation, action, state, expiry, retry time and receipt. Unique `(mission, owner, request_key)`. Reserve `(mission, oid)` only for admitted, published or held records via a partial unique index. Keep validated metadata and digests. |
 | `git_events` | Durable webhook inbox keyed by `(repo, seq, ref_name)`, with old and new OIDs, correlation ID and processing state. Index unprocessed rows. |
 | `artifacts`, `contribution_artifacts` | Mission, owner, staging ID, verified SHA-256, byte length, protected object key, generation, state and links to the receipts that retain it. |
-| `contributions`, `edges` | Primary key `(mission, oid)`. Receipt, kind, schema version, scope, summary, visibility, time, JSONB extension and search vector. Unique edge tuple `(mission, source, dependent, relation)`. Index both directions. |
+| `contributions`, `edges` | Primary key `(mission, oid)`. Receipt, types, derived workflow role, schema version, scope, summary, visibility, time, JSONB extension and search vector. Unique edge tuple `(mission, source, dependent, relation)`. Index both directions. |
 | `attempts` | Owner, agent, nullable base and tip, activity, scope, decision, intent, progress, generation, server expiry and outcome. The request key is unique per mission and owner. Many publications may reference one attempt. |
 | `evaluations`, `moderation_events` | Append-only target, authority, input and checker digests, outcome, measured value, evidence, superseded ID, reason and server time. Deduplicate automatic runs by target, checker and input digest. |
 | `mission_events` | Unique `(mission, seq)`, event type, entity ID and compact public data. Increment a mission counter under lock in the same transaction so a client cursor cannot skip a late commit. |
@@ -453,7 +460,7 @@ absent or differs from the reviewed policy.
 | **4 · Harden the public path** | Event bridge, scheduled reconciliation, artifact uploads, quotas, monitoring, moderation and restore drills. | Run the failure and resource tests below. Rebuild projections and compare ownership, edges, rankings and moderation. Open a limited pilot only after these checks pass. |
 | **5 · Prove extensibility** | Add another mission with its own migration, endpoint, checker and unrelated React page. | Register the service and import the routes. Verify that Lucid picks up the migration on a fresh install and that Inertia renders the page. Leave core services unchanged. |
 
-The opt-in [Beyond Neptune pilot](beyond-neptune-plan.md#build-order-and-exit-tests) exercises the mission extension points against public archives. It has its own unscored review protocol, 100 GiB shared evidence budget, live progress view and optional editor agents. The [private release gates](deployment.md#beyond-neptune-release-gates) still apply before wider deployment.
+The default [Beyond Neptune app](beyond-neptune-plan.md#build-order-and-exit-tests) exercises the mission extension points against public archives. It has its own unscored review protocol, 100 GiB shared evidence budget, live progress view and optional editor agents. The [hosting guide](deployment.md#beyond-neptune-release-gates) covers participant downloads, storage and multi-instance operation.
 
 ### Required integration tests
 

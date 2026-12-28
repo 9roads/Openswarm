@@ -1,3 +1,4 @@
+import PublicationTypes from '../../app/git/publication_types.js'
 import { readFileSync } from 'node:fs'
 import { digest } from '#lib/protocol'
 import type { Submission, Verdict } from '#types/swarm'
@@ -34,8 +35,8 @@ export default class SkyCheck {
     const method = new ResearchProject(manifest).version
     if (
       !method ||
-      !['result', 'correction', 'verification'].includes(record.kind) ||
-      (record.kind !== 'verification' && !Array.isArray(fields))
+      !['result', 'correction', 'verification'].includes(new PublicationTypes(record.types).role) ||
+      (new PublicationTypes(record.types).role !== 'verification' && !Array.isArray(fields))
     )
       return { ...verdict, outcome: 'unscored', evidence: {} }
 

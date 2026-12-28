@@ -37,6 +37,101 @@ test.group('Hybrid search', (group) => {
     assert.sameMembers(ranked, summaries)
   })
 
+  test('type filters apply before the semantic limit with {sort} ordering')
+    .with([{ sort: 'relevance' }, { sort: 'oldest' }, { sort: 'newest' }])
+    .run(async ({ pilot: f, embeddings, assert }, { sort }) => {
+      const { token } = await f.user()
+      // Each excluded report is a closer semantic match than the eligible
+      // semantic-only report. All 64 also match the keyword.
+      await embeddings.seed(Array(64).fill('speed and velocity'))
+      const publish = async (summary: string) => {
+        const { data } = await f.grant(token, { complete: true })
+        data.files['swarm.json'] = JSON.stringify({
+          ...record,
+          summary,
+          types: ['simulation', 'algorithm'],
+        })
+        await f.publish(token, data)
+        return data.tip
+      }
+      const semantic = await publish('Both directions')
+      const keyword = await publish('speed')
+      for (let batch = 0; batch < 3; batch++) await embeddings.reconcile(f)
+      const suffix = sort === 'relevance' ? '' : '&sort=' + sort
+      const response = await f.request(api + '/search?q=speed&type=algorithm' + suffix, token)
+      response.assertStatus(200)
+      assert.deepEqual(
+        response.body().items.map((item: { oid: string }) => item.oid),
+        sort === 'oldest' ? [semantic, keyword] : [keyword, semantic]
+      )
+    })
+
+  test('filter-only browsing does not send an embedding request', async ({
+    pilot: f,
+    embeddings,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    await embeddings.seed([record.summary])
+    await embeddings.reconcile(f)
+    const before = embeddings.requests.length
+    const page = await f.request(api + '/search?type=analysis', token)
+    page.assertStatus(200)
+    assert.equal(page.body().items[0].summary, record.summary)
+    assert.equal(embeddings.requests.length, before)
+  })
+
+  test('chronological pages merge overlapping keyword and semantic matches, {$self} first')
+    .with(['oldest', 'newest'])
+    .run(async ({ pilot: f, embeddings, assert }, sort) => {
+      const { token } = await f.user()
+      const matches = ['Both speed and direction', 'speed', 'velocity'].flatMap((text) =>
+        [1, 2, 3].map((n) => text + ' ' + n)
+      )
+      // Give the batch one timestamp. The commit ID breaks ties in
+      // both directions, including at the page boundary.
+      await embeddings.seed([...matches, 'unrelated'])
+      await db
+        .from('contributions')
+        .where('mission', 'tracklets')
+        .update({ created_at: new Date(0) })
+      await embeddings.reconcile(f)
+      const url = api + '/search?q=speed&sort=' + sort
+      const first = await f.request(url, token)
+      first.assertStatus(200)
+      assert.equal(first.body().next, 8)
+      const last = await f.request(url + '&offset=' + first.body().next, token)
+      last.assertStatus(200)
+      assert.isNull(last.body().next)
+      const reports = [...first.body().items, ...last.body().items]
+      assert.deepEqual(
+        reports.map((item) => item.summary),
+        sort === 'oldest' ? matches.toReversed() : matches
+      )
+    })
+
+  test('a chronological hybrid search can page past the first nine keyword matches', async ({
+    pilot: f,
+    embeddings,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const keywords = Array.from({ length: 14 }, (_, i) => 'speed ' + i)
+    await embeddings.seed([...keywords, 'velocity'])
+    await db
+      .from('contributions')
+      .where('mission', 'tracklets')
+      .update({ created_at: new Date(0) })
+    await embeddings.reconcile(f)
+    const page = await f.request(api + '/search?q=speed&sort=newest&offset=8', token)
+    page.assertStatus(200)
+    assert.deepEqual(
+      page.body().items.map((item: { summary: string }) => item.summary),
+      [...keywords.slice(8), 'velocity']
+    )
+    assert.isNull(page.body().next)
+  })
+
   test('formats a titled publication for Gemini document retrieval', async ({
     pilot: f,
     embeddings,

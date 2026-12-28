@@ -1,16 +1,16 @@
-import type { activities, kinds, relations } from '../lib/protocol.js'
+import type { activities, researchTypes, relations } from '../lib/protocol.js'
 
 export type ResearchActivity = (typeof activities)[number]
 export interface ResearchPolicy {
   objectives: { scope: string; label: string }[]
   resources: string
   evidence: string
-  adaptive: boolean
 }
 
 export interface ExplorationDecision {
   probability: number | null
-  sample: number
+  skySearchProbability?: number
+  sample?: number
   draw: number | null
   reason?: string
 }
@@ -39,6 +39,7 @@ export type AgentConnection = { profile: string; agent: string }
 export type AgentList = { owner: string; device: string; agents: AgentConnection[] }
 
 export interface MissionInfo {
+  cliRelease?: string
   guest: { workspace: boolean; exec: boolean; run: boolean }
   storage?: { origin: string; bucket: string }
   screening?: boolean
@@ -72,6 +73,6 @@ export interface ResearchRecord {
   tags?: string[]
   score?: number
   metadata?: Record<string, unknown>
-  kind: (typeof kinds)[number]
+  types: (typeof researchTypes)[number][]
   links: { target: string; relation: (typeof relations)[number]; why: string }[]
 }

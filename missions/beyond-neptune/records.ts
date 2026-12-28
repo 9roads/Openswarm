@@ -34,35 +34,38 @@ const ids = vine.array(id.clone()).minLength(1).maxLength(8).distinct()
 export const inputsValidator = vine.create({
   inputs: vine
     .array(
-      vine.object({
-        id: id.clone(),
-        source: text.clone(),
-        release: text.clone(),
-        product: text.clone(),
-        exposure: id.clone().optional(),
-        constituents: vine.array(id.clone()).minLength(1).maxLength(64).distinct().optional(),
-        reduction: id.clone().optional(),
-        detector: id.clone().optional(),
-        selection: text.clone(),
-        planes: ids.clone(),
-        transform: text.clone(),
-        tool: text.clone(),
-        bytes: total.clone(),
-        sha256: hash.clone(),
-        providerChecksum: text.clone().optional(),
-        attribution: text.clone(),
-        terms: text.clone(),
-        share: vine
-          .object({
-            path: vine
-              .string()
-              .maxLength(240)
-              .regex(/^data\/[A-Za-z0-9._/-]+$/),
-            sha256: hash.clone(),
-            permission: text.clone(),
-          })
-          .optional(),
-      })
+      vine
+        .object({
+          id: id.clone(),
+          source: text.clone(),
+          release: text.clone(),
+          product: text.clone(),
+          exposure: id.clone().optional(),
+          constituents: vine.array(id.clone()).minLength(1).maxLength(64).distinct().optional(),
+          reduction: id.clone().optional(),
+          detector: id.clone().optional(),
+          selection: text.clone(),
+          planes: ids.clone(),
+          transform: text.clone(),
+          tool: text.clone(),
+          providerChecksum: text.clone().optional(),
+          attribution: text.clone(),
+          terms: text.clone(),
+        })
+        .merge(
+          vine.group([
+            vine.group.if((row) => row.share !== undefined, {
+              share: vine.object({
+                path: vine
+                  .string()
+                  .maxLength(240)
+                  .regex(/^data\/[A-Za-z0-9._/-]+$/),
+                permission: text.clone(),
+              }),
+            }),
+            vine.group.else({ bytes: total.clone(), sha256: hash.clone() }),
+          ])
+        )
     )
     .minLength(1)
     .maxLength(8)

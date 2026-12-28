@@ -146,7 +146,7 @@ test.group('Pilot restore command', (group) => {
     const unscored = await f.grant(token, { slug: 'mosaic', complete: true })
     unscored.data.files['swarm.json'] = JSON.stringify({
       ...JSON.parse(unscored.data.files['swarm.json']),
-      kind: 'hypothesis',
+      types: ['hypothesis'],
       metadata: { difference: 'Use alternative inputs', test: 'Compare checker output' },
       links: [{ target: passing.data.tip, relation: 'builds_on', why: 'Use the earlier dataset' }],
     })

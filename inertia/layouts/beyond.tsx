@@ -4,7 +4,7 @@ import JoinSwarm from '~/components/beyond_neptune/join_swarm'
 import { Planet, Rings } from '~/components/beyond_neptune/logo'
 import Navigation from '~/components/beyond_neptune/navigation'
 import icon from '~/components/beyond_neptune/favicon.svg'
-import useProgress from '~/hooks/use_progress'
+import useProgress from '~/components/beyond_neptune/use_progress'
 import { Head, usePage } from '@inertiajs/react'
 import { Link } from '@adonisjs/inertia/react'
 import type { InertiaProps } from '~/types'
@@ -31,39 +31,54 @@ function title(page: BeyondPage['page']) {
   }
 }
 
-export default function BeyondLayout({ children, data }: InertiaProps<{ data: BeyondPage }>) {
-  const { researchEnabled, beyondDemo } = usePage().props
-  const { page } = data
+function SyncStatus({ page, beyondDemo }: { page: BeyondPage['page']; beyondDemo?: boolean }) {
   const live = useProgress(page.sync, beyondDemo)
-  const home = page.view === 'progress'
+  return (
+    <span role="status" className="bn-live" data-connected={live.startsWith('Live')}>
+      {live}
+    </span>
+  )
+}
+
+export default function BeyondLayout({ children, data }: InertiaProps<{ data?: BeyondPage }>) {
+  const { beyondDemo } = usePage().props
+  const page = data?.page
+  const attribution = (
+    <>
+      Powered by{' '}
+      <b>
+        <Rings /> OpenSwarm
+      </b>
+    </>
+  )
   return (
     <div className="bn">
-      <Head title={home ? title(page) : title(page) + ' · Beyond Neptune'}>
+      <Head
+        title={
+          page && page.view !== 'progress' ? title(page) + ' · Beyond Neptune' : 'Beyond Neptune'
+        }
+      >
         <link rel="icon" type="image/svg+xml" href={icon} />
       </Head>
       {beyondDemo && <aside className="bn-demo">Demo · 10,000 fictional reports</aside>}
       <header>
-        <Link route="beyond-neptune" className="bn-home">
+        <Link route="home" className="bn-home">
           <Planet />
           Beyond Neptune
         </Link>
-        <Navigation page={page} />
-        {!home && <JoinSwarm />}
+        {page && <Navigation page={page} />}
+        {page && page.view !== 'progress' && <JoinSwarm />}
       </header>
-      <main data-view={page.view}>{children}</main>
+      <main data-view={page?.view ?? 'offline'}>{children}</main>
       <footer>
-        <Link route="home" className="bn-powered">
-          Powered by{' '}
-          <b>
-            <Rings /> OpenSwarm
-          </b>
-        </Link>
-        <p>
-          <span role="status" className="bn-live" data-connected={live.startsWith('Live')}>
-            {live}
-          </span>
-          {!beyondDemo && researchEnabled && <Link route="neptune">Neptune Benchmark</Link>}
-        </p>
+        {beyondDemo ? (
+          <span className="bn-powered">{attribution}</span>
+        ) : (
+          <Link route="directory" className="bn-powered">
+            {attribution}
+          </Link>
+        )}
+        {page && <SyncStatus page={page} beyondDemo={beyondDemo} />}
       </footer>
     </div>
   )

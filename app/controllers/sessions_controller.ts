@@ -23,13 +23,13 @@ export default class SessionsController {
     await auth.use('web').login(user)
     session.flash('success', 'Signed in.')
     if (challenge) return response.redirect().toRoute('authorize', { challenge })
-    return response.redirect().toRoute('home')
+    return response.redirect().toRoute('directory')
   }
 
   async destroy({ auth, response, inertia, session }: HttpContext) {
     await auth.use('web').logout()
     inertia.clearHistory()
     session.flash('success', 'Signed out.')
-    return response.redirect().toRoute('home')
+    return response.redirect().toRoute('directory')
   }
 }

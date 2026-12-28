@@ -1,28 +1,47 @@
 #!/usr/bin/env node
 // Host-side protocol and bookkeeping. Worktrees, codecs and execution stay in the VM.
 import { spawnSync } from 'node:child_process'
-import { realpathSync } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { State, hash, stateHome, uuid } from '../../build/cli/workspace.js'
 import { digest, secretPattern } from '../../build/lib/protocol.js'
 import { oid, publication } from './record.mjs'
 import { journal } from './trace.mjs'
 
-const cli = resolve(import.meta.dirname, '../../build/cli/openswarm.js')
+const hash = /^[a-f0-9]{64}$/
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 const {
   PACK_RUN_ID: run,
   LAB_READER: reader,
   PATH,
   HOME,
   SWARM_API,
+  SWARM_AGENT,
   SWARM_TOKEN,
   DBUS_SESSION_BUS_ADDRESS,
 } = process.env
-const client = { PATH, HOME, SWARM_API, SWARM_TOKEN, DBUS_SESSION_BUS_ADDRESS }
+const client = { PATH, HOME, SWARM_API, SWARM_AGENT, SWARM_TOKEN, DBUS_SESSION_BUS_ADDRESS }
+const cli = join(HOME, '.local/bin/openswarm')
+
+function journalDirectory(id) {
+  let path = join(realpathSync(HOME), '.local/state/openswarm')
+  for (const part of ['', 'pack', id]) {
+    path = join(path, part)
+    if (!lstatSync(path, { throwIfNoEntry: false })) mkdirSync(path, { mode: 0o700 })
+    const stat = lstatSync(path)
+    if (
+      !stat.isDirectory() ||
+      stat.uid !== process.getuid() ||
+      (stat.mode & 0o077) !== 0 ||
+      realpathSync(path) !== path
+    )
+      throw new Error('Expected a private OpenSwarm state directory')
+  }
+  return path
+}
 
 function invoke(args, input) {
-  const result = spawnSync(process.execPath, [cli, ...args], {
+  const result = spawnSync(cli, args, {
     input,
     env: client,
     encoding: 'utf8',
@@ -103,7 +122,7 @@ function main(argv) {
   )
   if (!workspace?.joined || !hash.test(workspace.id))
     throw new Error('Run openswarm join pack first')
-  const trace = journal(State.privateDirectory(join(stateHome, 'pack', workspace.id)), run, reader)
+  const trace = journal(journalDirectory(workspace.id), run, reader)
   const mission = ['--mission', 'pack']
   const selected = () => {
     if (!attempt) throw new Error('Specify --attempt ID before the lab command')
@@ -137,6 +156,10 @@ function main(argv) {
   switch (command) {
     case 'decide':
     case 'search':
+    case 'gaps':
+    case 'graph':
+    case 'branch':
+    case 'compare':
     case 'active':
     case 'inspect':
     case 'progress':
@@ -190,7 +213,7 @@ function main(argv) {
     }) + '\n'
   )
   const { record, complete, verify, source } = draft
-  if (base && record?.kind === 'hypothesis' && !record.links.length) {
+  if (base && record?.types.includes('hypothesis') && !record.links.length) {
     throw new Error('Cite the closest contribution with --uses OID --why explanation')
   }
   let trial
@@ -198,13 +221,15 @@ function main(argv) {
     const bytes = sourceBytes(swarm('read', scratch(source)))
     const rerun =
       verify ??
-      (record?.kind === 'dispute'
+      (record?.types.includes('dispute')
         ? record.links.find((l) => l.relation === 'refutes').target
         : undefined)
     const target = rerun ? swarm('inspect', rerun) : null
     if (target) {
       if (
-        !['result', 'correction'].includes(target.kind) ||
+        target.types.some((t) =>
+          ['hypothesis', 'dispute', 'verification', 'failure'].includes(t)
+        ) ||
         target.evidence?.source !== digest(bytes)
       ) {
         throw new Error('Review the exact published source before verification')
@@ -235,7 +260,7 @@ function main(argv) {
         'Reproduction differs. Use lab dispute with --source to attach the new measurement'
       )
     }
-    if (!exact && !['dispute', 'failure'].includes(record.kind)) {
+    if (!exact && !record.types.some((t) => ['dispute', 'failure'].includes(t))) {
       throw new Error('Round trip failed. Report it with lab failure or lab dispute')
     }
     swarm('heartbeat')
@@ -263,7 +288,7 @@ function main(argv) {
   write('trial.json', trial?.input ?? {}, expected[1])
   write('swarm.json', record, expected[0])
   git('add', '--', ...records)
-  git('commit', '-qm', 'Pack ' + record.kind)
+  git('commit', '-qm', 'Pack ' + record.types.join(', '))
   trace('commit', {
     id: state.id,
     base: state.base,

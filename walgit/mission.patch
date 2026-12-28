@@ -1,12 +1,88 @@
+diff --git a/crates/walgit-wal/src/checkpoint.rs b/crates/walgit-wal/src/checkpoint.rs
+--- a/crates/walgit-wal/src/checkpoint.rs
++++ b/crates/walgit-wal/src/checkpoint.rs
+@@ -225,4 +225,13 @@
+         updated.min_seq = seq + 1;
+-        // Trim log_segments: keep only those with last_seq > seq
+-        updated.log_segments.retain(|s| s.last_seq > seq);
++        // Swarm's bridge reads committed events asynchronously. Keep one
++        // bounded overlap for delivery, without changing the replay floor
++        // or the checkpoint snapshot seen by serving readers.
++        let trim = if std::env::var_os("SWARM_REPOS").is_some()
++            || std::env::var_os("SWARM_RETAIN_EVENTS").is_some()
++        {
++            seq.saturating_sub(256)
++        } else {
++            seq
++        };
++        updated.log_segments.retain(|s| s.last_seq > trim);
+         updated.updated_at = Some(time::now());
+diff --git a/crates/walgit-wal/src/log_reader.rs b/crates/walgit-wal/src/log_reader.rs
+--- a/crates/walgit-wal/src/log_reader.rs
++++ b/crates/walgit-wal/src/log_reader.rs
+@@ -146,3 +146,5 @@
+             // (the cut predates what is replayable). Callers treat seq 0 as
+-            // "nothing at that time".
++            // "nothing at that time". Retained event segments alone
++            // cannot reconstruct the refs folded into earlier checkpoints.
++            return Ok((snap, 0));
+         }
 diff --git a/crates/walgit-server/src/bridge.rs b/crates/walgit-server/src/bridge.rs
-index 349ff18..ccb6755 100644
 --- a/crates/walgit-server/src/bridge.rs
 +++ b/crates/walgit-server/src/bridge.rs
-@@ -144,5 +144,11 @@ impl Bridge {
-             // A failing sink returns here: cursor untouched, retried on the
+@@ -63,2 +63,17 @@
+
++// The checkpoint remains the replay floor. Only the event reader may
++// consume the retained prefix. Never infer an overlap on an old store.
++fn event_floor(folded: u64, first: Option<u64>) -> u64 {
++    first.map_or(folded, |seq| folded.min(seq.saturating_sub(1)))
++}
++
++#[test]
++fn swarm_bridge_retains_only_available_history() {
++    assert_eq!(event_floor(256, Some(1)), 0);
++    assert_eq!(event_floor(512, Some(257)), 256);
++    assert_eq!(event_floor(512, Some(513)), 512);
++    assert_eq!(event_floor(512, None), 512);
++    assert_eq!(event_floor(0, Some(1)), 0);
++}
++
+ impl Bridge {
+@@ -106,6 +121,9 @@
+         let head = manifest.head_seq;
+-        // Entries below `min_seq` are folded into a checkpoint and no longer
+-        // in the manifest's log window; `min_seq - 1` is the newest seq we
+-        // can treat as "already published" when starting cold.
+-        let readable_from = manifest.min_seq.saturating_sub(1);
++        let swarm = std::env::var_os("SWARM_REPOS").is_some();
++        let folded = manifest.min_seq.saturating_sub(1);
++        let readable_from = if swarm {
++            event_floor(folded, manifest.log_segments.first().map(|s| s.first_seq))
++        } else {
++            folded
++        };
+         let store = handle.store();
+@@ -119,3 +137,3 @@
+         };
+-        let mut from = cursor.unwrap_or(readable_from);
++        let mut from = cursor.unwrap_or(if swarm { 0 } else { readable_from });
+         let mut gap = None;
+@@ -141,2 +159,11 @@
+             let entries = handle.read_log(from + 1, Some(head)).await?;
++            // read_log refreshes the manifest. A concurrent checkpoint
++            // may have removed the prefix since the first read. Leave
++            // the cursor untouched so the next notification reports it.
++            if swarm {
++                anyhow::ensure!(
++                    entries.iter().map(|entry| entry.seq).eq(from + 1..=head),
++                    "incomplete event log, retry from durable cursor"
++                );
++            }
+             let mut batch = Vec::new();
+@@ -145,3 +172,9 @@
              // next wake-up.
 -            self.publish(&batch).await?;
-+            if std::env::var_os("SWARM_REPOS").is_some() {
++            if swarm {
 +                for page in batch.chunks(256) {
 +                    self.publish(page).await?;
 +                }
@@ -14,7 +90,6 @@ index 349ff18..ccb6755 100644
 +                self.publish(&batch).await?;
 +            }
              report.emitted = batch.len();
-         }
 diff --git a/crates/walgit-server/src/events.rs b/crates/walgit-server/src/events.rs
 index 4d4d77b..d8dd8f5 100644
 --- a/crates/walgit-server/src/events.rs

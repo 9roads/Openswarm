@@ -3,7 +3,16 @@ import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -15,8 +24,11 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex')
 const skill = (home, folder) => join(home, folder, 'skills/openswarm/SKILL.md')
 const allocatedKiB = (path) =>
   Number(execFileSync('du', ['-sk', path], { encoding: 'utf8' }).split(/\s/)[0])
+const platform =
+  process.platform + '-' + process.arch + (process.platform === 'linux' ? '-gnu' : '')
+const executable = 'openswarm-' + platform + '.bin'
 const install = (env, agent, url) =>
-  execFileSync(process.execPath, ['install.mjs', '--release', url, '--agent', agent], {
+  execFileSync(join(env.HOME, executable), ['install', '--release', url, '--agent', agent], {
     env,
     cwd: env.HOME,
     timeout: 900000,
@@ -26,7 +38,7 @@ const install = (env, agent, url) =>
 export async function installParticipant(page, env) {
   const home = env.HOME
   await page.context().grantPermissions(['clipboard-write', 'clipboard-read'])
-  await page.goto(env.SWARM_API + '/m/beyond-neptune')
+  await page.goto(env.SWARM_API + '/')
   await page.getByRole('button', { name: 'Join the swarm', exact: true }).click()
   await page.getByRole('button', { name: 'Copy prompt', exact: true }).click()
   await page.getByText('Copied', { exact: true }).waitFor()
@@ -43,24 +55,24 @@ export async function installParticipant(page, env) {
     assert.ok(response.ok)
     const bytes = Buffer.from(await response.arrayBuffer())
     assert.equal(sha256(bytes), expected)
-    writeFileSync(join(home, name), bytes, { flag: 'wx' })
+    writeFileSync(join(home, name), bytes, { flag: 'wx', mode: name === executable ? 0o700 : 0o600 })
     return bytes
   }
   const instructions = (await download('join.txt', release)).toString()
-  assert.ok(instructions.includes('/m/beyond-neptune'))
+  assert.ok(prompt.includes('mission slug beyond-neptune'))
+  assert.ok(instructions.includes('mission slug supplied by the participant'))
   assert.ok(instructions.includes('openswarm decide --json'))
-  for (const name of ['SKILL.md', 'manifest.json', 'install.mjs']) {
+  for (const name of ['SKILL.md', 'manifest.json', 'LICENSES.txt']) {
     const lines = instructions.split('\n').filter((line) => line.endsWith('  ' + name))
     assert.equal(lines.length, 1)
     await download(name, lines[0].split(' ')[0])
   }
   const verified = readFileSync(join(home, 'SKILL.md'))
   const manifest = JSON.parse(readFileSync(join(home, 'manifest.json')))
-  assert.equal(manifest.version, 1)
-  const platform =
-    process.platform + '-' + process.arch + (process.platform === 'linux' ? '-gnu' : '')
+  assert.equal(manifest.version, 2)
   const { file, sha256: expected } = manifest.platforms[platform]
-  assert.equal(file, 'openswarm-' + platform + '.json.gz')
+  assert.equal(file, executable)
+  assert.ok(instructions.includes(expected + '  ' + file))
   await download(file, expected)
 
   const conflict = join(home, '.agents/skills/openswarm')
@@ -434,7 +446,20 @@ export async function checkVm({ binary, env, other, url, sql }) {
     assert.match(otherResult.stderr, /wrong_agent|another device|lease changed/)
   }
   replace(header + 'import time\nprint("ready", flush=True)\ntime.sleep(60)\n')
-  assert.equal(raw('--timeout', '2', 'run', entry).status, 124)
+  // The program never drains stdin. Even a full pipe must respect the timeout.
+  const pending = join(home, 'unread-input')
+  writeFileSync(pending, Buffer.alloc(2 << 20))
+  const unread = openSync(pending, 'r')
+  try {
+    const result = command([...target, '--timeout', '2', 'run', entry], {
+      stdio: [unread, 'pipe', 'pipe'],
+      timeout: 20000,
+    })
+    assert.equal(result.status, 124, result.stderr)
+  } finally {
+    closeSync(unread)
+    rmSync(pending)
+  }
   for (const signal of ['SIGINT', 'SIGKILL']) {
     const child = spawn(binary, [...target, 'run', entry], {
       cwd: home,

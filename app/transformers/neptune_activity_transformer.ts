@@ -1,5 +1,5 @@
 import { BaseTransformer } from '@adonisjs/core/transformers'
-import type { LiveActivity } from '#types/neptune'
+import type { LiveActivity } from '#types/discovery'
 
 const phases = {
   explore: 'Exploring',

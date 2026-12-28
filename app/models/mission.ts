@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import EditorialService from '#services/editorial_service'
-import type { LiveActivity } from '#types/neptune'
+import type { LiveActivity } from '#types/discovery'
 import transmit from '@adonisjs/transmit/services/main'
-import { progressChannels } from '../values/progress_channels.js'
+import { progressChannels } from '#start/mission_features'
 import logger from '@adonisjs/core/services/logger'
 import app from '@adonisjs/core/services/app'
 import db from '@adonisjs/lucid/services/db'
@@ -111,6 +112,15 @@ export default class Mission extends MissionSchema {
     }
   }
 
+  async setExplorationPercent(percent: number) {
+    const updated = await Mission.query()
+      .where({ slug: this.slug, enabled: true })
+      .returning('slug')
+      .update({ explorationPercent: percent })
+    if (!updated.length) throw new SwarmException('unknown_mission', 404)
+    this.explorationPercent = percent
+  }
+
   async disable(trx: Trx) {
     await trx.from('missions').where('slug', this.slug).update({ enabled: false })
   }
@@ -126,12 +136,15 @@ export default class Mission extends MissionSchema {
       .update({ dirty: false })
   }
 
-  async startAudit() {
-    await db
-      .from('missions')
-      .where('slug', this.slug)
-      .whereNull('audit_from')
-      .update({ audit_from: 1 })
+  async startAudit(restart = false) {
+    const query = db.from('missions').where('slug', this.slug)
+    if (!restart) query.whereNull('audit_from')
+    await query.update({
+      audit_id: randomUUID(),
+      audit_from: 1,
+      audit_after: null,
+      audit_seen: null,
+    })
     return Mission.resolve({ slug: this.slug })
   }
 
@@ -140,11 +153,14 @@ export default class Mission extends MissionSchema {
       .from('missions')
       .where({
         slug: this.slug,
+        // A newer gap may have restarted at the exact same first page.
+        audit_id: this.auditId,
         audit_after: this.auditAfter,
         audit_seen: this.auditSeen,
         audit_from: this.auditFrom,
       })
       .update({
+        audit_id: cursor ? this.auditId : null,
         audit_after: cursor?.after ?? null,
         audit_seen: cursor?.seen ?? null,
         audit_from: cursor?.from ?? null,
@@ -229,9 +245,7 @@ export default class Mission extends MissionSchema {
   }
 
   get progressChannel() {
-    return Object.hasOwn(progressChannels, this.slug)
-      ? progressChannels[this.slug as keyof typeof progressChannels]
-      : undefined
+    return progressChannels.get(this.slug)
   }
 
   notifyProgress(trx: Trx) {

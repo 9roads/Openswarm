@@ -175,13 +175,13 @@ export default function NeptuneOverview({
             </Link>
           </div>
           <ol>
-            {data.recent.map(({ oid, summary, owner, kind, date, published }) => (
+            {data.recent.map(({ oid, summary, owner, label, date, published }) => (
               <li key={oid}>
                 <Link route="neptune" qs={{ oid }}>
                   <div>
                     <div className="np-byline">
                       <span>
-                        {kind} · {owner}
+                        {label} · {owner}
                       </span>
                       <time dateTime={date}>{published}</time>
                     </div>

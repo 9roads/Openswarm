@@ -28,6 +28,7 @@ export default class Embeddings {
       oid: i.toString(16).padStart(40, '0'),
       summary,
       kind: 'result',
+      types: ['analysis'],
       scope: mission === 'tracklets' ? 'toy-01' : 'diamond',
     }))
     await db.table('contributions').multiInsert(rows)

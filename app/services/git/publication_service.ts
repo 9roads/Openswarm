@@ -274,7 +274,7 @@ export default class PublicationService {
           {
             type: 'published',
             entity: p.oid,
-            data: { kind: record.kind, outcome: verdict.outcome },
+            data: { types: record.types, outcome: verdict.outcome },
           },
         ])
       } else {

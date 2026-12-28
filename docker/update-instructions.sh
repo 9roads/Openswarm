@@ -21,6 +21,8 @@ cd "$work"
 perl /check-instructions.pl > README.md
 # The public mission listener continues enforcing create-only contributor tickets.
 unset SWARM_REPOS
+# Keep the event overlap even when this private writer checkpoints.
+export SWARM_RETAIN_EVENTS=1
 export WALGIT__CACHE__DIR="$work/cache"
 WALGIT_LOCAL_TOKEN=$(cat /proc/sys/kernel/random/uuid)
 export WALGIT_LOCAL_TOKEN

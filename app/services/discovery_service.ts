@@ -20,10 +20,6 @@ export default class DiscoveryService {
     private searchIndex: SearchService
   ) {}
 
-  search(m: Mission, q: string, offset = 0) {
-    return this.searchIndex.search(m, q, offset)
-  }
-
   async explore(
     m: Mission,
     offset = 0,
@@ -140,7 +136,7 @@ export default class DiscoveryService {
     { oid, q, offset = 0, links = 0, backlinks = 0, files = 0 }: PageInput,
     reader = 'public'
   ) {
-    const matches = q ? await this.search(m, q, offset) : undefined
+    const matches = q ? await this.searchIndex.search(m, { q, offset }) : undefined
     const board = await this.research.page(m, offset, reader, matches)
     const item = oid ? board.items.find((entry) => entry.oid === oid) : board.items[0]
     const target = oid ?? item?.oid

@@ -1,4 +1,3 @@
-import editor from '#config/editor'
 import SnapshotService from '#services/git/snapshot_service'
 import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
@@ -8,7 +7,7 @@ import { digest, sourceIds } from '#lib/protocol'
 import ResearchTree, { researchLimits } from '#lib/research_tree'
 import SwarmException from '#exceptions/swarm_exception'
 import type Mission from '#models/mission'
-import type { Actor, Attempt, Publication, Trx } from '#types/swarm'
+import type { Actor, Publication, Trx } from '#types/swarm'
 import type { ResearchFile } from '#types/protocol'
 import type { Transfer, ReservedObject } from '#types/lfs'
 import type { LfsBatch, TransferInput } from '#validators/lfs'
@@ -25,58 +24,6 @@ export default class LfsTransferService {
     private artifacts: ArtifactVerificationService,
     private access: LfsAccessService
   ) {}
-
-  async #active(
-    trx: Trx,
-    m: Mission,
-    actor: Actor,
-    input: Pick<Transfer, 'attempt' | 'generation' | 'base' | 'pending_base'>,
-    sources: string[] = []
-  ) {
-    const attempt: Attempt = await trx
-      .from('attempts')
-      .where({
-        mission: m.slug,
-        id: input.attempt,
-        owner: actor.owner,
-        agent: actor.agent,
-        generation: input.generation,
-      })
-      .forUpdate()
-      .first()
-    if (!attempt || !(await this.coordination.current(trx, m.slug, attempt)))
-      throw new SwarmException('lease_lost')
-    const base = input.pending_base ?? input.base
-    const ancestors = new Map<string, string>()
-    if (attempt.tip === base) return { anchor: base, ancestors }
-    if (base === null || !editor.screening.has(m.slug)) throw new SwarmException('lease_lost')
-    const active = trx
-      .from('screenings as s')
-      .where({
-        's.mission': m.slug,
-        's.owner': actor.owner,
-        's.agent': actor.agent,
-        's.attempt': attempt.id,
-        's.generation': input.generation,
-      })
-      .whereIn('s.state', ['pending', 'approved'])
-      .whereRaw('s.expires_at>clock_timestamp()')
-      .select('s.id', 's.oid', 's.parent')
-    const parent = active.clone().where({ 's.oid': base, 's.action': 'publish' })
-    // Only a reservation citing more than its base needs the private chain.
-    // UNION stops cycles. Each step stays within the agent's 20 active submissions.
-    const rows =
-      sources.length > 1
-        ? await trx
-            .from('chain')
-            .withRecursive('chain', parent.union(active.join('chain', 's.id', 'chain.parent')))
-            .whereIn('oid', sources)
-            .select('id', 'oid')
-        : await parent.limit(1)
-    for (const row of rows) ancestors.set(row.oid, row.id)
-    if (!ancestors.has(base)) throw new SwarmException('lease_lost')
-    return { anchor: attempt.tip, ancestors }
-  }
 
   // Keep the write gate separate from manifest validation. Restores and
   // exact receipt lookups must still work while uploads are paused.
@@ -123,7 +70,13 @@ export default class LfsTransferService {
         return existing.id
       }
       await this.#allow(m, tree)
-      const { anchor, ancestors } = await this.#active(trx, m, actor, input, sources)
+      const { anchor, ancestors } = await this.coordination.publicationBase(
+        trx,
+        m,
+        actor,
+        input,
+        sources
+      )
       // A child may cite any earlier private step of its own linear chain.
       // All references must be public and eligible at actual Git admission.
       const published = sources.filter((oid) => !ancestors.has(oid))
@@ -295,7 +248,7 @@ export default class LfsTransferService {
     return db.transaction(async (trx) => {
       await m.lock(trx, actor)
       const t = await this.#find(m, actor, id, trx)
-      await this.#active(trx, m, actor, t)
+      await this.coordination.publicationBase(trx, m, actor, t)
       if (t.completed_at) throw new SwarmException('transfer_closed', 409)
       const rows = await this.#objects(t, trx)
       const pending = rows.filter(
@@ -328,7 +281,7 @@ export default class LfsTransferService {
     const check = async (trx: Trx) => {
       await m.lock(trx, actor)
       const active = await this.#find(m, actor, id, trx)
-      await this.#active(trx, m, actor, active)
+      await this.coordination.publicationBase(trx, m, actor, active)
     }
     const objects = await db.transaction(async (trx) => {
       await check(trx)

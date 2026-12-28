@@ -60,7 +60,7 @@ function Report({ data }: { data: EvidencePage }) {
   return (
     <>
       <p className="bn-meta">
-        {e.date} · {e.handle} · {e.finding?.label ?? e.kind} · {e.scope}
+        {e.date} · {e.handle} · {e.finding?.label ?? e.typeLabel} · {e.scope}
       </p>
       <h1 className="bn-title">{e.subject ?? e.summary}</h1>
       {e.subject && <p className="bn-lead">{e.summary}</p>}

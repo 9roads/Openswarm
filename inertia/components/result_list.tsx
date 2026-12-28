@@ -1,10 +1,9 @@
 import { Form, Link } from '@adonisjs/inertia/react'
 import useChanges from '~/hooks/use_changes'
-import type { Data } from '@generated/data'
+import type { BoardProps } from '~/types'
 
-export default function ResultList({ data, view }: { data: Data.Mission; view?: string }) {
+export default function ResultList({ data, route, view }: BoardProps & { view?: string }) {
   useChanges(data.slug, data.cursor)
-  const route = data.slug
   return (
     <aside className="panel min-w-0 overflow-hidden">
       <div className="p-5">
@@ -84,7 +83,7 @@ export default function ResultList({ data, view }: { data: Data.Mission; view?: 
                 ? 'disputed'
                 : item.needsReview
                   ? 'under review'
-                  : (item.outcome ?? item.kind)}
+                  : (item.outcome ?? item.typeLabel)}
             </span>
           </div>
           {item.reason && <p className="mt-2 text-xs font-medium text-teal-300">{item.reason}</p>}
@@ -95,7 +94,7 @@ export default function ResultList({ data, view }: { data: Data.Mission; view?: 
             </span>
           )}
           <p className="text-xs text-slate-400">
-            {item.owner ?? 'OpenSwarm'} · {item.kind} · {item.scope}
+            {item.owner ?? 'OpenSwarm'} · {item.typeLabel} · {item.scope}
           </p>
         </Link>
       ))}

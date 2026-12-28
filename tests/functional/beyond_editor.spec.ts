@@ -1,4 +1,5 @@
 import { editorExamples } from '#missions/beyond-neptune/editor_examples'
+import { editorPrompt } from '#missions/beyond-neptune/editor_prompt'
 import { Secret } from '@adonisjs/core/helpers'
 import { test } from '@japa/runner'
 import db from '@adonisjs/lucid/services/db'
@@ -6,7 +7,11 @@ import config from '#config/editor'
 import BeyondPilot, { api, mission, sample, survey } from '#tests/helpers/beyond'
 import TestEditor, {
   edition,
+  fieldStory,
   headline,
+  journalSources,
+  readingFor,
+  subtitle,
   skip,
   invitation,
   screeningInvitation,
@@ -161,7 +166,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     assert.isAbove(Date.parse(expiresAt), Date.now() + 14 * 60000)
     assert.notProperty(input, 'facts')
     assert.isAtMost(Date.parse(input.from), Date.parse(input.until))
-    assert.equal(schema.properties.headline.type[0], 'string')
+    assert.equal(schema.properties.title.type[0], 'string')
     const visible = await f.request(queue, other)
     assert.notInclude(JSON.stringify(visible.body()), id)
     const claimed = await f.request(queue, owner)
@@ -178,10 +183,140 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     assert.notEqual(next.body().id, id)
     const stale = await f.request(path + '/submissions', owner, edition())
     stale.assertStatus(409)
-    const done = await f.request(reservations + '/' + next.body().id + '/submissions', other, skip)
+    const done = await f.request(reservations + '/' + next.body().id + '/submissions', other, {
+      ...skip,
+      reading: readingFor(next.body().id),
+    })
     done.assertBodyContains({ outcome: 'skipped' })
     const archive = await f.page('/updates')
     assert.isEmpty(archive.editions)
+  })
+
+  test('each journal starts with the essay and includes the mission’s cover brief and limits', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    await f.submit(token)
+    const journal = await f.request(reservations, await editor.join(), { task: 'journal' })
+    journal.assertStatus(201)
+    const { instructions, schema } = journal.body()
+    assert.match(instructions, /^Before writing each mission update, read Paul Graham/)
+    assert.include(instructions, 'https://paulgraham.com/useful.html')
+    assert.include(instructions, 'openswarm editor reading --mission beyond-neptune --reservation')
+    assert.include(instructions, '--reading <receipt>')
+    assert.include(instructions, '600 characters')
+    assert.equal(schema.properties.title.maxLength, 56)
+    assert.equal(schema.properties.subtitle.maxLength, 160)
+    assert.equal(schema.properties.items.items.properties.description.maxLength, 600)
+    assert.equal(schema.properties.highlights.items.properties.description.maxLength, 160)
+    assert.include(instructions, 'no astronomy background')
+    assert.include(instructions, 'optional orbital bands')
+  })
+
+  test('a {kind} essay receipt cannot register journal sources')
+    .with(['missing', 'previous', 'incorrect', 'malformed'].map((kind) => ({ kind })))
+    .run(async ({ beyond: f, editor, client }, { kind }) => {
+      const { token } = await f.user()
+      const oids = [await f.submit(token)]
+      const old = await editor.reserve()
+      const released = await client.delete(old.path).bearerToken(old.token)
+      released.assertStatus(204)
+      const current = await editor.reserve()
+      const readings: Record<string, string | undefined> = {
+        missing: undefined,
+        previous: readingFor(old.id),
+        incorrect: 'a'.repeat(64),
+        malformed: 'invalid',
+      }
+      const rejected = await f.request(current.path + '/sources', current.token, {
+        oids,
+        reading: readings[kind],
+      })
+      rejected.assertStatus(422)
+      if (kind === 'malformed')
+        rejected.assertBodyContains({ errors: [{ field: 'reading', rule: 'regex' }] })
+      else rejected.assertBodyContains({ error: 'journal_reading_required' })
+      const draft = await f.request(current.path + '/submissions', current.token, edition())
+      draft.assertBodyContains({ error: 'missing_research_sources' })
+    })
+
+  test('a {kind} receipt on a journal skip leaves pending research available')
+    .with([{ kind: 'missing' }, { kind: 'incorrect' }, { kind: 'previous' }])
+    .run(async ({ beyond: f, editor, client }, { kind }) => {
+      const { token } = await f.user()
+      await f.submit(token)
+      const old = await editor.reserve()
+      const release = await client.delete(old.path).bearerToken(old.token)
+      release.assertStatus(204)
+      const current = await editor.reserve()
+      const readings: Record<string, string | undefined> = {
+        missing: undefined,
+        incorrect: 'a'.repeat(64),
+        previous: readingFor(old.id),
+      }
+      const rejected = await f.request(current.path + '/submissions', current.token, {
+        ...skip,
+        reading: readings[kind],
+      })
+      rejected.assertStatus(422)
+      rejected.assertBodyContains({ error: 'journal_reading_required' })
+      const released = await client.delete(current.path).bearerToken(current.token)
+      released.assertStatus(204)
+      const result = await editor.run()
+      result.assertBodyContains({ outcome: 'published' })
+    })
+
+  test('a reading receipt stays private when the editor publishes', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const oids = [await f.submit(token)]
+    const current = await editor.reserve()
+    const accepted = await f.request(
+      current.path + '/sources',
+      current.token,
+      journalSources(current.id, oids)
+    )
+    accepted.assertStatus(200)
+    const published = await f.request(current.path + '/submissions', current.token, edition())
+    published.assertBodyContains({ outcome: 'published' })
+    const page = await f.page()
+    assert.equal(page.update.id, current.id)
+    assert.notInclude(JSON.stringify(page), readingFor(current.id))
+  })
+
+  test('a journal lease with an obsolete brief can only be released', async ({
+    beyond: f,
+    editor,
+    client,
+    cleanup,
+  }) => {
+    const { token } = await f.user()
+    const oids = [await f.submit(token)]
+    const job = await editor.reserve()
+    const sources = journalSources(job.id, oids)
+    const selected = await f.request(job.path + '/sources', job.token, sources)
+    selected.assertStatus(200)
+    const previous = editorPrompt.version.journal
+    cleanup(() => {
+      editorPrompt.version.journal = previous
+    })
+    editorPrompt.version.journal++
+    const research = await f.request(job.path + '/research?view=changes', job.token)
+    research.assertStatus(409)
+    research.assertBodyContains({ error: 'reservation_unavailable' })
+    const stale = await f.request(job.path + '/submissions', job.token, edition())
+    stale.assertStatus(409)
+    const retry = await f.request(job.path + '/sources', job.token, sources)
+    retry.assertStatus(409)
+    const released = await client.delete(job.path).bearerToken(job.token)
+    released.assertStatus(204)
+    const published = await editor.run()
+    published.assertStatus(200)
   })
 
   test('a highlights reservation includes all six card examples', async ({
@@ -194,6 +329,8 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     const editorToken = await editor.join()
     const cards = await f.request(reservations, editorToken, { task: 'highlights' })
     cards.assertStatus(201)
+    assert.notInclude(cards.body().instructions, 'optional orbital bands')
+    assert.notInclude(cards.body().instructions, 'editor reading')
     const examples = editorExamples.filter((svg) => cards.body().instructions.includes(svg))
     assert.lengthOf(examples, 6)
   })
@@ -223,7 +360,11 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     const post = (id: string, token: string, body: object) =>
       f.request(reservations + '/' + id + '/submissions', token, body)
     const select = (id: string, token: string, oids: string[]) =>
-      f.request(reservations + '/' + id + '/sources', token, { oids })
+      f.request(
+        reservations + '/' + id + '/sources',
+        token,
+        id === cards.body().id ? { oids } : journalSources(id, oids)
+      )
     const invalid = await post(cards.body().id, b, edition())
     invalid.assertStatus(422)
     const missing = await post(daily.body().id, a, edition())
@@ -300,11 +441,19 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     const hidden = await f.request(read, token)
     hidden.assertStatus(200)
     assert.isEmpty(hidden.body().reports)
-    const disallowed = await f.request(path + '/sources', token, { oids: [oid] })
+    const disallowed = await f.request(
+      path + '/sources',
+      token,
+      journalSources(lease.body().id, [oid])
+    )
     disallowed.assertStatus(422)
     const { data } = await f.grant(author.token, { complete: true })
     await f.publish(author.token, data)
-    const foreign = await f.request(path + '/sources', token, { oids: [data.tip] })
+    const foreign = await f.request(
+      path + '/sources',
+      token,
+      journalSources(lease.body().id, [data.tip])
+    )
     foreign.assertStatus(422)
   })
 
@@ -335,6 +484,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     beyond: f,
     editor,
     assert,
+    cleanup,
   }) => {
     const { token } = await f.user()
     await f.submit(token)
@@ -343,10 +493,11 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     result.assertStatus(200)
     const current = await f.page('/research')
     assert.equal(current.board.highlights[0].title, method.title)
-    await db
-      .from('editor_runs')
-      .where({ mission, id: result.body().id })
-      .decrement('prompt_version', 1)
+    const previous = editorPrompt.version.highlights
+    cleanup(() => {
+      editorPrompt.version.highlights = previous
+    })
+    editorPrompt.version.highlights++
     const { board } = await f.page('/research')
     assert.isEmpty(board.highlights)
   })
@@ -433,10 +584,10 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     assert.isEmpty(retired.board.highlights)
     const archive = await f.page('/updates')
     assert.isEmpty(archive.editions)
-    const filtered = await f.page('/research?kind=result')
+    const filtered = await f.page('/research?reportType=analysis')
     assert.isNull(filtered.board)
     assert.lengthOf(filtered.rows, 2)
-    const failures = await f.page('/research?kind=failure')
+    const failures = await f.page('/research?reportType=failure')
     assert.isEmpty(failures.rows)
   })
 
@@ -500,7 +651,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
       editions: [story],
     } = await f.page('/updates')
     const home = await f.page()
-    assert.deepEqual(story.drawing, home.editions[0].drawing)
+    assert.deepEqual(story.drawing, home.update.drawing)
     assert.isAbove(story.drawing.shapes.length, 3)
     assert.notInclude(JSON.stringify(story), '<svg')
   })
@@ -588,9 +739,17 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
       page.body().reports.map((row: { oid: string }) => row.oid),
       [first]
     )
-    const rejected = await f.request(path + '/sources', token, { oids: [copy] })
+    const rejected = await f.request(
+      path + '/sources',
+      token,
+      journalSources(job.body().id, [copy])
+    )
     rejected.assertBodyContains({ error: 'unknown_research_source' })
-    const accepted = await f.request(path + '/sources', token, { oids: [first] })
+    const accepted = await f.request(
+      path + '/sources',
+      token,
+      journalSources(job.body().id, [first])
+    )
     accepted.assertStatus(200)
   })
 
@@ -683,7 +842,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     assert.isNull(older.body().next)
   })
 
-  test('a discovery can be found by objective, kind, keyword and inclusive UTC day', async ({
+  test('a discovery can be found by objective, report type, keyword and inclusive UTC day', async ({
     beyond: f,
     editor,
     assert,
@@ -694,18 +853,20 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
       inputs: [sample],
       scope: 'planet-nine',
       summary: 'Tested winter fields.',
+      types: ['simulation', 'analysis'],
     })
     const { token, path, input } = await editor.reserve()
     const date = input.from.slice(0, 10)
     const matches = await f.request(
       path +
-        '/research?view=discoveries&q=winter&scope=planet-nine&kind=result&from=' +
+        '/research?view=discoveries&q=winter&scope=planet-nine&reportType=analysis&from=' +
         date +
         '&until=' +
         date,
       token
     )
     matches.assertStatus(200)
+    assert.deepEqual(matches.body().reports[0].types, ['simulation', 'analysis'])
     assert.deepEqual(
       matches.body().reports.map((r: { oid: string }) => r.oid),
       [first]
@@ -715,7 +876,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
   test('a discovery outside the {$self} filter is excluded')
     .with([
       'scope=icy-bodies',
-      'kind=hypothesis',
+      'reportType=hypothesis',
       'q=summer',
       'from=2100-01-01',
       'until=2000-01-01',
@@ -767,7 +928,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     const first = await f.submit(author.token)
     await f.submit(author.token, { summary: 'Other result.' })
     const { token, path, id } = await editor.reserve()
-    const selected = await f.request(path + '/sources', token, { oids: [first] })
+    const selected = await f.request(path + '/sources', token, journalSources(id, [first]))
     selected.assertStatus(200)
     assert.isTrue(selected.body().facts[0].fresh)
     const published = await f.request(path + '/submissions', token, edition())
@@ -778,11 +939,70 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
   test('a completed reservation no longer permits browsing', async ({ beyond: f, editor }) => {
     const author = await f.user()
     await f.submit(author.token)
-    const { token, path } = await editor.reserve()
-    const finished = await f.request(path + '/submissions', token, skip)
+    const { token, path, id } = await editor.reserve()
+    const finished = await f.request(path + '/submissions', token, {
+      ...skip,
+      reading: readingFor(id),
+    })
     finished.assertStatus(200)
     const expired = await f.request(path + '/research?view=changes', token)
     expired.assertStatus(409)
+  })
+
+  test('new research updates live counts without replacing the daily article', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    await f.submit(token)
+    const first = await editor.run()
+    await f.submit(token, { summary: 'Another public comparison.' })
+    const page = await f.page()
+    assert.isNull(page.overview)
+    assert.equal(page.numbers.completed.raw, 2)
+    assert.equal(page.update.id, first.body().id)
+  })
+
+  test('only the latest eligible story has sections on the homepage', async ({
+    beyond: f,
+    editor,
+    assert,
+  }) => {
+    const author = await f.user()
+    const mod = await f.user('moderator', true)
+    const stories = []
+    for (const field of ['north', 'south', 'west', 'east']) {
+      const source = await f.submit(author.token, { summary: 'Compared the ' + field + ' field.' })
+      await editor.due()
+      const article = fieldStory(field)
+      editor.output = article
+      const result = await editor.run()
+      stories.unshift({ source, id: result.body().id, article })
+    }
+    const page = await f.page()
+    assert.deepEqual(
+      [page.update.id, ...page.earlier.map((row: { id: string }) => row.id)],
+      stories.slice(0, 3).map((s) => s.id)
+    )
+    for (const card of page.earlier)
+      assert.sameMembers(Object.keys(card), ['id', 'date', 'title', 'drawing'])
+    const archive = await f.page('/updates')
+    assert.lengthOf(archive.editions, 4)
+    for (const [index, story] of stories.entries()) {
+      const { title, subtitle: sub, items } = story.article
+      const latest = await f.page()
+      for (const row of [archive.editions[index], latest.update]) {
+        assert.equal(row.id, story.id)
+        assert.equal(row.title, title)
+        assert.equal(row.subtitle, sub)
+        assert.deepEqual(row.items, items)
+      }
+      await f.moderate(mod.token, 'restrict', { oid: story.source })
+    }
+    const empty = await f.page()
+    assert.isNull(empty.update)
+    assert.isEmpty(empty.earlier)
   })
 
   test('journal browsing continues to the eleventh edition by offset', async ({
@@ -804,26 +1024,29 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
       'October',
       'November',
     ]
-    const headlines = months.map((month) => 'Testing the search in ' + month)
-    for (const story of headlines) {
-      await f.submit(author.token, { summary: story })
+    const articles = months.map(fieldStory)
+    for (const story of articles) {
+      await f.submit(author.token, { summary: story.title })
       await editor.due()
-      editor.output = { ...edition(), headline: story }
+      editor.output = story
       await editor.run()
     }
     const { token, path } = await editor.reserve('highlights')
     const journal = path + '/research?view=journal'
     const latest = await f.request(journal, token)
     latest.assertStatus(200)
-    assert.deepEqual(
-      latest.body().editions.map((row: { headline: string }) => row.headline),
-      headlines.slice(1).reverse()
-    )
+    const rows = articles.map(({ title, subtitle: sub, items }) => ({
+      title,
+      subtitle: sub,
+      items,
+    }))
+    assert.lengthOf(latest.body().editions, 10)
+    latest.assertBodyContains({ editions: rows.slice(1).reverse() })
     assert.equal(latest.body().nextOffset, 10)
     const older = await f.request(journal + '&offset=' + latest.body().nextOffset, token)
     older.assertStatus(200)
     assert.lengthOf(older.body().editions, 1)
-    assert.equal(older.body().editions[0].headline, headlines[0])
+    older.assertBodyContains({ editions: [rows[0]] })
     assert.isNull(older.body().nextOffset)
   }).timeout(15000)
 
@@ -840,11 +1063,11 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     .run(async ({ beyond: f, editor }, { rule, list }) => {
       const author = await f.user()
       const oid = await f.submit(author.token)
-      const { token, path } = await editor.reserve()
-      const invalid = await f.request(path + '/sources', token, { oids: list(oid) })
+      const { token, path, id } = await editor.reserve()
+      const invalid = await f.request(path + '/sources', token, journalSources(id, list(oid)))
       invalid.assertStatus(422)
       invalid.assertBodyContains({ errors: [{ rule }] })
-      const selected = await f.request(path + '/sources', token, { oids: [oid] })
+      const selected = await f.request(path + '/sources', token, journalSources(id, [oid]))
       selected.assertStatus(200)
       selected.assertBodyContains({ facts: [{ id: 'S1', fresh: true }] })
     })
@@ -856,12 +1079,12 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     const author = await f.user()
     const first = await f.submit(author.token, { summary: 'A short result.' })
     const second = await f.submit(author.token, { summary: 'Testing the signal. '.repeat(12) })
-    const { token, path } = await editor.reserve()
+    const { token, path, id } = await editor.reserve()
     config.maxBytes = 256
-    const rejected = await f.request(path + '/sources', token, { oids: [second, first] })
+    const rejected = await f.request(path + '/sources', token, journalSources(id, [second, first]))
     rejected.assertStatus(422)
     rejected.assertBodyContains({ error: 'select_fewer_sources' })
-    const selected = await f.request(path + '/sources', token, { oids: [first] })
+    const selected = await f.request(path + '/sources', token, journalSources(id, [first]))
     selected.assertStatus(200)
     selected.assertBodyContains({ facts: [{ id: 'S1', summary: 'A short result.' }] })
   })
@@ -876,10 +1099,16 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     await editor.run()
     const second = await f.submit(token, {
       summary: 'Earlier image from the same field.',
+      types: ['simulation', 'algorithm'],
       scope: 'planet-nine',
       links: [{ target: first, relation: 'builds_on', why: 'Compare the earlier field.' }],
     })
-    for (let i = 0; i < 4; i++) await f.submit(token, { summary: 'Analyzed another field ' + i })
+    await f.submit(token, {
+      scope: 'planet-nine',
+      types: ['algorithm', 'simulation'],
+      summary: 'Tested an alternative method.',
+    })
+    for (let i = 0; i < 3; i++) await f.submit(token, { summary: 'Analyzed another field ' + i })
     config.pageSize = 2
     editor.sources = [second, first]
     await editor.run()
@@ -892,6 +1121,12 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     assert.lengthOf(facts, 2)
     assert.isFalse(facts[1].fresh)
     assert.equal(facts[0].scope, 'planet-nine')
+    assert.deepEqual(facts[0].types, ['simulation', 'algorithm'])
+    assert.deepInclude(context.graph, {
+      scope: 'planet-nine',
+      byType: { algorithm: 2, simulation: 2 },
+      reports: 2,
+    })
     assert.deepEqual(context.links, [{ relation: 'builds_on', links: 1 }])
     assert.equal(
       context.graph.reduce((sum: number, row: { reports: number }) => sum + row.reports, 0),
@@ -979,7 +1214,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     const direct = await f.page('/updates?edition=' + old.id)
     assert.isEmpty(direct.editions)
     const page = await f.page()
-    assert.notEqual(page.editions[0]?.headline, headline)
+    assert.notEqual(page.update?.title, headline)
     const oid = await f.submit(token, { summary: 'A result under the new protocol.' })
     await editor.run()
     assert.lengthOf(editor.prompts, 2)
@@ -993,19 +1228,24 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     beyond: f,
     editor,
     assert,
+    cleanup,
   }) => {
     const { token } = await f.user()
     const source = await f.submit(token)
     await editor.run()
     const archive = await f.page('/updates')
     const { id } = archive.editions[0]
-    await db.from('editor_runs').where({ mission, id }).decrement('prompt_version', 1)
+    const previous = editorPrompt.version.journal
+    cleanup(() => {
+      editorPrompt.version.journal = previous
+    })
+    editorPrompt.version.journal++
     const direct = await f.page('/updates?edition=' + id)
     assert.isEmpty(direct.editions)
     const history = await f.page('/updates')
     assert.isEmpty(history.editions)
     const page = await f.page()
-    assert.notEqual(page.editions[0]?.headline, headline)
+    assert.notEqual(page.update?.title, headline)
     await f.submit(token, {
       summary: 'A check of the calibration.',
       links: [{ target: source, relation: 'builds_on', why: 'Repeat the analysis.' }],
@@ -1013,22 +1253,34 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     await editor.due()
     await editor.run()
     assert.notInclude(editor.prompts[1], headline)
+    const current = await f.page('/updates')
+    assert.lengthOf(current.editions, 1)
+    assert.notEqual(current.editions[0].id, id)
   })
 
-  test('the editor accepts a headline of exactly 170 characters including a paragraph break', async ({
+  test('a mission update accepts the full title, subtitle and section limits', async ({
     beyond: f,
     editor,
     assert,
   }) => {
     const { token } = await f.user()
     await f.submit(token)
-    const text =
-      'A faint point in the latest winter images changed position.\nAnother look at the same field could help us learn whether it is moving against the stars in the winter field.'
-    editor.output = { ...edition(), headline: text }
-    await editor.run()
-    const page = await f.page()
-    assert.lengthOf(page.editions[0].headline, 170)
-    assert.equal(page.editions[0]?.headline, text)
+    const article = {
+      ...edition(),
+      title: 'A'.repeat(56),
+      subtitle: 'B'.repeat(160),
+      items: [{ title: 'C'.repeat(56), description: 'D'.repeat(600) }],
+    }
+    editor.output = article
+    const response = await editor.run()
+    response.assertStatus(200)
+    const home = await f.page()
+    const archive = await f.page('/updates')
+    for (const row of [home.update, archive.editions[0]]) {
+      assert.equal(row.title, article.title)
+      assert.equal(row.subtitle, article.subtitle)
+      assert.deepEqual(row.items, article.items)
+    }
   })
 
   test('four concise items share a headline and losing any source retires that headline', async ({
@@ -1052,7 +1304,9 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     editor.output = { ...edition(), items }
     await editor.run()
     const page = await f.page()
-    assert.equal(page.editions[0]?.headline, headline)
+    assert.equal(page.update?.title, headline)
+    assert.equal(page.update?.subtitle, subtitle)
+    assert.isNull(page.overview)
     assert.notProperty(page, 'finding')
     assert.notProperty(page, 'items')
     const archive = await f.page('/updates')
@@ -1061,7 +1315,7 @@ test.group('Beyond Neptune editorial safeguards', (group) => {
     assert.notInclude(JSON.stringify(archive), sources[0])
     await f.moderate(moderator.token, 'restrict', { oid: sources[2] })
     const after = await f.page()
-    assert.notEqual(after.editions[0]?.headline, headline)
+    assert.notEqual(after.update?.title, headline)
     const withdrawn = await f.page('/updates')
     assert.isEmpty(withdrawn.editions)
   })

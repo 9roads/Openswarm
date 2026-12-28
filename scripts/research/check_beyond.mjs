@@ -69,9 +69,22 @@ export default async function checkBeyond({ Researcher, sql, ace, api, digest, c
     )
   }
 
+  assert.ok(alice.cli('mission', 'schema').schemas.includes('discovery'))
+  const claimSchema = alice.cli('mission', 'schema', 'discovery', 'new-tno')
+  assert.deepEqual(claimSchema.checklist.independent, { item: 'M7', kind: 'prediction' })
+  assert.equal(alice.cli('mission', 'schema', 'finding', 'M7').example.finding.item, 'M7')
   const trial = investigate(alice, 'fresh', 'develop', 'Count samples in a synthetic control.')
   assert.equal(trial.base, null)
   assert.equal(alice.git(trial, 'ls-files'), '.gitattributes')
+  // Only the generated draft and the original attributes exist at this point.
+  alice.git(trial, 'add', '-A')
+  const invalid = alice.command(['--mission', mission, '--attempt', trial.id, 'validate', '--json'])
+  assert.equal(invalid.status, 1)
+  const diagnostics = JSON.parse(invalid.stdout)
+  assert.equal(diagnostics.valid, false)
+  assert.ok(
+    diagnostics.errors.some((issue) => issue.file === 'swarm.json' && issue.field === 'types')
+  )
   assert.ok(!alice.at(trial, 'ls').entries.some((entry) => entry.path === 'README.md'))
   alice.write(
     trial,
@@ -96,11 +109,15 @@ export default async function checkBeyond({ Researcher, sql, ace, api, digest, c
       sha256,
       attribution: 'OpenSwarm contract',
       terms: 'CC0',
-      share: { path: file, sha256, permission: 'Generated for the test and released under CC0' },
+      share: { path: file, permission: 'Generated for the test and released under CC0' },
     }
   })
-  alice.write(trial, 'inputs.json', JSON.stringify({ inputs }) + '\n')
-  const original = alice.commit(trial, { summary: 'Counted samples in a synthetic control.' })
+  const recipe = { inputs: inputs.map(({ bytes, sha256, ...input }) => input) }
+  alice.write(trial, 'inputs.json', JSON.stringify(recipe) + '\n')
+  const original = alice.commit(trial, {
+    types: ['simulation'],
+    summary: 'Counted samples in a synthetic control.',
+  })
   assert.equal(alice.git(trial, 'rev-list', '--parents', '-1', 'HEAD'), original)
   if (screening) alice.interruptPush(trial, 'screened', false)
   const first = screening ? alice.at(trial, 'status') : alice.at(trial, 'push', '--complete')
@@ -108,7 +125,10 @@ export default async function checkBeyond({ Researcher, sql, ace, api, digest, c
     assert.equal(first.state, 'pending')
     assert.equal(first.oid, original)
     assert.throws(() => bob.cli('inspect', original))
-    const next = alice.commit(trial, { summary: 'Checked the same bytes again.' })
+    const next = alice.commit(trial, {
+      types: ['simulation'],
+      summary: 'Checked the same bytes again.',
+    })
     const second = alice.at(trial, 'push', '--complete')
     assert.equal(second.state, 'waiting')
     assert.equal(second.oid, next)
@@ -137,8 +157,8 @@ export default async function checkBeyond({ Researcher, sql, ace, api, digest, c
   } else assert.equal(first.verdict, 'unscored')
   const { files, parent } = bob.cli('inspect', original)
   assert.equal(parent, null)
-  bob.cli('fetch', original)
-  assert.deepEqual(JSON.parse(bob.source(original, 'read', 'inputs.json').text), { inputs })
+  assert.deepEqual(JSON.parse(bob.source(original, 'read', 'inputs.json').text), recipe)
+  assert.equal(bob.cli('fetch', original).existing, true)
   for (const input of inputs) {
     const file = files.find((f) => f.path === input.share.path)
     assert.equal(file.sha256, input.sha256)
@@ -147,7 +167,7 @@ export default async function checkBeyond({ Researcher, sql, ace, api, digest, c
   }
   // A reader follows the same instructions as the CLI: select one named
   // slice and compare its content digest. No pre-signed download links in HTML.
-  const page = await fetch(api + '/m/beyond-neptune/research/' + original)
+  const page = await fetch(api + '/research/' + original)
   assert.equal(page.status, 200)
   const html = await page.text()
   const embedded = html.match(/<script data-page="app" type="application\/json">([^<]+)<\/script>/)
@@ -226,7 +246,12 @@ export default async function checkBeyond({ Researcher, sql, ace, api, digest, c
       assert.equal(joined.editorScreening, 'exempt')
       assert.equal(Date.parse(joined.screeningExemptUntil), Date.parse(grant.expiresAt))
       const attempt = investigate(bob, 'fresh', 'develop', 'Document a synthetic control.')
-      const tip = bob.commit(attempt, { summary: 'Recorded a control for the initial survey.' })
+      assert.equal(attempt.decision.skySearchProbability, 0.1)
+      bob.write(attempt, 'research/positions.csv', 'id,offset_arcsec\ncontrol,0.2\n')
+      const tip = bob.commit(attempt, {
+        types: ['observation', 'analysis'],
+        summary: 'Measured the offset in the synthetic control.',
+      })
       bob.interruptPush(attempt, 'grant')
       const receipt = bob.at(attempt, 'status')
       assert.equal(receipt.oid, tip)
@@ -234,7 +259,13 @@ export default async function checkBeyond({ Researcher, sql, ace, api, digest, c
       assert.equal(receipt.screeningSkipped, true)
       assert.equal(receipt.completion, 'completed')
       assert.equal(receipt.verdict, 'unscored')
-      assert.equal(alice.cli('inspect', tip).oid, tip)
+      const report = alice.cli('inspect', tip)
+      assert.equal(report.oid, tip)
+      assert.deepEqual(report.types, ['observation', 'analysis'])
+      assert.ok(report.files.some(({ path }) => path === 'research/positions.csv'))
+      assert.ok(
+        !report.files.some(({ path }) => ['inputs.json', 'observation.json'].includes(path))
+      )
     } finally {
       assert.equal(access('revoke').status, 'revoked')
     }

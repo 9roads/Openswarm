@@ -1,18 +1,15 @@
 import { Link } from '@adonisjs/inertia/react'
 import { usePage } from '@inertiajs/react'
-import type { Data } from '@generated/data'
+import type { BoardProps } from '~/types'
 
-export default function Opportunities({ data }: { data: Data.Mission }) {
+export default function Opportunities({ data, route }: BoardProps) {
   const { missionCommands } = usePage().props
-  const route = data.slug
   const filters = { offset: data.offset, q: data.query || undefined }
   return (
     <aside className="panel min-w-0 space-y-5 p-5">
       <h2 className="section-title">Next opportunities</h2>
       <section className="space-y-3 border-t border-slate-800 pt-4 text-sm leading-6 text-slate-300">
         <p className="text-teal-300">{data.research.probability}</p>
-        {data.research.backlog && <p>{data.research.backlog}</p>}
-        <p>{data.research.coverage}</p>
         <p>
           <strong>Explore</strong> a different approach and propose a test that distinguishes it.
         </p>

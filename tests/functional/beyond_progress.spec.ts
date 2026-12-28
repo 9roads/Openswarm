@@ -1,4 +1,7 @@
 import app from '@adonisjs/core/services/app'
+import BackfillCompletions from '#missions/beyond-neptune/migrations/1798460651968_backfill_completed_investigations'
+import Backfill from '#missions/beyond-neptune/migrations/1798417290299_backfill_research_reports'
+import beyond from '#missions/beyond-neptune/config'
 import BeyondNeptuneService from '#missions/beyond-neptune/beyond_neptune_service'
 import { test } from '@japa/runner'
 import { randomUUID } from 'node:crypto'
@@ -29,6 +32,66 @@ test.group('Beyond Neptune public progress', (group) => {
       restore()
       cleanup()
     }
+  })
+
+  test('the root renders the public mission directly without the generic pilot controls', async ({
+    client,
+    assert,
+  }) => {
+    const dashboard = await client.get('/').withInertia().redirects(0)
+    dashboard.assertStatus(200)
+    assert.equal(dashboard.body().component, 'missions/beyond-neptune/index')
+    assert.notProperty(dashboard.body().props, 'missionCommands')
+    assert.notProperty(dashboard.body().props, 'directoryCommands')
+  })
+
+  test('a public domain probe reaches the home page without a redirect', async ({ client }) => {
+    const probe = await client.head('/').redirects(0)
+    probe.assertStatus(200)
+    probe.assertHeader('cache-control', 'no-store')
+  })
+
+  test('closing the public site removes previously published research and onboarding', async ({
+    client,
+    assert,
+    beyond: f,
+    cleanup,
+  }) => {
+    const { token } = await f.user()
+    const summary = 'An independent check identified a blended source.'
+    await f.submit(token, { summary })
+    const active = await client.get('/').withInertia()
+    active.assertStatus(200)
+    assert.include(active.text(), summary)
+    const previous = beyond.enabled
+    cleanup(() => {
+      beyond.enabled = previous
+    })
+    beyond.enabled = false
+    const offline = await client.get('/').withInertia()
+    offline.assertStatus(200)
+    offline.assertHeader('cache-control', 'no-store')
+    assert.equal(offline.body().component, 'missions/beyond-neptune/offline')
+    assert.notInclude(offline.text(), summary)
+    assert.notProperty(offline.body().props, 'data')
+    assert.notProperty(offline.body().props, 'swarmPrompt')
+  })
+
+  test('a query cannot switch the mission on the public homepage', async ({ client }) => {
+    const response = await client
+      .get('/')
+      .qs({ mission: 'tracklets' })
+      .header('accept', 'application/json')
+    response.assertStatus(422)
+    response.assertBodyContains({ error: 'unexpected_scope' })
+  })
+
+  test('the directory only gets the public site description', async ({ client, route, assert }) => {
+    const directory = await client.get(route('directory')).withInertia()
+    directory.assertStatus(200)
+    const { props } = directory.body()
+    assert.notProperty(props, 'swarmPrompt')
+    assert.sameMembers(Object.keys(props.site), ['name', 'summary'])
   })
 
   test('the empty {view} page does not trigger an editor call')
@@ -124,13 +187,262 @@ test.group('Beyond Neptune public progress', (group) => {
     const initial = await f.page()
     const page = await f.page()
     assert.equal(page.sync.edition, initial.sync.edition)
-    assert.notEqual(page.editions[0]?.headline, headline)
+    assert.notEqual(page.update?.title, headline)
     assert.notProperty(page, 'stories')
     assert.deepEqual(
       page.goals.map((g: { found: number }) => g.found),
       [0, 0, 0]
     )
     assert.isEmpty(editor.prompts)
+  })
+
+  test('the algorithm total counts each public report once across types, repeats and moderation', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const author = await f.user()
+    const mod = await f.user('moderator', true)
+    const peer = await f.user('peer')
+    const work = { types: ['simulation' as const, 'algorithm' as const] }
+    const oid = await f.submit(author.token, work)
+    await f.submit(author.token, { types: ['other'], summary: 'A note on the archive.' })
+    await f.verify(peer.token, oid, work)
+    const { numbers } = await f.page()
+    assert.equal(numbers.algorithms.raw, 1)
+    assert.notProperty(numbers, 'nights')
+    await f.moderate(mod.token, 'restrict', { oid })
+    const restricted = await f.page()
+    assert.equal(restricted.numbers.algorithms.raw, 0)
+    await f.moderate(mod.token, 'restore', { oid })
+    const restored = await f.page()
+    assert.equal(restored.numbers.algorithms.raw, 1)
+    const board = await f.board(author.token)
+    assert.equal(board.research.progress.observations.algorithms, 1)
+  })
+
+  test('a peer can find a standalone helper by type', async ({ beyond: f, assert }) => {
+    const author = await f.user()
+    const peer = await f.user('peer')
+    const oid = await f.submit(author.token, {
+      types: ['helper'],
+      summary: 'Convert sky coordinates from degrees to arcseconds.',
+      extra: {
+        'research/arcsec.py':
+          '# /// script\n# dependencies = []\n# ///\nimport sys\nprint(float(sys.argv[1]) * 3600)\n',
+      },
+    })
+    await f.submit(author.token, { types: ['other'], summary: 'A note on sky coordinates.' })
+
+    const search = await f.request(api + '/search?type=helper', peer.token)
+    search.assertStatus(200)
+    assert.lengthOf(search.body().items, 1)
+    assert.equal(search.body().items[0].oid, oid)
+    assert.deepEqual(search.body().items[0].types, ['helper'])
+  })
+
+  test('contribution detail returns the submitted types in order', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const oid = await f.submit(token, { types: ['simulation', 'algorithm'] })
+    const detail = await f.request(api + '/contributions/' + oid, token)
+    detail.assertStatus(200)
+    assert.deepEqual(detail.body().types, ['simulation', 'algorithm'])
+    assert.notProperty(detail.body(), 'kind')
+  })
+
+  test('the {$self} filter finds a report with multiple methods')
+    .with(['simulation', 'algorithm'])
+    .run(async ({ beyond: f, assert }, type) => {
+      const { token } = await f.user()
+      const oid = await f.submit(token, { types: ['simulation', 'algorithm'] })
+      await f.submit(token, { types: ['other'], summary: 'A note on the archive.' })
+      const { rows } = await f.page('/research?reportType=' + type)
+      assert.lengthOf(rows, 1)
+      assert.equal(rows[0].oid, oid)
+      assert.deepEqual(rows[0].types, ['simulation', 'algorithm'])
+    })
+
+  test('the closing report counts once across multiple publications and a confirmation retry', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const attempt = await f.start(token)
+    const base = await f.submit(token, { attempt, complete: false })
+    const open = await f.page()
+    assert.equal(open.numbers.completed.raw, 0)
+    const data = await f.grantResearch(token, {
+      attempt,
+      base,
+      summary: 'Finished comparing the two reductions.',
+    })
+    await f.publish(token, data)
+    const closed = await f.page()
+    assert.equal(closed.numbers.completed.raw, 1)
+    const replay = await f.request(api + '/pushes/' + data.push + '/confirm', token, {})
+    replay.assertStatus(200)
+    const after = await f.page()
+    assert.equal(after.numbers.completed.raw, 1)
+  })
+
+  test('a {outcome} investigation with a public report has no completion credit')
+    .with([{ outcome: 'released' }, { outcome: 'expired' }])
+    .run(async ({ beyond: f, assert }, { outcome }) => {
+      const { token } = await f.user()
+      const attempt = await f.start(token)
+      await f.submit(token, { attempt, complete: false, summary: 'Partial work.' })
+      if (outcome === 'released') {
+        const response = await f.request(api + '/attempts/' + attempt.id + '/release', token, {
+          generation: attempt.generation,
+        })
+        response.assertStatus(200)
+      } else {
+        await db
+          .from('attempts')
+          .where({ mission, id: attempt.id })
+          .update({ expires_at: new Date(0) })
+        await f.start(token)
+      }
+      const page = await f.page()
+      assert.equal(page.numbers.completed.raw, 0)
+      assert.lengthOf(page.recent, 1)
+    })
+
+  test('the backfill counts visible completions across goals and preserves moderation deltas', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const mod = await f.user('moderator', true)
+    const count = async () => {
+      const page = await f.page()
+      return page.numbers.completed.raw
+    }
+    const oid = await f.submit(token)
+    await f.submit(token, { scope: 'planet-nine', summary: 'A new comparison in another field.' })
+    await f.submit(token, { complete: false, summary: 'Work in progress.' })
+    assert.equal(await count(), 2)
+    await f.moderate(mod.token, 'restrict', { oid })
+    assert.equal(await count(), 1)
+    await db.transaction(async (trx) => {
+      await new BackfillCompletions(trx, 'backfill').execDown()
+    })
+    assert.equal(await count(), 0)
+    await db.transaction(async (trx) => {
+      await new BackfillCompletions(trx, 'backfill').execUp()
+    })
+    assert.equal(await count(), 1)
+    await f.moderate(mod.token, 'restore', { oid })
+    assert.equal(await count(), 2)
+    const { research } = await f.board(token)
+    assert.equal(research.progress.objectives.completedInvestigations, 2)
+  })
+
+  test('a repeat and its source each count only while publicly visible', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const peer = await f.user('peer')
+    const mod = await f.user('moderator', true)
+    const source = await f.submit(token)
+    await f.verify(peer.token, source)
+    const count = async () => {
+      const page = await f.page()
+      return page.numbers.completed.raw
+    }
+    assert.equal(await count(), 2)
+    await f.moderate(mod.token, 'restrict', { oid: source })
+    assert.equal(await count(), 0)
+    await f.moderate(mod.token, 'restore', { oid: source })
+    assert.equal(await count(), 2)
+  })
+
+  test('the backfill counts existing public reports and preserves moderation deltas', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const mod = await f.user('moderator', true)
+    const idea = await f.submit(token, {
+      types: ['hypothesis'],
+      metadata: { difference: 'Use all visits.', test: 'Compare against a single visit.' },
+    })
+    const links = [{ relation: 'tests' as const, target: idea, why: 'Check repeated visits.' }]
+    const reading = await f.submit(token, { types: ['observation'], links })
+    const failure = await f.submit(token, {
+      types: ['failure', 'observation'],
+      links,
+      summary: 'Insufficient signal in the second field.',
+    })
+    const hidden = await f.submit(token, {
+      types: ['observation'],
+      summary: 'The third field needs review.',
+    })
+    await f.moderate(mod.token, 'restrict', { oid: hidden })
+
+    const check = async (observationReports: number, testedHypotheses: number) => {
+      const { research } = await f.board(token)
+      const { objectives } = research.progress
+      assert.include(objectives, { observationReports, testedHypotheses, hypotheses: 1 })
+    }
+    await db.transaction(async (trx) => {
+      await new Backfill(trx, 'backfill').execDown()
+    })
+    await check(0, 0)
+    await db.transaction(async (trx) => {
+      await new Backfill(trx, 'backfill').execUp()
+    })
+    await check(2, 1)
+    await f.moderate(mod.token, 'restrict', { oid: reading })
+    await check(1, 1)
+    await f.moderate(mod.token, 'restrict', { oid: failure })
+    await check(0, 0)
+    await f.moderate(mod.token, 'restore', { oid: hidden })
+    await check(1, 0)
+  })
+
+  test('each hypothesis counts once across multiple test reports', async ({
+    beyond: f,
+    assert,
+  }) => {
+    const { token } = await f.user()
+    const mod = await f.user('moderator', true)
+    const idea = await f.submit(token, {
+      types: ['hypothesis'],
+      metadata: { difference: 'Use catalogue positions.', test: 'Compare the fitted tracks.' },
+    })
+    const links = [{ relation: 'tests' as const, target: idea, why: 'Fit the measured positions.' }]
+    const check = async (observations: number, tested: number) => {
+      const { research } = await f.board(token)
+      assert.include(research.progress.objectives, {
+        observationReports: observations,
+        testedHypotheses: tested,
+      })
+    }
+    await check(0, 0)
+    const first = await f.submit(token, {
+      types: ['observation', 'analysis'],
+      links,
+      extra: { 'research/positions.csv': 'row,offset\n1,0.2\n' },
+    })
+    await check(1, 1)
+    const second = await f.submit(token, {
+      types: ['failure', 'observation'],
+      summary: 'The motion fit failed on the second sample.',
+      links,
+    })
+    await check(2, 1)
+    await f.moderate(mod.token, 'restrict', { oid: first })
+    await check(1, 1)
+    await f.moderate(mod.token, 'restrict', { oid: second })
+    await check(0, 0)
+    await f.moderate(mod.token, 'restore', { oid: second })
+    await check(1, 1)
+    await f.moderate(mod.token, 'restrict', { oid: idea })
+    await check(1, 0)
   })
 
   test('the research totals count each reproduced report once and follow public visibility', async ({
@@ -140,7 +452,7 @@ test.group('Beyond Neptune public progress', (group) => {
     const author = await f.user()
     const mod = await f.user('moderator', true)
     const proposal = await f.submit(author.token, {
-      kind: 'hypothesis',
+      types: ['hypothesis'],
       metadata: { difference: 'Model the field edge.', test: 'Measure missing area.' },
     })
     const work = { inputs: [sample], observation: sky }
@@ -149,12 +461,13 @@ test.group('Beyond Neptune public progress', (group) => {
     const reviewer = await f.user('reviewer')
     const first = await f.verify(peer.token, source, work)
     const second = await f.verify(reviewer.token, source, work)
-    const totals = async (images: number, hypotheses: number, reproductions: number) => {
-      const { numbers } = await f.page()
-      assert.deepEqual(
-        [numbers.images.raw, numbers.hypotheses.raw, numbers.reproductions.raw],
-        [images, hypotheses, reproductions]
-      )
+    const totals = async (observations: number, hypotheses: number, reproductions: number) => {
+      const { research } = await f.board(author.token)
+      assert.include(research.progress.objectives, {
+        observationReports: observations,
+        hypotheses,
+        reproductions,
+      })
     }
     await totals(1, 1, 1)
     await f.moderate(mod.token, 'restrict', { oid: first })
@@ -174,19 +487,21 @@ test.group('Beyond Neptune public progress', (group) => {
   }) => {
     const author = await f.user()
     const mod = await f.user('moderator', true)
-    const check = async (nights: number, span: string) => {
-      const { numbers } = await f.page()
-      assert.equal(numbers.nights.raw, nights)
-      assert.equal(numbers.span.formatted, span)
+    const check = async (nights: number, span: number) => {
+      const board = await f.board(author.token)
+      assert.equal(board.research.progress.objectives.nights, nights)
+      assert.equal(board.research.progress.observations.nights, nights)
+      assert.notProperty(board.research.progress.observations, 'guidance')
+      assert.equal(board.research.progress.objectives.spanDays, span)
     }
-    await check(0, '0 days')
+    await check(0, 0)
     const first = await f.submit(author.token, { inputs: [sample], observation: sky })
     const duplicate = await f.submit(author.token, {
       inputs: [sample],
       observation: sky,
       summary: 'A second reduction.',
     })
-    await check(1, '1 day')
+    await check(1, 1)
     const early = await f.submit(author.token, {
       inputs: [earlyImage],
       observation: {
@@ -201,15 +516,15 @@ test.group('Beyond Neptune public progress', (group) => {
         ],
       },
     })
-    await check(2, '18 years')
+    await check(2, 6575)
     await f.moderate(mod.token, 'restrict', { oid: first })
-    await check(2, '18 years')
+    await check(2, 6575)
     await f.moderate(mod.token, 'restrict', { oid: duplicate })
-    await check(1, '1 day')
+    await check(1, 1)
     await f.moderate(mod.token, 'restrict', { oid: early })
-    await check(0, '0 days')
+    await check(0, 0)
     await f.moderate(mod.token, 'restore', { oid: first })
-    await check(1, '1 day')
+    await check(1, 1)
   })
 
   test('a disagreement removes a reproduction until the dissent is withdrawn', async ({
@@ -220,19 +535,30 @@ test.group('Beyond Neptune public progress', (group) => {
     const peer = await f.user('peer')
     const challenger = await f.user('challenger')
     const mod = await f.user('moderator', true)
-    const work = { inputs: [sample], observation: sky }
+    const work = {
+      types: ['algorithm' as const, 'observation' as const],
+      inputs: [sample],
+      observation: sky,
+    }
     const source = await f.submit(author.token, work)
     await f.verify(peer.token, source, work)
     const oid = await f.verify(challenger.token, source, work, {
       repeat: { ...peerReport.repeat, outcome: 'disagrees' },
     })
-    const contested = await f.page()
-    assert.equal(contested.numbers.reproductions.raw, 0)
-    assert.equal(contested.numbers.nights.raw, 0)
+    const contested = await f.board(author.token)
+    assert.include(contested.research.progress.objectives, {
+      reproductions: 0,
+      observationReports: 0,
+      algorithms: 0,
+    })
     await f.moderate(mod.token, 'restrict', { oid })
-    const restored = await f.page()
-    assert.equal(restored.numbers.reproductions.raw, 1)
-    assert.equal(restored.numbers.nights.raw, 1)
+    const board = await f.board(author.token)
+    assert.include(board.research.progress.objectives, {
+      reproductions: 1,
+      observationReports: 1,
+      algorithms: 1,
+    })
+    assert.equal(board.research.progress.observations.algorithms, 1)
   })
 
   test('the reproduction total counts a measurement and an independent negative result', async ({
@@ -355,13 +681,19 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.notProperty(reproduction.entry.repeat, 'unit')
   })
 
-  test('a challenge appears as a correction to the same claim', async ({ beyond: f, assert }) => {
+  test('a challenge stays with its claim without becoming a homepage update', async ({
+    beyond: f,
+    assert,
+  }) => {
     const author = await f.user()
     const peer = await f.user('peer')
     const oid = await f.openClaim(author.token, track)
     const objection = await f.submit(peer.token, f.finding(oid, track, 'M1', 'challenges'))
     const changed = await f.page()
-    assert.equal(changed.correction.oid, objection)
+    assert.notProperty(changed, 'correction')
+    assert.isNull(changed.update)
+    const challenge = await f.page('/research/' + objection)
+    assert.equal(challenge.entry.claim, oid)
     const challenged = await f.page('/research/' + oid)
     assert.equal(challenged.entry.details.status, 'Disputed')
   })
@@ -390,7 +722,7 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.notInclude(JSON.stringify(withoutSource.body()), oid)
     assert.notInclude(JSON.stringify(await f.page('/research/' + testOid)), oid)
     const moderated = await f.page()
-    assert.isNull(moderated.correction)
+    assert.notProperty(moderated, 'correction')
   })
 
   test('the timeline and measurements keep sub-millisecond visit order across UTC spellings', async ({
@@ -461,7 +793,7 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.equal(now.sync.research, before.sync.research)
     assert.equal(now.sync.edition, '1')
     assert.equal(now.goals[0].found, 0)
-    assert.equal(now.editions[0]?.headline, headline)
+    assert.equal(now.update?.title, headline)
     assert.notProperty(now, 'finding')
     assert.notProperty(now, 'exposures')
     const cursor = await client.get(route('beyond.cursor'))
@@ -477,7 +809,7 @@ test.group('Beyond Neptune public progress', (group) => {
     const mod = await f.user('moderator', true)
     await f.moderate(mod.token, 'restrict', { oid })
     const changed = await f.page()
-    assert.notEqual(changed.editions[0]?.headline, headline)
+    assert.notEqual(changed.update?.title, headline)
     assert.notProperty(changed, 'stories')
     assert.notEqual(changed.sync.edition, now.sync.edition)
     const withdrawn = await f.page('/updates')
@@ -487,7 +819,7 @@ test.group('Beyond Neptune public progress', (group) => {
     const afterReinstatement = await f.page('/updates')
     assert.isEmpty(afterReinstatement.editions)
     const restored = await f.page()
-    assert.notEqual(restored.editions[0]?.headline, headline)
+    assert.notEqual(restored.update?.title, headline)
     assert.lengthOf(editor.prompts, 1)
   })
 
@@ -651,7 +983,7 @@ test.group('Beyond Neptune public progress', (group) => {
     const both = await f.page()
     const combined = await f.page('/updates')
     assert.lengthOf(combined.editions, 2)
-    assert.equal(both.editions[0]?.headline, headline)
+    assert.equal(both.update?.title, headline)
     assert.deepEqual(await editor.inputs(combined.editions[0].id), [unaffected])
     const peer = await f.user('peer')
     const repeated = await f.verify(
@@ -667,12 +999,12 @@ test.group('Beyond Neptune public progress', (group) => {
       }
     )
     const revised = await f.page()
-    assert.equal(revised.editions[0]?.headline, headline)
+    assert.equal(revised.update?.title, headline)
     const archive = await f.page('/updates')
     assert.notInclude(JSON.stringify(archive.editions), oid)
     await editor.due()
     const correction = edition()
-    correction.headline = 'A repeat disagrees with the first analysis'
+    correction.title = 'A repeat disagrees with the first analysis'
     correction.items[0].description = 'The measurements differ after a second analysis.'
     editor.sources = [repeated, oid]
     editor.output = correction
@@ -685,7 +1017,7 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.equal(facts[0].details.controls, 'passed')
     assert.isTrue(facts[1].details.disagrees)
     const latest = await f.page()
-    assert.include(latest.editions[0].headline, 'disagrees')
+    assert.include(latest.update.title, 'disagrees')
     const single = await f.page('/updates?edition=' + combined.editions[0].id)
     assert.deepEqual(single.editions, [combined.editions[0]])
   })
@@ -787,26 +1119,24 @@ test.group('Beyond Neptune public progress', (group) => {
         { description: 'Two\nlines' },
         { title: 'x'.repeat(57) },
         { title: '' },
-        { description: 'x'.repeat(161) },
+        { description: 'x'.repeat(601) },
         { sources: ['S9'] },
       ].map((fields) => ({
         reason: JSON.stringify(fields).slice(0, 50),
         output: { ...edition(), items: [{ ...edition().items[0], ...fields }] },
       })),
-      { reason: 'a headline without an item', output: { ...edition(), items: [] } },
-      { reason: 'items without a headline', output: { ...edition(), headline: null } },
-      { reason: 'an oversized headline', output: { ...edition(), headline: 'x'.repeat(171) } },
+      { reason: 'a title without a section', output: { ...edition(), items: [] } },
+      { reason: 'a missing title', output: { ...edition(), title: null } },
+      { reason: 'a missing subtitle', output: { ...edition(), subtitle: null } },
+      { reason: 'a blank subtitle', output: { ...edition(), subtitle: ' ' } },
+      { reason: 'an oversized title', output: { ...edition(), title: 'x'.repeat(57) } },
+      { reason: 'an oversized subtitle', output: { ...edition(), subtitle: 'x'.repeat(161) } },
+      { reason: 'a title break', output: { ...edition(), title: 'First.\nSecond.' } },
+      { reason: 'a subtitle break', output: { ...edition(), subtitle: 'First.\nSecond.' } },
+      { reason: 'a duplicate subtitle', output: { ...edition(), subtitle: headline } },
       {
-        reason: 'multiple headline breaks',
-        output: { ...edition(), headline: 'First.\nSecond.\nThird.' },
-      },
-      {
-        reason: 'a blank headline paragraph',
-        output: { ...edition(), headline: 'First.\n\nSecond.' },
-      },
-      {
-        reason: 'an overclaim split across lines',
-        output: { ...edition(), headline: 'Planet Nine\nwas found.' },
+        reason: 'an overclaim split across fields',
+        output: { ...edition(), title: 'Planet Nine', subtitle: 'was found.' },
       },
       {
         reason: 'duplicate items',
@@ -832,7 +1162,7 @@ test.group('Beyond Neptune public progress', (group) => {
       rejected.assertStatus(422)
       assert.lengthOf(editor.prompts, 1)
       const empty = await f.page()
-      assert.notEqual(empty.editions[0]?.headline, headline)
+      assert.notEqual(empty.update?.title, headline)
       const unchanged = await f.page('/updates')
       assert.isEmpty(unchanged.editions)
       const state = await db.from('editor_state').where({ mission }).firstOrFail()
@@ -848,7 +1178,7 @@ test.group('Beyond Neptune public progress', (group) => {
     const { token } = await f.user()
     const original = await f.openClaim(token, track)
     const report = f.finding(original, track, 'M1')
-    const metadata = report.metadata as import('#types/beyond_neptune').Finding
+    const metadata = report.metadata as import('#missions/beyond-neptune/types/research').Finding
     metadata.finding.unit = 'degrees'
     metadata.finding.value = 123.4567
     await f.submit(token, report)
@@ -929,7 +1259,7 @@ test.group('Beyond Neptune public progress', (group) => {
     assert.deepEqual(archive.editions[0].items[0], result.items[0])
     await f.submit(a.token, { ...f.finding(oid, survey, 'S1', 'challenges'), scope: 'planet-nine' })
     const disputed = await f.page()
-    assert.notEqual(disputed.editions[0]?.headline, headline)
+    assert.notEqual(disputed.update?.title, headline)
     const withdrawn = await f.page('/updates')
     assert.isEmpty(withdrawn.editions)
     assert.lengthOf(editor.prompts, 1)

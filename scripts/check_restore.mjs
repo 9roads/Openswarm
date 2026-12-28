@@ -134,7 +134,8 @@ try {
   const research = process.env.SWARM_RESEARCH === 'true' ? restore(copy, 'neptune') : null
   if (research) assert.deepEqual(research.changes, [])
   const beyond =
-    process.env.SWARM_BEYOND_NEPTUNE === 'true' && process.env.SWARM_BEYOND_SHARING === 'true'
+    compose('exec', '-T', 'app', 'printenv', 'SWARM_BEYOND_NEPTUNE') === 'true' &&
+    compose('exec', '-T', 'app', 'printenv', 'SWARM_BEYOND_SHARING') === 'true'
       ? restore(copy, 'beyond-neptune')
       : null
   if (beyond) assert.deepEqual(beyond.changes, [])

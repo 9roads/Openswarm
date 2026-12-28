@@ -1,4 +1,3 @@
-import swarm from '#config/swarm'
 import { inject } from '@adonisjs/core'
 import vine from '@vinejs/vine'
 import type { ResearchRecord } from '#lib/protocol'
@@ -18,7 +17,6 @@ export default class MosaicService implements MissionService {
     objectives: this.scopes.map((scope) => ({ scope, label: scope })),
     resources: 'Use the diamond clues and a five-by-five binary grid in grid.json.',
     evidence: 'Compare matched lines and verify the submitted grid independently.',
-    adaptive: swarm.adaptive,
   }
   artifactPath = 'evidence.json'
   draft = { 'grid.json': { rows: Array(5).fill('00000') } }

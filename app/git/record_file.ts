@@ -4,14 +4,18 @@ import { digest, limits, secretPattern } from '#lib/protocol'
 import SwarmException from '#exceptions/swarm_exception'
 
 export default class RecordFile {
-  constructor(readonly raw: string) {}
+  constructor(
+    readonly raw: string,
+    readonly name = 'swarm.json'
+  ) {}
 
   get sha256() {
     return digest(this.raw)
   }
 
   parse(): Record<string, unknown> {
-    if (Buffer.byteLength(this.raw) > limits.record) throw new SwarmException('record_limit', 413)
+    if (Buffer.byteLength(this.raw) > limits.record)
+      throw new SwarmException('record_limit', 413, { file: this.name })
     // Native JSON.parse silently accepts the last of two equal (including
     // Unicode-escaped) keys. Walk tokens first with bounded stack depth.
     const keys: Set<string>[] = []
@@ -56,14 +60,15 @@ export default class RecordFile {
       if (secretPattern.test(JSON.stringify(value))) throw new Error()
       return value
     } catch {
-      throw new SwarmException('unsafe_or_invalid_json', 422)
+      throw new SwarmException('unsafe_or_invalid_json', 422, { file: this.name })
     }
   }
 
   async validate<T>(validator: { validate: (input: unknown) => Promise<T> }): Promise<T> {
     const value = this.parse()
     const checked = await validator.validate(value)
-    if (!isDeepStrictEqual(checked, value)) throw new SwarmException('unexpected_fields', 422)
+    if (!isDeepStrictEqual(checked, value))
+      throw new SwarmException('unexpected_fields', 422, { file: this.name })
     return checked
   }
 }

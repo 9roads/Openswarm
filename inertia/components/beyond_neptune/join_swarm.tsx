@@ -1,5 +1,5 @@
-import { Check, Copy, X } from 'lucide-react'
 import { usePage } from '@inertiajs/react'
+import { Check, Copy, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import light from './light'
 

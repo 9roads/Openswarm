@@ -1,4 +1,4 @@
-import type { Input, Observation } from '#types/beyond_neptune'
+import type { Input, Observation } from './types/research.js'
 
 // Keep the submitted identifiers in the receipt. Only the identity used for
 // comparison and counting is canonical, across detectors and reductions.

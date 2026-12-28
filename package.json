@@ -19,7 +19,10 @@
     "flow:setup": "sh scripts/setup-flow.sh",
     "pretypecheck": "node ace codegen",
     "test:browser": "node ace test browser",
-    "prebuild": "node ace codegen"
+    "prebuild": "node ace codegen",
+    "cli:tools": "sh cli/toolchain.sh",
+    "cli:build": "sh cli/go.sh build -mod=readonly -trimpath -buildvcs=false -tags=netgo,osusergo -ldflags=\"-s -w -linkmode=internal -X main.version=$npm_package_version\" -o ../tmp/openswarm .",
+    "test:cli": "sh cli/go.sh vet ./... && sh cli/go.sh test -race ./..."
   },
   "imports": {
     "#controllers/*": "./app/controllers/*.js",
@@ -66,7 +69,6 @@
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",
     "hot-hook": "^1.1.0",
-    "microsandbox": "0.8.7",
     "pino-pretty": "^13.2.0",
     "playwright": "^1.66.0",
     "prettier": "^3.10.1",
@@ -127,8 +129,5 @@
     "fsevents": true,
     "protobufjs": false
   },
-  "prettier": "@adonisjs/prettier-config",
-  "bin": {
-    "openswarm": "./build/cli/openswarm.js"
-  }
+  "prettier": "@adonisjs/prettier-config"
 }

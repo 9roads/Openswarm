@@ -866,7 +866,7 @@ test.group('Research LFS', (group) => {
       const peer = await f.user('peer')
       const tip = await f.publishFiles(token)
       const other = await f.prepare(peer.token, tip, tree, {
-        kind: 'verification',
+        types: ['verification'],
         links: [{ target: tip, relation: 'verifies', why: 'Identical inputs.' }],
       })
       const rejected = await f.admit(await other.ready())
@@ -886,7 +886,7 @@ test.group('Research LFS', (group) => {
       tip,
       paths,
       {
-        kind: 'verification',
+        types: ['verification'],
         links: [{ target: tip, relation: 'verifies', why: 'Matched the files.' }],
       },
       []
@@ -1089,7 +1089,7 @@ test.group('Research restore', (group) => {
     await f.publish(author.token, await r.ready())
     const tip = r.data.tip
     const copy = await f.prepare(peer.token, tip, paths, {
-      kind: 'verification',
+      types: ['verification'],
       links: [{ target: tip, relation: 'verifies', why: 'Use identical inputs.' }],
     })
     await f.publish(peer.token, await copy.ready())

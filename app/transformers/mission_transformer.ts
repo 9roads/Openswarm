@@ -1,23 +1,27 @@
+import PublicationTypes from '../git/publication_types.js'
 import string from '@adonisjs/core/helpers/string'
+import participant from '#config/participant'
 import { BaseTransformer } from '@adonisjs/core/transformers'
 import type { MissionPage, Details, Link } from '#types/discovery'
 
 const decimal = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 17 })
 
 export default class MissionTransformer extends BaseTransformer<MissionPage> {
-  static connection(slug: MissionPage['slug'], origin: string) {
-    return [
-      `unset SWARM_TOKEN && export SWARM_API='${origin}'`,
-      'openswarm login',
-      `openswarm join ${slug}`,
-      `openswarm --mission ${slug} mission readme`,
-    ].join(' &&\n')
+  static connection(origin: string) {
+    return `unset SWARM_TOKEN && export SWARM_API='${origin}' &&\nopenswarm login`
   }
 
-  static commands(slug: MissionPage['slug'], origin: string | null) {
+  static commands(slug: MissionPage['slug']) {
+    const { origin } = participant
     return {
       decide: `openswarm --mission ${slug} decide --json`,
-      setup: origin && this.connection(slug, origin),
+      setup:
+        origin &&
+        [
+          this.connection(origin),
+          `openswarm join ${slug}`,
+          `openswarm --mission ${slug} mission readme`,
+        ].join(' &&\n'),
     }
   }
 
@@ -45,7 +49,7 @@ export default class MissionTransformer extends BaseTransformer<MissionPage> {
       items: board.items.map(
         ({
           oid,
-          kind,
+          types,
           scope,
           owner,
           summary,
@@ -58,7 +62,8 @@ export default class MissionTransformer extends BaseTransformer<MissionPage> {
           reason,
           needsReview,
           oid: this.commit(oid),
-          kind,
+          types,
+          typeLabel: PublicationTypes.label(types),
           scope,
           owner,
           summary,
@@ -72,23 +77,10 @@ export default class MissionTransformer extends BaseTransformer<MissionPage> {
   }
 
   private research(exploration: MissionPage['board']['exploration']) {
-    const { probability, baseProbability, sample, branches } = exploration
-    const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 })
-    const chance = probability === null ? null : percent.format(probability)
-    const base = baseProbability === null ? null : percent.format(baseProbability)
+    const { probability } = exploration
+    const percent = new Intl.NumberFormat('en-US', { style: 'percent' })
     return {
-      probability: chance ? chance + ' Explore' : 'Free choice',
-      backlog:
-        base && base !== chance
-          ? 'Untested hypotheses lowered the chance from ' + base + '.'
-          : null,
-      coverage:
-        decimal.format(sample) +
-        (sample === 1
-          ? ' recent Develop investigation across '
-          : ' recent Develop investigations across ') +
-        decimal.format(branches) +
-        (branches === 1 ? ' branch' : ' branches'),
+      probability: probability === 0 ? 'Free choice' : percent.format(probability) + ' Explore',
     }
   }
 
@@ -119,11 +111,10 @@ export default class MissionTransformer extends BaseTransformer<MissionPage> {
         checks:
           decimal.format(s.research.checks) +
           (s.research.checks === 1 ? ' independent check' : ' independent checks'),
-        tests:
-          s.kind === 'hypothesis'
-            ? decimal.format(s.research.tests) +
-              (s.research.tests === 1 ? ' recorded test' : ' recorded tests')
-            : null,
+        tests: s.types.includes('hypothesis')
+          ? decimal.format(s.research.tests) +
+            (s.research.tests === 1 ? ' recorded test' : ' recorded tests')
+          : null,
         active: s.research.active.map((b) => ({
           branch: this.commit(b.branch),
           count: decimal.format(b.researchers),
@@ -148,7 +139,8 @@ export default class MissionTransformer extends BaseTransformer<MissionPage> {
       filesOffset: this.resource.files,
       nextFiles: s.nextFiles ?? null,
       parent: s.parent ? this.commit(s.parent) : null,
-      kind: s.kind,
+      types: s.types,
+      typeLabel: PublicationTypes.label(s.types),
       owner: s.owner,
       summary: s.summary,
       hypothesis: s.hypothesis,

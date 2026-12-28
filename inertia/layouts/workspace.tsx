@@ -2,8 +2,9 @@ import { Head, usePage } from '@inertiajs/react'
 import { Form, Link } from '@adonisjs/inertia/react'
 import type { ReactNode } from 'react'
 
+const appName = import.meta.env.VITE_APP_NAME || 'OpenSwarm'
 const titles: Record<string, string> = {
-  'home': 'Missions',
+  'directory': 'Missions',
   'login': 'Sign in',
   'authorize': 'Connect a device',
   'device_status': 'Device authorization',
@@ -16,16 +17,17 @@ export default function Workspace({ children }: { children: ReactNode }) {
   const {
     flash,
     component,
-    props: { signedIn, researchEnabled, beyondEnabled },
+    props: { signedIn, researchEnabled },
   } = usePage()
-  const title = titles[component] ?? 'OpenSwarm'
+  const title = titles[component] ?? appName
+  const account = ['login', 'authorize', 'device_status'].includes(component)
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
-      <Head title={title} />
+      <Head title={title === appName ? appName : title + ' - ' + appName} />
       <header className="border-b border-slate-800">
         <div className="mx-auto flex max-w-[1392px] flex-wrap items-center gap-x-8 gap-y-3 px-5 py-4 sm:px-9">
           <Link
-            route="home"
+            route="directory"
             className="flex items-center gap-2 text-lg font-semibold tracking-tight"
           >
             <svg
@@ -52,37 +54,34 @@ export default function Workspace({ children }: { children: ReactNode }) {
             </svg>
             OpenSwarm
           </Link>
-          <nav
-            className="order-last flex w-full flex-wrap gap-x-5 gap-y-2 text-sm sm:order-none sm:w-auto sm:gap-x-6"
-            aria-label="Missions"
-          >
-            <Link
-              route="tracklets"
-              className={title === 'Tracklets' ? 'text-teal-300' : 'text-slate-400'}
+          {!account && (
+            <nav
+              className="order-last flex w-full flex-wrap gap-x-5 gap-y-2 text-sm sm:order-none sm:w-auto sm:gap-x-6"
+              aria-label="Missions"
             >
-              Tracklets
-            </Link>
-            <Link
-              route="mosaic"
-              className={title === 'Mosaic' ? 'text-teal-300' : 'text-slate-400'}
-            >
-              Mosaic
-            </Link>
-            {beyondEnabled && (
-              <Link route="beyond-neptune" className="text-slate-400">
-                Beyond Neptune
-              </Link>
-            )}
-            {researchEnabled && (
               <Link
-                route="neptune"
-                aria-current={title === 'Neptune Benchmark' ? 'page' : undefined}
-                className={title === 'Neptune Benchmark' ? 'text-teal-300' : 'text-slate-400'}
+                route="tracklets"
+                className={title === 'Tracklets' ? 'text-teal-300' : 'text-slate-400'}
               >
-                Neptune Benchmark
+                Tracklets
               </Link>
-            )}
-          </nav>
+              <Link
+                route="mosaic"
+                className={title === 'Mosaic' ? 'text-teal-300' : 'text-slate-400'}
+              >
+                Mosaic
+              </Link>
+              {researchEnabled && (
+                <Link
+                  route="neptune"
+                  aria-current={title === 'Neptune Benchmark' ? 'page' : undefined}
+                  className={title === 'Neptune Benchmark' ? 'text-teal-300' : 'text-slate-400'}
+                >
+                  Neptune Benchmark
+                </Link>
+              )}
+            </nav>
+          )}
           <div className="ml-auto">
             {signedIn ? (
               <Form options={{ preserveScroll: true }} route="sign_out" errorBag="signOut">

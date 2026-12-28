@@ -1,11 +1,10 @@
 import { Link } from '@adonisjs/inertia/react'
 import { usePage } from '@inertiajs/react'
 import type { ReactNode } from 'react'
-import type { Data } from '@generated/data'
+import type { BoardProps } from '~/types'
 
-export default function Evidence({ data, children }: { data: Data.Mission; children?: ReactNode }) {
+export default function Evidence({ data, route, children }: BoardProps & { children?: ReactNode }) {
   const s = data.selection
-  const route = data.slug
   const { missionCommands } = usePage().props
   if (!s)
     return (
@@ -42,7 +41,7 @@ export default function Evidence({ data, children }: { data: Data.Mission; child
       </div>
       <p className="mt-4 text-lg leading-7">{s.summary}</p>
       <p className="mt-2 text-sm text-slate-400">
-        {s.owner ?? 'OpenSwarm'} · {s.kind} · {s.research?.checks ?? s.replicationLabel}
+        {s.owner ?? 'OpenSwarm'} · {s.typeLabel} · {s.research?.checks ?? s.replicationLabel}
       </p>
       <p className="mt-2 text-xs leading-5 text-slate-400">Peer reports · {s.peerSummary}</p>
       {(s.disputed || s.needsReview) && (

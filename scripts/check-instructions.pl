@@ -6,9 +6,10 @@ use warnings;
 
 binmode STDIN, ':raw';
 binmode STDOUT, ':raw';
-my $size = read(STDIN, my $bytes, 16385);
-die "Expected 1 to 16384 bytes of reviewed Markdown\n"
-    unless defined($size) && $size > 0 && $size <= 16384 && eof(STDIN);
+my $limit = 32 * 1024;
+my $size = read(STDIN, my $bytes, $limit + 1);
+die "Expected 1 to $limit bytes of reviewed Markdown\n"
+    unless defined($size) && $size > 0 && $size <= $limit && eof(STDIN);
 
 my $text = $bytes;
 die "Expected UTF-8 Markdown without NUL bytes\n"

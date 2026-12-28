@@ -10,6 +10,7 @@
 */
 
 import { Env } from '@adonisjs/core/env'
+import { beyondEnvironment } from '#missions/beyond-neptune/env'
 
 export default await Env.create(new URL('../', import.meta.url), {
   // Node
@@ -42,17 +43,12 @@ export default await Env.create(new URL('../', import.meta.url), {
   SWARM_EVENTS_KEY: Env.schema.secret.optional(),
   SWARM_SCHEDULER_EMAIL: Env.schema.string.optional(),
   SWARM_SCHEDULER_KEY: Env.schema.secret.optional(),
-  SWARM_BEYOND_NEPTUNE: Env.schema.boolean.optional(),
+  ...beyondEnvironment,
   SWARM_AGENT_SANDBOX: Env.schema.boolean.optional(),
-  SWARM_SCREENING_BEYOND_NEPTUNE: Env.schema.boolean.optional(),
-  SWARM_BEYOND_SHARING: Env.schema.boolean.optional(),
   SWARM_RESEARCH: Env.schema.boolean.optional(),
-  SWARM_ADAPTIVE_EXPLORATION: Env.schema.boolean.optional(),
   SWARM_LFS_WRITES: Env.schema.boolean.optional(),
   PACK_PUBLIC_KEY: Env.schema.string.optional(),
   PACK_RUN_ID: Env.schema.string.optional(),
-  SWARM_SCREENING_TOKEN_BEYOND_NEPTUNE: Env.schema.secret.optional(),
-  SWARM_EDITORIAL_TOKEN_BEYOND_NEPTUNE: Env.schema.secret.optional(),
   SWARM_EMBEDDINGS: Env.schema.boolean.optional(),
   SWARM_GEMINI_API_KEY: Env.schema.secret.optional(),
   GOOGLE_CLOUD_PROJECT: Env.schema.string.optional(),

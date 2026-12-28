@@ -20,6 +20,7 @@ export default class BeyondReviewService {
     const affected = changed ? await this.#affected(mission, changed, trx) : null
     const inputs = changed ? this.#inputs(mission, changed, trx) : null
     await this.#repeats(mission, inputs, trx)
+    await this.#completions(mission, affected, trx)
     await this.#findings(mission, inputs, trx)
     await this.#decide(mission, affected, trx)
     await this.#bodyCredits(mission, affected, trx)
@@ -85,29 +86,53 @@ export default class BeyondReviewService {
 
   async #repeats(mission: string, inputs: ReviewSelection, trx: Trx) {
     await trx.rawQuery(
-      `WITH targets AS (:ids), votes AS (
-        SELECT t.oid, p.kind, p.disputed, coalesce(bool_or(v.outcome='disagrees'),false) AS dissent,
+      `WITH touched AS MATERIALIZED (:ids), targets AS (
+        SELECT oid FROM touched UNION
+        SELECT source FROM edges WHERE mission=:mission AND relation='tests'
+          AND dependent IN (SELECT oid FROM touched)
+      ), votes AS (
+        SELECT t.oid, p.kind, p.disputed, c.types @> ARRAY['algorithm'] AS algorithm,
+          c.types @> ARRAY['observation'] AS observation, coalesce(bool_or(v.outcome='disagrees'),false) AS dissent,
           coalesce(bool_or(v.outcome='agrees'),false) AS repeated
         FROM targets t LEFT JOIN beyond_public p ON p.oid=t.oid AND p.mission=:mission
+        LEFT JOIN contributions c ON (c.mission,c.oid)=(p.mission,p.oid)
         LEFT JOIN beyond_public v ON v.mission=:mission AND v.repeat_of=t.oid
           AND v.owner<>p.owner AND NOT v.disputed
-        GROUP BY t.oid,p.kind,p.disputed
+        GROUP BY t.oid,p.kind,p.disputed,c.types
       ), totals AS (
-        SELECT v.*,coalesce(NOT disputed AND NOT dissent AND kind='hypothesis',false) AS hypothesis,
+        SELECT v.*,coalesce(NOT disputed AND NOT dissent AND algorithm,false) AS published_algorithm,
+          coalesce(NOT disputed AND NOT dissent AND observation,false) AS published_observation,
+          coalesce(NOT disputed AND NOT dissent AND kind='hypothesis',false) AS hypothesis,
           coalesce(NOT disputed AND NOT dissent AND repeated,false) AS reproduction
         FROM votes v
+      ), testing AS (
+        SELECT v.*,v.hypothesis AND EXISTS (
+          SELECT 1 FROM edges e JOIN beyond_public t ON (t.mission,t.oid)=(e.mission,e.dependent)
+          WHERE e.mission=:mission AND e.source=v.oid AND e.relation='tests' AND e.tested_at IS NOT NULL
+        ) AS tested
+        FROM totals v
       ), changed AS (
-        SELECT v.*,r.counted_hypothesis,r.counted_reproduction
-        FROM totals v JOIN beyond_reports r ON r.mission=:mission AND r.oid=v.oid
-        WHERE (r.dissent,r.repeated,r.counted_hypothesis,r.counted_reproduction)
-          IS DISTINCT FROM (v.dissent,v.repeated,v.hypothesis,v.reproduction)
+        SELECT v.*,r.counted_algorithm,r.counted_hypothesis,r.counted_reproduction,
+          r.counted_observation,r.counted_tested
+        FROM testing v JOIN beyond_reports r ON r.mission=:mission AND r.oid=v.oid
+        WHERE (r.dissent,r.repeated,r.counted_algorithm,r.counted_hypothesis,r.counted_reproduction,
+          r.counted_observation,r.counted_tested)
+          IS DISTINCT FROM (v.dissent,v.repeated,v.published_algorithm,v.hypothesis,v.reproduction,
+            v.published_observation,v.tested)
       ), updated AS (
         UPDATE beyond_reports r SET dissent=v.dissent,repeated=v.repeated,
-          counted_hypothesis=v.hypothesis,counted_reproduction=v.reproduction
+          counted_algorithm=v.published_algorithm,counted_hypothesis=v.hypothesis,counted_reproduction=v.reproduction,
+          counted_observation=v.published_observation,counted_tested=v.tested
         FROM changed v WHERE r.mission=:mission AND r.oid=v.oid
-        RETURNING v.hypothesis::int-v.counted_hypothesis::int AS ideas,
+        RETURNING v.published_observation::int-v.counted_observation::int AS observations,
+          v.tested::int-v.counted_tested::int AS tested,
+          v.published_algorithm::int-v.counted_algorithm::int AS algorithms,
+          v.hypothesis::int-v.counted_hypothesis::int AS ideas,
           v.reproduction::int-v.counted_reproduction::int AS results
       ), delta(metric,n) AS (
+        SELECT 'observations',sum(observations) FROM updated UNION ALL
+        SELECT 'tested',sum(tested) FROM updated UNION ALL
+        SELECT 'algorithms',sum(algorithms) FROM updated UNION ALL
         SELECT 'hypotheses',sum(ideas) FROM updated UNION ALL
         SELECT 'reproductions',sum(results) FROM updated
       )
@@ -117,6 +142,34 @@ export default class BeyondReviewService {
         mission,
         ids:
           inputs?.query ??
+          trx.knexRawQuery('SELECT oid FROM beyond_reports WHERE mission=?', [mission]),
+      }
+    )
+  }
+
+  // A repeat becomes private when its source does. The affected set includes
+  // both, even when they were published by different investigators.
+  async #completions(mission: string, affected: ReviewSelection, trx: Trx) {
+    await trx.rawQuery(
+      `WITH eligible AS MATERIALIZED (
+        SELECT r.oid, EXISTS (
+          SELECT 1 FROM beyond_completions c WHERE (c.mission,c.oid)=(r.mission,r.oid)
+        ) AS completed
+        FROM beyond_reports r
+        WHERE r.mission=:mission AND r.oid IN (:ids)
+      ), changed AS (
+        UPDATE beyond_reports r SET counted_completion=i.completed
+        FROM eligible i WHERE r.mission=:mission AND r.oid=i.oid
+          AND r.counted_completion<>i.completed
+        RETURNING CASE WHEN i.completed THEN 1 ELSE -1 END AS delta
+      )
+      INSERT INTO beyond_counts(mission,metric,amount)
+      SELECT :mission,'completed',sum(delta) FROM changed HAVING sum(delta)<>0
+      ON CONFLICT (mission,metric) DO UPDATE SET amount=beyond_counts.amount+excluded.amount`,
+      {
+        mission,
+        ids:
+          affected?.query ??
           trx.knexRawQuery('SELECT oid FROM beyond_reports WHERE mission=?', [mission]),
       }
     )

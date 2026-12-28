@@ -1,13 +1,16 @@
 import router from '@adonisjs/core/services/router'
 import { middleware } from '#start/kernel'
 import { traffic } from '#start/limiter'
+import beyond from './config.js'
+
+const { site } = router.named({ site: () => import('#missions/beyond-neptune/site_middleware') })
 
 // flow-allow routing: mission controllers live outside Adonis' generated app registry.
 router
   .group(() => {
     router
       .get('/', [() => import('#missions/beyond-neptune/progress_controller'), 'show'])
-      .as('beyond-neptune')
+      .as('home')
     router
       .group(() => {
         router
@@ -38,5 +41,4 @@ router
       })
       .as('beyond')
   })
-  .prefix('/m/beyond-neptune')
-  .use([traffic, middleware.silentAuth(), middleware.mission({ slug: 'beyond-neptune' })])
+  .use([traffic, site(), middleware.silentAuth(), middleware.mission({ slug: beyond.slug })])

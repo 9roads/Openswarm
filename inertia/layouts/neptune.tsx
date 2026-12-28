@@ -85,7 +85,7 @@ export default function NeptuneLayout({ children, signedIn }: InertiaProps) {
         {children}
       </main>
       <footer className="np-footer np-wrap">
-        <Link route="home" className="np-wordmark">
+        <Link route="directory" className="np-wordmark">
           OpenSwarm
         </Link>
         <nav aria-label="Other missions">

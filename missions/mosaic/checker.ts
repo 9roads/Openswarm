@@ -16,7 +16,11 @@ export default class GridChecker {
   verify({ input, record }: Submission): Verdict {
     const rows = input.rows as string[]
     const matched = this.#matchedLines(rows)
-    const outcome = record.kind === 'hypothesis' ? 'unscored' : matched === 10 ? 'passed' : 'failed'
+    const outcome = record.types.includes('hypothesis')
+      ? 'unscored'
+      : matched === 10
+        ? 'passed'
+        : 'failed'
     return {
       checker,
       dataset: digest(JSON.stringify(clues)),

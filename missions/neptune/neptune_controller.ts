@@ -82,11 +82,14 @@ export default class NeptuneController {
             .first(),
           db
             .from('assessed_contributions as c')
+            .join('contributions as report', (j) =>
+              j.on('report.mission', 'c.mission').on('report.oid', 'c.oid')
+            )
             .leftJoin('owners as o', 'o.id', 'c.owner')
             .where({ 'c.mission': slug, 'c.visible': true })
             .select(
               'c.oid',
-              'c.kind',
+              'report.types',
               'c.summary',
               'c.created_at as created',
               'c.disputed',

@@ -23,5 +23,7 @@
 !lib/**
 !types/**
 !cli/**
+cli/**/__pycache__/
+cli/*.test
 !commands/**
 !walgit/research-tests.json

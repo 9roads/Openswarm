@@ -1,5 +1,5 @@
 import PositionTest from '#missions/beyond-neptune/position_test'
-import type { Evidence, Finding } from '#types/beyond_neptune'
+import type { Evidence, Finding } from '#missions/beyond-neptune/types/research'
 
 const visit = {
   inputs: ['held'],

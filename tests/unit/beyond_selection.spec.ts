@@ -1,7 +1,7 @@
 import { test } from '@japa/runner'
 import { digest } from '#lib/protocol'
 import CheckSelection from '#missions/beyond-neptune/check_selection'
-import type { CheckSignals } from '#types/beyond_neptune'
+import type { CheckSignals } from '#missions/beyond-neptune/types/research'
 
 test.group('Beyond Neptune checklist draws', () => {
   test('the unweighted slot is stable while the other slots respond to evidence and attention', ({

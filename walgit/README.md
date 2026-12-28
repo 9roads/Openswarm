@@ -15,7 +15,9 @@ changing resolved versions.
 
 ## Listener contract
 
-An unset `SWARM_REPOS` retains upstream behavior. Local development uses this
+The private instructions writer sets `SWARM_RETAIN_EVENTS=1` for the same
+checkpoint overlap while leaving the HTTP gate disabled. With neither variable
+set, the upstream checkpoint policy applies. Local development uses this
 only on private loopback listeners for provisioning and README updates.
 The [production entrypoint](cloud.sh)
 requires an explicit allowlist. Use a dedicated listener. With that variable set,
@@ -48,6 +50,17 @@ without a checkout. Incoming objects unrelated to the permitted snapshot fail
 admission. Approved inputs and the SHA-256 digest of the raw tree go to the
 signed callback. A rejection or timeout before approval drops the private stage.
 A lost response after promotion requires exact-ref reconciliation.
+
+On a Swarm writer, a checkpoint retains segments covering the last 256
+entries for the event bridge. Serving readers continue from the checkpoint.
+The bridge verifies a contiguous sequence before publishing or advancing
+its cursor. If another checkpoint wins during the read, delivery retries
+from the durable cursor. A longer outage can still exceed the overlap and
+trigger the two-way audit. Run reconciliation throughout the pilot and schedule
+periodic full audits for lost notifications. Apply the `audit_id` migration
+before starting the updated app. A new gap restarts both scans with a new
+ID so an older audit cannot erase the request. Ordinary retries resume at
+the last saved page.
 
 For a two-way audit the app selects up to 16 published receipts before
 requesting the next Git page. The first request also checks that the instructions branch exists.
@@ -91,7 +104,7 @@ the CLI's [credential pattern](../lib/protocol.ts). Review the contents for
 private data as well. The Git image includes Perl. A standalone provisioning
 host needs Git and Perl to run `scripts/make-instructions.sh`.
 
-For an existing local pilot, review the complete UTF-8 README (1–16,384 bytes)
+For an existing local pilot, review the complete UTF-8 README (1–32,768 bytes)
 and run this command as the operator. Choose the active Compose profile.
 
 ```sh
@@ -129,6 +142,8 @@ export SWARM_APP_URL=http://app:3333
 export SWARM_RESEARCH=true SWARM_LFS_WRITES=true
 export SWARM_BEYOND_NEPTUNE=true SWARM_BEYOND_SHARING=true
 export SWARM_SCREENING_TOKEN_BEYOND_NEPTUNE=$(openssl rand -hex 32)
+npm run cli:tools
+npm run test:cli
 node scripts/check_lfs_transport.mjs
 python3 -m unittest discover -s scripts/research -v
 node --import=@poppinss/ts-exec --test scripts/git_bridge.test.mjs

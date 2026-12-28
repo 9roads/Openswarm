@@ -308,7 +308,7 @@ if (process.argv[2] === 'fixture') {
           JSON.stringify({
             v: 1,
             scope: 'toy-01',
-            kind: 'result',
+            types: ['analysis'],
             summary: 'Bench ' + i,
             links: [],
           })

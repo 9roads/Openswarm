@@ -1,9 +1,12 @@
 import { Link } from '@adonisjs/inertia/react'
 import Story from './story'
 import EditorArt from './editor_art'
-import type { Edition } from './types'
+import type { View } from './types'
 
-export default function Daily({ editions: [today, ...earlier] }: { editions: Edition[] }) {
+export default function Daily({
+  update: today,
+  earlier,
+}: Pick<View<'progress'>, 'update' | 'earlier'>) {
   if (!today) return null
   return (
     <section className="bn-part bn-reading" aria-labelledby="daily-title">
@@ -16,14 +19,14 @@ export default function Daily({ editions: [today, ...earlier] }: { editions: Edi
       <Story edition={today} key={today.id} folded />
       {!!earlier.length && (
         <div className="bn-earlier">
-          {earlier.map(({ id, date, headline, drawing }) => (
+          {earlier.map(({ id, date, title, drawing }) => (
             <article key={id} className="bn-box">
               <EditorArt cover drawing={drawing} />
               <div>
                 <p className="bn-date">{date}</p>
                 <h3>
                   <Link route="beyond.history" qs={{ edition: id }}>
-                    {headline.split('\n')[0]}
+                    {title}
                   </Link>
                 </h3>
               </div>
