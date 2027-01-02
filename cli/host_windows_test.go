@@ -44,6 +44,30 @@ func TestWindowsDeepWorkspace(t *testing.T) {
 	}
 }
 
+func TestWindowsSparseAllocation(t *testing.T) {
+	home, outside := privateTemp(t), privateTemp(t)
+	dir := filepath.Join(home, "mission")
+	check(t, privateDir(dir))
+	disk := filepath.Join(dir, "disk")
+	f := must(os.Create(disk))
+	defer f.Close()
+	var returned uint32
+	check(t, windows.DeviceIoControl(windows.Handle(f.Fd()), windows.FSCTL_SET_SPARSE, nil, 0, nil, 0, &returned, nil))
+	must(f.WriteAt([]byte{1}, 32*MiB-1))
+	check(t, f.Sync())
+	check(t, f.Close())
+	first := windowsAllocation(home, dir)
+	if first == nil || *first == 0 || *first >= MiB {
+		t.Fatal("expected only the written region of a sparse file")
+	}
+	check(t, os.Link(disk, filepath.Join(dir, "second-link")))
+	check(t, os.WriteFile(filepath.Join(outside, "unrelated"), make([]byte, MiB), 0600))
+	check(t, linkDirectory(outside, filepath.Join(dir, "junction")))
+	if next := windowsAllocation(home, dir); next == nil || *next != *first || windowsAllocation(home, outside) != nil {
+		t.Fatal("counted an unrelated file or the same allocation twice")
+	}
+}
+
 func TestWindowsLockSurvivesOnlyItsOwner(t *testing.T) {
 	if len(os.Args) > 2 && os.Args[len(os.Args)-2] == "--" {
 		// End this helper without running the release callback.
@@ -362,7 +386,10 @@ func checkInstalledMission(t *testing.T, local sandboxHost, run func(...string) 
 			t.Fatal("expected the original detached disk and verified tools")
 		}
 		check(t, defaults.verify(s, false))
-		t.Logf("Verified %d GiB disk and guest resources: %v, SDK allocatedBytes=%d", defaults.Disk, must(defaults.capacity(s)), current.integer("allocatedBytes"))
+		if current.integer("allocatedBytes") <= 0 {
+			t.Fatal("missing host allocation for the mission VM")
+		}
+		t.Logf("Verified %d GiB disk and guest resources: %v, NTFS allocatedBytes=%d", defaults.Disk, must(defaults.capacity(s)), current.integer("allocatedBytes"))
 		return s
 	}
 	first := verify(status)

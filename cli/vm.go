@@ -133,7 +133,7 @@ func (v *missionVM) status() (object, error) {
 		return nil, err
 	}
 	verified := v.verify(s, &r, false) == nil && (!r.Provisioned || r.Helpers == helperID())
-	out := object{"id": s.ID(), "name": s.Name(), "status": string(info.Status), "manualStop": r.Manual, "limits": r.Limits, "verified": verified, "provisioned": r.Provisioned, "image": r.Image, "remainingSeconds": 0, "diskBytes": nil, "memoryLimitBytes": nil, "allocatedBytes": 0}
+	out := object{"id": s.ID(), "name": s.Name(), "status": string(info.Status), "manualStop": r.Manual, "limits": r.Limits, "verified": verified, "provisioned": r.Provisioned, "image": r.Image, "remainingSeconds": 0, "diskBytes": nil, "memoryLimitBytes": nil, "allocatedBytes": nil}
 	if storage.AllocatedBytes != nil {
 		out["allocatedBytes"] = *storage.AllocatedBytes
 	}

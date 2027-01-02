@@ -227,6 +227,9 @@ func TestOnlyOneRunningMissionAndExactOfflineStop(t *testing.T) {
 func TestMissionDiskBudget(t *testing.T) {
 	r := newTestRig(t)
 	disk := r.join(t)
+	if allocated, ok := must(r.vm.status())["allocatedBytes"]; !ok || allocated != nil {
+		t.Fatal("an unavailable allocation must be reported as unknown")
+	}
 	if disk.state().Limits.Disk != 10 || disk.state().Config.obj("spec").obj("image").obj("Oci").obj("root_disk").integer("size_mib") != 10240 {
 		t.Fatal("expected a 10 GiB managed mission disk")
 	}

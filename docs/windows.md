@@ -14,6 +14,11 @@ of installed RAM, 4 GiB plus 256 MiB available and 11 GiB of free space.
 The shared mission disk defaults to 10 GiB, with additional host space for
 the runtime and caches. Existing disks never shrink.
 
+Run `openswarm vm status --json` to check `limits.diskGiB` and `allocatedBytes`.
+The first is the disk capacity. The second counts host storage allocated to
+that mission, excluding shared images and runtime files. A sparse disk can
+start much smaller than its capacity. An unavailable measurement is `null`.
+
 ## Get a test build
 
 Use a reviewed commit from the [Windows CLI workflow](https://github.com/9roads/Openswarm/actions/workflows/windows.yml)
