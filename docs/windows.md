@@ -81,17 +81,18 @@ simulated VM lifecycle. A separate process installs and verifies the pinned
 SDK DLL, runtime and firmware in a disposable home. The Linux contracts
 cover the POSIX stock Git and Python fixtures.
 
-The hosted x64 job creates a temporary standard account on its disposable
-worker and removes it afterward. The job requires WHP. It boots a guest,
-verifies its resources and installs the tools used on first join, including
-Git, Git LFS and uv. It writes a file as the research user on a detached
-10 GiB disk and checks the disk, tools and file after a restart. It also
-checks the packaged installer with agent setup, the installed skill and `doctor`.
+The hosted x64 job requires WHP and uses a temporary standard account.
+The installed CLI signs in to a local test server and joins an instructions-only
+mission. Git on the CI worker serves the README. Git in the guest fetches it.
+Two agent profiles join the same 10 GiB disk. Separate CLI processes stop and
+restart the VM, then read the mission again. The test checks the disk identity,
+installed tools and a saved draft. It also checks the packaged installer with
+agent setup, the installed skill and `doctor`.
 
 The hosted ARM64 job reports whether guest boot ran. A skipped boot leaves
 virtualization unverified. For a mandatory ARM64 check, provision a disposable
-Windows ARM64 Actions worker with the `openswarm-whp` label, WHP active and
-an unelevated account. Restrict it to trusted builds. Dispatch the workflow
+Windows ARM64 Actions worker with the `openswarm-whp` label, WHP active, Git
+on PATH and an unelevated account. Restrict it to trusted builds. Dispatch the workflow
 on master with `require_arm64_whp` enabled. Delete the worker after the job.
 
 Before publishing either target, verify installation on clean hardware,

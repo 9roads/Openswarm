@@ -93,13 +93,25 @@ func TestWindowsInstalledCLI(t *testing.T) {
 	if binary == "" {
 		t.Skip("requires a verified Windows candidate")
 	}
-	home := privateTemp(t)
+	checkInstalledCLI(t, binary, privateTemp(t), "", nil)
+}
+
+func checkInstalledCLI(t *testing.T, binary, home, git string, local sandboxHost) {
+	t.Helper()
+	mux := http.NewServeMux()
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	var info object
+	if local != nil {
+		info = serveInstructions(t, mux, git, server.URL)
+	}
+	second := newID()
 	id := object{"owner": newID(), "agent": newID()}
 	token := "test-" + newID()
 	var mu sync.Mutex
 	var challenge string
 	var revoked bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		var body object
@@ -121,23 +133,34 @@ func TestWindowsInstalledCLI(t *testing.T) {
 			revoked = r.Method == "DELETE"
 			_, _ = w.Write(jsonBytes(id))
 			return
+		case info != nil && auth == "Bearer "+token && !revoked && r.Method == "GET" && r.URL.Path == "/api/v1/missions/sample":
+			_, _ = w.Write(jsonBytes(info))
+			return
+		case info != nil && auth == "Bearer "+token && !revoked && r.Method == "POST" && r.URL.Path == "/api/v1/agents":
+			if json.NewDecoder(r.Body).Decode(&body) == nil && body.str("profile") == "second" {
+				_, _ = w.Write(jsonBytes(object{"owner": id["owner"], "device": id["agent"], "agents": []any{object{"profile": "second", "agent": second}}}))
+				return
+			}
 		}
 		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusBadRequest)
-	}))
-	defer server.Close()
+	})
 	c := client{home: home, root: filepath.Join(home, ".local", "state", "openswarm"), origin: server.URL}
-	run := func(action string) object {
+	run := func(args ...string) object {
 		t.Helper()
-		cmd := exec.Command(binary, action, "--json")
+		cmd := exec.Command(binary, append(args, "--json")...)
 		cmd.Env = []string{"SWARM_API=" + server.URL}
 		for k, v := range must(runtimeEnvironment(home)) {
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}
+		var diagnostics bytes.Buffer
+		cmd.Stderr = &diagnostics
 		out, err := cmd.Output()
-		check(t, err)
-		if bytes.Contains(out, []byte(token)) {
+		if bytes.Contains(out, []byte(token)) || bytes.Contains(diagnostics.Bytes(), []byte(token)) {
 			t.Fatal("device token in command output")
+		}
+		if err != nil {
+			t.Fatalf("openswarm %v: %s %s (%v)", args, out, &diagnostics, err)
 		}
 		return must(parseObject(out))
 	}
@@ -146,6 +169,9 @@ func TestWindowsInstalledCLI(t *testing.T) {
 	t.Cleanup(func() { _, _ = c.credential("erase", row, "") })
 	if !loggedIn.flag("authenticated") || run("login").str("owner") != id.str("owner") || run("workspace").str("agent") != id.str("agent") {
 		t.Fatal("stored login did not survive a fresh process")
+	}
+	if local != nil {
+		checkInstalledMission(t, local, run, info.str("instructions"))
 	}
 	if !run("logout").flag("revoked") || exists(c.accountFile()) || must(c.credential("get", row, "")) != "" {
 		t.Fatal("logout did not remove the device")
@@ -215,6 +241,8 @@ func TestWindowsMicrosandbox(t *testing.T) {
 	check(t, privateDir(c.root))
 	// Acquisition and resolution do not start a VM, even on an elevated runner.
 	requireWHP := os.Getenv("OPENSWARM_REQUIRE_WHP") == "True"
+	binary := os.Getenv("OPENSWARM_TEST_CLI")
+	git, gitErr := exec.LookPath("git")
 	local := must(prepareRuntime(&c, true, pins[platform()]))
 	if must(msb.RuntimeVersion()) != sdkVersion {
 		t.Fatal("unexpected SDK DLL version")
@@ -237,55 +265,114 @@ func TestWindowsMicrosandbox(t *testing.T) {
 		must(checkHost(vmHome(&c), defaults.Memory, defaults.Disk*1024))
 		effective := must(setupProbe(local, c.root))
 		t.Logf("Verified WHP guest: %v", effective)
-		checkDetachedRestart(t, local)
+		check(t, gitErr)
+		if !filepath.IsAbs(binary) {
+			t.Fatal("expected a verified Windows candidate")
+		}
+		checkInstalledCLI(t, binary, home, git, local)
 	})
 }
 
-// An attached setup probe cannot establish that a detached mission disk
-// survives shutdown. Exercise that path on a fresh, disposable runtime.
-func checkDetachedRestart(t *testing.T, local sandboxHost) {
+// Serve just one synthetic, instructions-only commit over the Git protocol.
+// Git on the CI worker stands in for WalGit. Participants only use guest Git.
+func serveInstructions(t *testing.T, mux *http.ServeMux, git, origin string) object {
+	t.Helper()
+	dir := privateTemp(t)
+	command := func(args ...string) *exec.Cmd {
+		cmd := exec.Command(git, args...)
+		cmd.Dir = dir
+		cmd.Env = append(gitEnv(), "GIT_PROTOCOL=version=2")
+		return cmd
+	}
+	must(command("init", "--template=", "--object-format=sha1", "-b", "main").Output())
+	check(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("Disposable mission\n"), 0600))
+	must(command("add", "README.md").Output())
+	must(command("-c", "user.name=OpenSwarm", "-c", "user.email=ci@example.invalid", "commit", "-m", "Instructions").Output())
+	tip := strings.TrimSpace(string(must(command("rev-parse", "HEAD").Output())))
+	mux.HandleFunc("/openswarm/sample.git/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Git-Protocol") != "version=2" {
+			t.Error("unexpected Git request or credential")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		args := []string{"upload-pack", "--stateless-rpc"}
+		kind := "result"
+		switch {
+		case r.Method == "GET" && r.URL.RequestURI() == "/openswarm/sample.git/info/refs?service=git-upload-pack":
+			args = append(args, "--advertise-refs")
+			kind = "advertisement"
+		case r.Method == "POST" && r.URL.Path == "/openswarm/sample.git/git-upload-pack":
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		cmd := command(append(args, ".")...)
+		cmd.Stdin = http.MaxBytesReader(w, r.Body, 65536)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-git-upload-pack-"+kind)
+		_, _ = w.Write(out)
+	})
+	return exampleMission(origin, "sample").merge(object{"instructions": tip, "repo": "openswarm/sample", "url": origin + "/openswarm/sample.git"})
+}
+
+// Each command exits before the next starts. A single SDK handle cannot
+// establish that another process can attach to the same detached disk.
+func checkInstalledMission(t *testing.T, local sandboxHost, run func(...string) object, tip string) {
 	t.Helper()
 	ctx := context.Background()
-	name := "os-" + digest([]byte(newID()))[:24]
-	l := defaults
-	// First join may spend up to eight minutes installing the guest tools.
-	l.Lifetime = 600
-	must(local.capacity(l.Memory, l.Disk*1024))
-	first := must(local.Create(ctx, name, l, false))
+	if len(must(local.List(ctx))) != 0 {
+		t.Fatal("expected a fresh disposable runtime")
+	}
+	// TestWindowsMicrosandbox created a new private home solely for this test.
 	defer func() {
 		for _, s := range must(local.List(ctx)) {
-			if s.Name() == name && s.ID() == first.ID() {
-				check(t, s.Destroy(ctx, msb.WithDestroyForce(), msb.WithDestroyTimeout(10*time.Second)))
-			}
+			check(t, s.Destroy(ctx, msb.WithDestroyForce(), msb.WithDestroyTimeout(10*time.Second)))
 		}
 		if len(must(local.List(ctx))) != 0 {
 			t.Error("disposable VM cleanup incomplete")
 		}
 	}()
-	verify := func(s machine) {
-		t.Helper()
-		if s.ID() == "" || s.ID() != first.ID() || must(s.OwnsLifecycle()) {
-			t.Fatal("expected the original detached disk")
-		}
-		check(t, l.verify(s, false))
-		t.Logf("Verified %d GiB disk and guest resources: %v", l.Disk, must(l.capacity(s)))
+	joined := run("join", "sample")
+	if joined.flag("existing") || joined.str("instructions") != tip {
+		t.Fatal("first join did not fetch the instructions")
 	}
-	verify(first)
-	tools := must(provision(first, "install"))
+	status := run("vm", "status")
+	verify := func(current object) machine {
+		t.Helper()
+		s := must(local.Get(ctx, current.str("name")))
+		if s.ID() == "" || s.ID() != status.str("id") || must(s.OwnsLifecycle()) || !current.flag("verified") || !current.flag("provisioned") || current.str("status") != "running" {
+			t.Fatal("expected the original detached disk and verified tools")
+		}
+		check(t, defaults.verify(s, false))
+		t.Logf("Verified %d GiB disk and guest resources: %v, SDK allocatedBytes=%d", defaults.Disk, must(defaults.capacity(s)), current.integer("allocatedBytes"))
+		return s
+	}
+	first := verify(status)
+	tools := status.obj("tools")
 	t.Logf("Provisioned %s, %s, Python %s and uv %s", tools.str("git"), tools.str("lfs"), tools.str("python"), tools.str("uv"))
+	if !run("--agent", "second", "join", "sample").flag("existing") || len(must(local.List(ctx))) != 1 {
+		t.Fatal("second agent did not reuse the existing workspace")
+	}
 	const saveDraft = `with open("/work/homes/mission/draft", "x") as f: f.write("saved")`
 	must(toolCommand(first, "/usr/local/bin/python3", []string{"-ISB", "-c", saveDraft}, "1000:1000", 8*time.Second, nil))
-	check(t, first.Stop(ctx, msb.WithStopTimeout(10*time.Second)))
-	if must(first.Status(ctx)) != "stopped" {
+	if run("vm", "stop").str("status") != "stopped" || must(first.Status(ctx)) != "stopped" {
 		t.Fatal("guest did not stop")
 	}
-	must(local.capacity(l.Memory, 0))
-	resumed := must(local.StartDetached(ctx, name))
-	verify(resumed)
-	if !bytes.Equal(jsonBytes(tools), jsonBytes(must(provision(resumed, "verify")))) {
+	restarted := run("vm", "start")
+	resumed := verify(restarted)
+	if !bytes.Equal(jsonBytes(tools), jsonBytes(restarted.obj("tools"))) {
 		t.Fatal("guest tools changed after restart")
 	}
 	if string(must(toolCommand(resumed, "/bin/cat", []string{"/work/homes/mission/draft"}, "1000:1000", 8*time.Second, nil))) != "saved" {
 		t.Fatal("lost draft after restart")
 	}
+	if run("mission", "readme").str("text") != "Disposable mission\n" {
+		t.Fatal("mission instructions changed after restart")
+	}
+	t.Log("The installed CLI joined with two agents and recovered the mission and draft after restart.")
 }
