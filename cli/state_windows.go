@@ -45,7 +45,7 @@ func makePrivate(path string) error {
 	sa := windows.SecurityAttributes{SecurityDescriptor: sd}
 	sa.Length = uint32(unsafe.Sizeof(sa))
 	if err := windows.CreateDirectory(name, &sa); err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
-		return err
+		return os.NewSyscallError("CreateDirectory(private state)", err)
 	}
 	return nil
 }
@@ -143,7 +143,7 @@ func lock(path string) (func(), error) {
 		return nil, busy
 	}
 	if err != nil {
-		return nil, err
+		return nil, os.NewSyscallError("CreateFile(workspace lock)", err)
 	}
 	f := os.NewFile(uintptr(h), path)
 	return func() { _ = f.Close() }, nil

@@ -5,12 +5,36 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/windows"
 )
 
 const exeSuffix = ".exe"
 const downloadSuffix = ".exe"
+
+// Go's filepath.EvalSymlinks stops at NTFS junctions. Resolve the file
+// through the active junction once and keep that release for this command.
+func resolveLauncher(path string) (string, error) {
+	f, err := openRegular(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetFinalPathNameByHandle(windows.Handle(f.Fd()), &buf[0], uint32(len(buf)), 0)
+	if err != nil {
+		return "", os.NewSyscallError("GetFinalPathNameByHandle", err)
+	}
+	if n >= uint32(len(buf)) {
+		return "", errors.New("OpenSwarm launcher path too long")
+	}
+	resolved, ok := strings.CutPrefix(windows.UTF16ToString(buf[:n]), `\\?\`)
+	if !ok || !filepath.IsAbs(resolved) || len(filepath.VolumeName(resolved)) != 2 {
+		return "", errors.New("Use a local Windows drive for OpenSwarm")
+	}
+	return resolved, nil
+}
 
 // ACL and file type checks cover access on Windows. The executable lives
 // in the selected release, so a locked image never needs replacing.

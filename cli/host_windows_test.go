@@ -98,6 +98,13 @@ func TestWindowsInstalledCLI(t *testing.T) {
 
 func checkInstalledCLI(t *testing.T, binary, home, git string, local sandboxHost) {
 	t.Helper()
+	resolved, err := resolveLauncher(binary)
+	check(t, err)
+	current := filepath.Dir(filepath.Dir(binary))
+	active := must(os.Readlink(current))
+	if resolved != filepath.Join(active, executable) {
+		t.Fatal("expected the launcher to resolve into an installed release")
+	}
 	mux := http.NewServeMux()
 	server := httptest.NewServer(mux)
 	defer server.Close()
@@ -171,6 +178,9 @@ func checkInstalledCLI(t *testing.T, binary, home, git string, local sandboxHost
 		t.Fatal("stored login did not survive a fresh process")
 	}
 	if local != nil {
+		if run("doctor").str("sdk") != sdkVersion {
+			t.Fatal("the installed CLI did not resolve the pinned SDK")
+		}
 		checkInstalledMission(t, local, run, info.str("instructions"))
 	}
 	if !run("logout").flag("revoked") || exists(c.accountFile()) || must(c.credential("get", row, "")) != "" {
@@ -195,6 +205,9 @@ func TestWindowsJunctionSwitchesSkillAndBinary(t *testing.T) {
 		i := installer{home: home, prefix: filepath.Join(home, ".local"), id: digest([]byte(version)), files: map[string]artifactFile{executable: {[]byte(version), 0700}, "openswarm/SKILL.md": {[]byte(version), 0600}}}
 		check(t, i.activate())
 		active := must(os.Readlink(current))
+		if must(resolveLauncher(filepath.Join(current, executable))) != filepath.Join(active, executable) {
+			t.Fatal("launcher did not resolve to the active Windows release")
+		}
 		if !i.intact(active) {
 			t.Fatal("inactive staged release")
 		}

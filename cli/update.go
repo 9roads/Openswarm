@@ -48,9 +48,13 @@ func (a *participant) checkUpdates(info object) error {
 var runningExecutable, executableErr = func() (string, error) {
 	path, err := os.Executable()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("Locate the OpenSwarm executable: %w", err)
 	}
-	return filepath.EvalSymlinks(path)
+	resolved, err := resolveLauncher(path)
+	if err != nil {
+		return "", fmt.Errorf("Resolve the OpenSwarm launcher: %w", err)
+	}
+	return resolved, nil
 }()
 
 // Only the origin of the verified installation may supply a replacement.

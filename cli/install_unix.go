@@ -10,6 +10,8 @@ import (
 const exeSuffix = ""
 const downloadSuffix = ".bin"
 
+func resolveLauncher(path string) (string, error) { return filepath.EvalSymlinks(path) }
+
 func matchesMode(info os.FileInfo, mode os.FileMode) bool {
 	return private(info) && info.Mode() == mode
 }
