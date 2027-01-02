@@ -6,7 +6,12 @@ import assert from 'node:assert/strict'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { Participant, Participants, waitForAccountBudget } from './research/cli_fixture.mjs'
+import {
+  fixtureFetch,
+  Participant,
+  Participants,
+  waitForAccountBudget,
+} from './research/cli_fixture.mjs'
 import { join } from 'node:path'
 
 assert.match(process.env.COMPOSE_PROJECT_NAME ?? '', /^openswarm-check-[a-z0-9-]+$/)
@@ -345,7 +350,7 @@ try {
   )
   const bob = new Researcher('bob')
   const detail = bob.cli('inspect', tip)
-  const sky = await (await fetch(api + '/m/neptune/sky')).json()
+  const sky = await (await fixtureFetch(api + '/m/neptune/sky')).json()
   const report = sky.reports.find((r) => r.oid === tip)
   assert.deepEqual(report.fields, fields)
   assert.equal(report.method, project.source)
@@ -462,7 +467,7 @@ try {
   const board = bob.cli('decide')
   assert.ok(board.research.progress.confirmed >= 1)
   const candidateUrl = api + '/m/neptune/candidates/' + tip
-  const candidate = await (await fetch(candidateUrl)).json()
+  const candidate = await (await fixtureFetch(candidateUrl)).json()
   assert.equal(candidate.ready, false)
   assert.deepEqual(
     candidate.history.map((item) => item.oid),
@@ -524,7 +529,7 @@ try {
     ],
   })
   assert.equal(carol.at(review, 'push', '--complete').verdict, 'unscored')
-  const resolved = await (await fetch(candidateUrl)).json()
+  const resolved = await (await fixtureFetch(candidateUrl)).json()
   assert.deepEqual(resolved.history.find((h) => h.oid === next).objection, {
     oid: dispute,
     resolution,
@@ -534,7 +539,7 @@ try {
   assert.deepEqual(resolved.checks, candidate.checks)
   const restore = JSON.parse(ace('swarm:restore', 'neptune'))
   assert.deepEqual(restore.changes, [])
-  assert.deepEqual(await (await fetch(candidateUrl)).json(), resolved)
+  assert.deepEqual(await (await fixtureFetch(candidateUrl)).json(), resolved)
   console.log(
     'Selected exact LFS bytes in a clean checkout, reused both files, reproduced the observation and restored the graph.'
   )

@@ -3,13 +3,14 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { fixtureFetch } from './cli_fixture.mjs'
 
 export default async function checkBeyond({ Researcher, sql, ace, api, digest, check, origin }) {
   const mission = 'beyond-neptune'
   const endpoint = api + '/api/v1/missions/' + mission
   const screening = process.env.SWARM_SCREENING_BEYOND_NEPTUNE !== 'false'
   const post = async (path, token, body) => {
-    const response = await fetch(endpoint + path, {
+    const response = await fixtureFetch(endpoint + path, {
       method: 'POST',
       headers: {
         'authorization': 'Bearer ' + token,
@@ -167,7 +168,7 @@ export default async function checkBeyond({ Researcher, sql, ace, api, digest, c
   }
   // A reader follows the same instructions as the CLI: select one named
   // slice and compare its content digest. No pre-signed download links in HTML.
-  const page = await fetch(api + '/research/' + original)
+  const page = await fixtureFetch(api + '/research/' + original)
   assert.equal(page.status, 200)
   const html = await page.text()
   const embedded = html.match(/<script data-page="app" type="application\/json">([^<]+)<\/script>/)
@@ -230,7 +231,7 @@ export default async function checkBeyond({ Researcher, sql, ace, api, digest, c
   )
   if (screening) {
     assert.equal(bob.info.editorScreening, 'required')
-    const identity = await fetch(api + '/api/v1/tokens/current', {
+    const identity = await fixtureFetch(api + '/api/v1/tokens/current', {
       headers: { authorization: 'Bearer ' + bob.token, accept: 'application/json' },
       redirect: 'error',
     })

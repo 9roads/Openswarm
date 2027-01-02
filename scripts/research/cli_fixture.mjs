@@ -8,6 +8,15 @@ import { scheduler } from 'node:timers/promises'
 
 const helpers = resolve(import.meta.dirname, '../../cli')
 
+// Synchronous Git and Compose commands can block Node past the server's
+// keep-alive timeout. Close each fixture connection instead of replaying a
+// write whose outcome may already be durable.
+export function fixtureFetch(url, options = {}) {
+  const headers = new Headers(options.headers)
+  headers.set('connection', 'close')
+  return fetch(url, { ...options, headers })
+}
+
 // A write can cost five authenticated requests including permission checks
 // after boot. Leave room for a group of up to 150 of the 1800 local requests/minute.
 // Wait only for active windows in this disposable database. Do not reset the

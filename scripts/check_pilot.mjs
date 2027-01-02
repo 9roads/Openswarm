@@ -4,7 +4,12 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { Participant, Participants, waitForAccountBudget } from './research/cli_fixture.mjs'
+import {
+  fixtureFetch,
+  Participant,
+  Participants,
+  waitForAccountBudget,
+} from './research/cli_fixture.mjs'
 import { join } from 'node:path'
 
 const origin = 'http://127.0.0.1:3333'
@@ -64,12 +69,9 @@ class Agent extends Participant {
     super(check, name, ace('swarm:token', name), mission)
   }
   async request(path, body) {
-    const res = await fetch(api + path, {
+    const res = await fixtureFetch(api + path, {
       method: body ? 'POST' : 'GET',
       headers: {
-        // Synchronous Git commands and the deliberate app restart can
-        // leave a pooled socket closed before Node handles its close event.
-        'connection': 'close',
         'authorization': 'Bearer ' + this.token,
         'content-type': 'application/json',
         'accept': 'application/json',
@@ -107,7 +109,7 @@ class Contract {
     this.other = other
   }
   async request(endpoint, ticket, body, origin = url) {
-    return fetch(origin + '/' + endpoint, {
+    return fixtureFetch(origin + '/' + endpoint, {
       method: body ? 'POST' : 'GET',
       headers: {
         ...(ticket ? { authorization: 'Bearer ' + ticket } : {}),
