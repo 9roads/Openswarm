@@ -274,7 +274,7 @@ The [initial limits](../cli/policy.go) apply to the entire VM. Only
 | Setting     | Initial value                                                                  | Behavior                                                                                                                                                        |
 | ----------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Compute     | 2 vCPUs, 4 GiB RAM                                                             | Bound by host headroom. Set both allocations and maximums. Count all jobs in the VM together                                                                    |
-| Disk        | 20 GiB per shared mission disk                                                             | Verify the actual writable disk ceiling. Check free host space before provisioning and large downloads. Account separately for shared image and runtime storage |
+| Disk        | 10 GiB per shared mission disk                                                             | Verify the actual writable disk ceiling. Check free host space before provisioning and large downloads. Account separately for shared image and runtime storage |
 | Concurrency | One running VM per installation | Agents share one resource budget. Allow concurrent work in different agents’ worktrees. Keep status, stop and heartbeats available |
 | Idle        | 300 seconds                                                                    | Drain after inactivity even when there is no CLI process left                                                                                                   |
 | Command     | 900 seconds                                                                    | Start with the existing runner timeout for both `run` and `exec`. Bound overrides by the remaining VM lifetime                                                  |
@@ -288,7 +288,7 @@ saving. Apply changes at the next boot and verify the result. Refuse an
 unsupported resize and preserve the existing disk. Only the participant may
 authorize larger limits.
 
-For example, `openswarm vm config --cpus 2 --memory 4GiB --disk 20GiB`
+For example, `openswarm vm config --cpus 2 --memory 4GiB --disk 10GiB`
 shows the proposed change against the effective settings. For increases and
 `openswarm vm remove VM_ID`, require participant confirmation on a trusted
 interactive terminal showing the exact target and consequences. Refuse

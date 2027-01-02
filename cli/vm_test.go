@@ -221,8 +221,22 @@ func TestOnlyOneRunningMissionAndExactOfflineStop(t *testing.T) {
 	}
 }
 
+func TestMissionDiskBudget(t *testing.T) {
+	r := newTestRig(t)
+	disk := r.join(t)
+	if disk.state().Limits.Disk != 10 || disk.state().Config.obj("spec").obj("image").obj("Oci").obj("root_disk").integer("size_mib") != 10240 {
+		t.Fatal("expected a 10 GiB managed mission disk")
+	}
+	must(stopLocal(r.api, nil))
+	r.vm.confirm = func(string, string) error { return nil }
+	must(r.vm.configure(map[string]string{"disk": "20GiB"}))
+	if must(r.vm.open("start")).r.Limits.Disk != 20 {
+		t.Fatal("replaced existing disk limits with the new default")
+	}
+}
+
 func TestResourceChanges(t *testing.T) {
-	for _, input := range []map[string]string{{"cpus": "0"}, {"cpus": "33"}, {"memory": "2GB"}, {"memory": "65GiB"}, {"disk": "19GiB"}, {"disk": "513GiB"}, {"disk": "1.5GiB"}} {
+	for _, input := range []map[string]string{{"cpus": "0"}, {"cpus": "33"}, {"memory": "2GB"}, {"memory": "65GiB"}, {"disk": "9GiB"}, {"disk": "513GiB"}, {"disk": "1.5GiB"}} {
 		if _, err := defaults.resized(input); err == nil {
 			t.Error(input)
 		}

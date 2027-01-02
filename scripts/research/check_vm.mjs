@@ -266,7 +266,7 @@ export async function checkVm({ binary, env, other, url, sql }) {
   assert.deepEqual(running.limits, {
     cpus: 2,
     memoryMiB: 4096,
-    diskGiB: 20,
+    diskGiB: 10,
     commandSeconds: 900,
     idleSeconds: 300,
     lifetimeSeconds: 7200,
@@ -532,7 +532,7 @@ export async function checkVm({ binary, env, other, url, sql }) {
   assert.equal(command(['vm', 'config', '--cpus', '1']).status, 1)
   assert.match(command(['vm', 'remove', running.id]).stderr, /outstanding|active|dirty/)
   vm('stop')
-  assert.equal(command(['vm', 'config', '--disk', '19GiB']).status, 1)
+  assert.equal(command(['vm', 'config', '--disk', '9GiB']).status, 1)
   const resize = cli('vm', 'config', '--cpus', '1', '--memory', '2GiB')
   assert.equal(resize.changed, true)
   assert.equal(resize.limits.cpus, 1)

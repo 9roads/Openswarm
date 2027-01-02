@@ -23,7 +23,7 @@ type limits struct {
 	Command  int `json:"commandSeconds"`
 }
 
-var defaults = limits{CPUs: 2, Memory: 4096, Disk: 20, Idle: 300, Lifetime: 7200, Command: 900}
+var defaults = limits{CPUs: 2, Memory: 4096, Disk: 10, Idle: 300, Lifetime: 7200, Command: 900}
 
 func (l limits) valid() bool {
 	return l.CPUs >= 1 && l.CPUs <= 32 && l.Memory >= 1024 && l.Memory <= 65536 && l.Disk >= 1 && l.Disk <= 512 && l.Idle > 0 && l.Idle <= defaults.Idle && l.Lifetime > 0 && l.Lifetime <= defaults.Lifetime && l.Command > 0 && l.Command <= defaults.Command

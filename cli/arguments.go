@@ -27,7 +27,7 @@ const usage = "openswarm [--agent NAME] [--mission SLUG] [--attempt ID] COMMAND 
 
 var commands = []string{
 	"setup | doctor | update [--check] | login | logout | agents | workspace [--until RFC3339] | join SLUG [--pseudonym NAME] | default SLUG",
-	"vm status | vm start | vm stop | vm config [--cpus N] [--memory 4GiB] [--disk 20GiB] | vm remove VM_ID",
+	"vm status | vm start | vm stop | vm config [--cpus N] [--memory 4GiB] [--disk 10GiB] | vm remove VM_ID",
 	"mission readme | mission schema [NAME [VARIANT]] | decide [--key KEY] [--offset N] [--checks CURSOR]",
 	"search [TEXT] [--scope NAME] [--type TYPE] [--disputed] [--replicated] [GAPS] [--sort newest|oldest] [--offset N]",
 	"inspect OID [--offset N] [--links N] [--files N] | fetch OID",

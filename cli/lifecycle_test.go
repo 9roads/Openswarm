@@ -31,7 +31,7 @@ func expect(ok bool, reason string) {
 	}
 }
 
-var shortLife = limits{CPUs: 2, Memory: 4096, Disk: 20, Idle: 12, Lifetime: 35, Command: 30}
+var shortLife = limits{CPUs: 2, Memory: 4096, Disk: defaults.Disk, Idle: 12, Lifetime: 35, Command: 30}
 
 func lifecycle() {
 	c, err := newClient()
