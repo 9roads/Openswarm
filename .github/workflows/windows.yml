@@ -6,8 +6,8 @@ on:
     branches: [master]
   workflow_dispatch:
     inputs:
-      require_whp:
-        description: Also run on a disposable, non-elevated Windows x64 worker with WHP
+      require_arm64_whp:
+        description: Also run on a disposable, non-elevated Windows ARM64 worker with WHP
         type: boolean
         default: false
 
@@ -88,12 +88,17 @@ jobs:
         env:
           RELEASE: ${{ needs.build.outputs.release }}
           INSTALLER: ${{ needs.build.outputs.installer }}
-        run: ./scripts/windows/check.ps1 -Release $env:RELEASE -InstallerHash $env:INSTALLER -Arch ${{ matrix.arch }}
+        run: |
+          if ('${{ matrix.arch }}' -eq 'x64') {
+            ./scripts/windows/standard-user.ps1 -Release $env:RELEASE -InstallerHash $env:INSTALLER
+          } else {
+            ./scripts/windows/check.ps1 -Release $env:RELEASE -InstallerHash $env:INSTALLER -Arch arm64
+          }
 
   # Never queue untrusted pull request code on a private virtualization host.
-  whp:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.require_whp
-    runs-on: [self-hosted, Windows, X64, openswarm-whp]
+  arm64-whp:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.require_arm64_whp
+    runs-on: [self-hosted, Windows, ARM64, openswarm-whp]
     needs: build
     timeout-minutes: 25
     steps:
@@ -114,4 +119,4 @@ jobs:
         env:
           RELEASE: ${{ needs.build.outputs.release }}
           INSTALLER: ${{ needs.build.outputs.installer }}
-        run: ./scripts/windows/check.ps1 -Release $env:RELEASE -InstallerHash $env:INSTALLER -Arch x64 -RequireWHP
+        run: ./scripts/windows/check.ps1 -Release $env:RELEASE -InstallerHash $env:INSTALLER -Arch arm64 -RequireWHP

@@ -49,19 +49,25 @@ try {
     # PowerShell can split a bare dotted flag into '-test' and its suffix.
     & $tests '-test.v' '-test.timeout=5m' '-test.skip=^TestWindowsMicrosandbox$'
     $suiteFailed = $LASTEXITCODE -ne 0
-    if ($env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $Arch -eq 'x64') {
-        & "$PSScriptRoot/standard-user.ps1" -Binary $tests | Tee-Object -Variable runtimeLog
-        if ($runtimeLog -match 'VM boot requires an unelevated account') { throw 'Worker still elevated.' }
-    } else {
-        $env:OPENSWARM_TEST_RUNTIME = $runtime
-        $env:OPENSWARM_REQUIRE_WHP = [string]$RequireWHP.IsPresent
-        & $tests '-test.v' '-test.timeout=8m' '-test.run=^TestWindowsMicrosandbox$' |
-            Tee-Object -Variable runtimeLog
-        if ($LASTEXITCODE -ne 0) { throw 'Windows runtime verification failed.' }
-    }
+    $env:OPENSWARM_TEST_RUNTIME = $runtime
+    $env:OPENSWARM_REQUIRE_WHP = [string]$RequireWHP.IsPresent
+    & $tests '-test.v' '-test.timeout=8m' '-test.run=^TestWindowsMicrosandbox$' |
+        Tee-Object -Variable runtimeLog
+    if ($LASTEXITCODE -ne 0) { throw 'Windows runtime verification failed.' }
     if (-not ($runtimeLog -match '--- PASS: TestWindowsMicrosandbox ')) { throw 'Missing runtime test.' }
     $result = if ($runtimeLog -match '--- PASS: TestWindowsMicrosandbox/WHP ') { 'passed' } else { 'skipped' }
     if ($RequireWHP -and $result -ne 'passed') { throw 'Missing WHP guest verification.' }
+    if ($result -eq 'passed') {
+        & $installer -Release $Release -Agent codex
+        $skill = Join-Path $testHome '.agents/skills/openswarm/SKILL.md'
+        $expected = Get-FileHash -LiteralPath "tmp/windows/openswarm/$Release/SKILL.md"
+        if ((Get-FileHash -LiteralPath $skill).Hash -ne $expected.Hash) { throw 'Skill activation failed.' }
+        $doctor = & $cli doctor --json | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0 -or $doctor.platform -ne "windows-$Arch" -or $doctor.sandbox -ne 'microsandbox') {
+            throw 'Installed CLI failed its host checks.'
+        }
+        Write-Output "Verified the packaged installer, agent skill and doctor on $($doctor.platform)."
+    }
     if ($env:GITHUB_STEP_SUMMARY) {
         "Microsandbox verified on Windows $Arch. WHP guest boot $result." >> $env:GITHUB_STEP_SUMMARY
     }

@@ -76,22 +76,24 @@ decision key to start. Keep all research execution inside the mission VM.
 The Windows jobs run the packaged CLI and Go tests on native x64 and ARM64
 runners. They test offline installation, repeat activation, rejection of a
 corrupt executable, device login and logout against a loopback test server,
-credential storage, private files, lock recovery,
-shared workspaces and simulated VM lifecycle. The Linux contracts cover the
-POSIX stock Git and Python fixtures.
-A separate process installs and verifies the pinned SDK DLL, runtime and
-firmware in a disposable home. Real VM boot needs WHP and a standard user.
-The hosted x64 job creates a temporary standard account on its disposable
-worker for this check and removes the account afterward. A skipped boot
-test leaves native virtualization unverified.
+credential storage, private files, lock recovery, shared workspaces and
+simulated VM lifecycle. A separate process installs and verifies the pinned
+SDK DLL, runtime and firmware in a disposable home. The Linux contracts
+cover the POSIX stock Git and Python fixtures.
 
-For a mandatory WHP check, provision a disposable Windows x64 Actions
-worker with the `openswarm-whp` label, WHP active and an unelevated account.
-Restrict it to trusted builds. Dispatch the workflow on master with
-`require_whp` enabled. The WHP job must fail if it cannot boot and verify
-the guest, stop and restart a detached VM with a 10 GiB disk and read a
-saved file from the same disk. Delete the worker after the job.
-Before publishing either target,
-also verify installation on clean hardware, device authorization, first join,
+The hosted x64 job creates a temporary standard account on its disposable
+worker and removes it afterward. The job requires WHP. It boots a guest,
+verifies its resources, writes to a detached 10 GiB disk and checks the
+same disk and file after a restart. It also checks the packaged installer
+with agent setup, the installed skill and `doctor`.
+
+The hosted ARM64 job reports whether guest boot ran. A skipped boot leaves
+virtualization unverified. For a mandatory ARM64 check, provision a disposable
+Windows ARM64 Actions worker with the `openswarm-whp` label, WHP active and
+an unelevated account. Restrict it to trusted builds. Dispatch the workflow
+on master with `require_arm64_whp` enabled. Delete the worker after the job.
+
+Before publishing either target, verify installation on clean hardware,
+device authorization, first join,
 a shared disk across two agents, a trusted research fixture, stop and resume,
 updates and removal on that architecture.
