@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 25
     outputs:
       release: ${{ steps.package.outputs.release }}
+      installer: ${{ steps.package.outputs.installer }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -35,12 +36,17 @@ jobs:
           npm run cli:tools
           npm run cli:windows -- --tests
           release=$(node -p "require('./tmp/windows/openswarm/current.json').release")
-          echo "release=$release" >> "$GITHUB_OUTPUT"
-          echo "Windows candidate SHA-256 $release" >> "$GITHUB_STEP_SUMMARY"
+          installer=$(sha256sum tmp/windows/install.ps1 | cut -d' ' -f1)
+          printf 'release=%s\ninstaller=%s\n' "$release" "$installer" >> "$GITHUB_OUTPUT"
+          printf 'Windows candidate SHA-256 %s\n\nInstaller SHA-256 %s\n' \
+            "$release" "$installer" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
           name: openswarm-windows
-          path: tmp/windows/openswarm
+          path: |
+            tmp/windows/openswarm
+            tmp/windows/install.ps1
+            tmp/windows/README.md
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v7
@@ -70,7 +76,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: openswarm-windows
-          path: tmp/windows/openswarm
+          path: tmp/windows
       - uses: actions/download-artifact@v8
         with:
           name: windows-tests
@@ -79,7 +85,8 @@ jobs:
         shell: pwsh
         env:
           RELEASE: ${{ needs.build.outputs.release }}
-        run: ./scripts/windows/check.ps1 -Release $env:RELEASE -Arch ${{ matrix.arch }}
+          INSTALLER: ${{ needs.build.outputs.installer }}
+        run: ./scripts/windows/check.ps1 -Release $env:RELEASE -InstallerHash $env:INSTALLER -Arch ${{ matrix.arch }}
 
   # Never queue untrusted pull request code on a private virtualization host.
   whp:
@@ -95,7 +102,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: openswarm-windows
-          path: tmp/windows/openswarm
+          path: tmp/windows
       - uses: actions/download-artifact@v8
         with:
           name: windows-tests
@@ -104,4 +111,5 @@ jobs:
         shell: pwsh
         env:
           RELEASE: ${{ needs.build.outputs.release }}
-        run: ./scripts/windows/check.ps1 -Release $env:RELEASE -Arch x64 -RequireWHP
+          INSTALLER: ${{ needs.build.outputs.installer }}
+        run: ./scripts/windows/check.ps1 -Release $env:RELEASE -InstallerHash $env:INSTALLER -Arch x64 -RequireWHP

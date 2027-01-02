@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 	"golang.org/x/sys/windows"
@@ -24,6 +26,18 @@ func TestWindowsStateRefusesSharedACL(t *testing.T) {
 	check(t, windows.SetNamedSecurityInfo(file, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil))
 	_, err = readRecord(file)
 	refuses(t, err, "unsafe")
+}
+
+func TestWindowsDeepWorkspace(t *testing.T) {
+	dir := filepath.Join(privateTemp(t), strings.Repeat("a", 115), strings.Repeat("b", 120), "workspaces")
+	check(t, privateDir(dir))
+	release := must(lock(filepath.Join(dir, "lifecycle")))
+	defer release()
+	path := filepath.Join(dir, "journal")
+	check(t, save(path, object{"id": "test"}))
+	if must(readRecord(path)).str("id") != "test" || must(freeDiskMiB(dir)) < 1 {
+		t.Fatal("inaccessible workspace")
+	}
 }
 
 func TestWindowsLockSurvivesOnlyItsOwner(t *testing.T) {
@@ -101,6 +115,10 @@ func TestWindowsPrivateRuntimeEnvironment(t *testing.T) {
 	if paths["USERPROFILE"] != home || paths["SystemRoot"] == "" || paths["SWARM_TOKEN"] != "" || paths["Unrelated"] != "" {
 		t.Fatal("invalid environment for detached runtime")
 	}
+	data := must(windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0))
+	if paths["ProgramData"] != data || paths["ALLUSERSPROFILE"] != data || paths["SystemDrive"] == "" {
+		t.Fatal("missing machine policy paths")
+	}
 	if must(freeDiskMiB(home)) < 1 {
 		t.Fatal("missing host storage information")
 	}
@@ -144,5 +162,49 @@ func TestWindowsMicrosandbox(t *testing.T) {
 		must(checkHost(vmHome(&c), defaults.Memory, defaults.Disk*1024))
 		effective := must(setupProbe(local, c.root))
 		t.Logf("Verified WHP guest: %v", effective)
+		checkDetachedRestart(t, local)
 	})
+}
+
+// An attached setup probe cannot establish that a detached mission disk
+// survives shutdown. Exercise that path on a fresh, disposable runtime.
+func checkDetachedRestart(t *testing.T, local sandboxHost) {
+	t.Helper()
+	ctx := context.Background()
+	name := "os-" + digest([]byte(newID()))[:24]
+	l := defaults
+	l.Idle, l.Lifetime = 30, 120
+	must(local.capacity(l.Memory, l.Disk*1024))
+	first := must(local.Create(ctx, name, l, false))
+	defer func() {
+		for _, s := range must(local.List(ctx)) {
+			if s.Name() == name && s.ID() == first.ID() {
+				check(t, s.Destroy(ctx, msb.WithDestroyForce(), msb.WithDestroyTimeout(10*time.Second)))
+			}
+		}
+		if len(must(local.List(ctx))) != 0 {
+			t.Error("disposable VM cleanup incomplete")
+		}
+	}()
+	verify := func(s machine) {
+		t.Helper()
+		if s.ID() == "" || s.ID() != first.ID() || must(s.OwnsLifecycle()) {
+			t.Fatal("expected the original detached disk")
+		}
+		check(t, l.verify(s, false))
+		t.Logf("Verified %d GiB disk and guest resources: %v", l.Disk, must(l.capacity(s)))
+	}
+	verify(first)
+	const saveDraft = `with open("/tmp/openswarm-restart", "x") as f: f.write("saved")`
+	must(toolCommand(first, "/usr/local/bin/python3", []string{"-ISB", "-c", saveDraft}, "1000:1000", 8*time.Second, nil))
+	check(t, first.Stop(ctx, msb.WithStopTimeout(10*time.Second)))
+	if must(first.Status(ctx)) != "stopped" {
+		t.Fatal("guest did not stop")
+	}
+	must(local.capacity(l.Memory, 0))
+	resumed := must(local.StartDetached(ctx, name))
+	verify(resumed)
+	if string(must(toolCommand(resumed, "/bin/cat", []string{"/tmp/openswarm-restart"}, "1000:1000", 8*time.Second, nil))) != "saved" {
+		t.Fatal("lost draft after restart")
+	}
 }

@@ -10,6 +10,15 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// Unlike os.Open, the raw Win32 calls below do not handle deep workspace
+// paths for us. Only prefix canonical local paths, never a device or share.
+func nativePath(path string) (*uint16, error) {
+	if len(path) >= 248 && filepath.IsAbs(path) && len(filepath.VolumeName(path)) == 2 {
+		path = `\\?\` + filepath.Clean(path)
+	}
+	return windows.UTF16PtrFromString(path)
+}
+
 // Create a protected directory from the outset. Go's Unix permission bits
 // do not control Windows access. Never rewrite an existing directory's ACL.
 func makePrivate(path string) error {
@@ -29,7 +38,7 @@ func makePrivate(path string) error {
 	if err != nil {
 		return err
 	}
-	name, err := windows.UTF16PtrFromString(path)
+	name, err := nativePath(path)
 	if err != nil {
 		return err
 	}
@@ -82,7 +91,7 @@ func privateHandle(handle windows.Handle) bool {
 const sharedAccess = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
 
 func openHandle(path string, access, flags uint32) (windows.Handle, error) {
-	name, err := windows.UTF16PtrFromString(path)
+	name, err := nativePath(path)
 	if err != nil {
 		return windows.InvalidHandle, err
 	}
@@ -125,7 +134,7 @@ func safeFile(f *os.File, _ os.FileInfo, _ bool) bool {
 // Windows releases the exclusive handle and deletes its marker on process
 // exit, including termination. Closing an old handle cannot unlock a new one.
 func lock(path string) (func(), error) {
-	name, err := windows.UTF16PtrFromString(path)
+	name, err := nativePath(path)
 	if err != nil {
 		return nil, err
 	}

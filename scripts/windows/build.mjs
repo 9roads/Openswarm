@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { copyFileSync, mkdirSync } from 'node:fs'
 import { ParticipantRelease } from '../../cli/release.js'
 import { platforms, windowsCandidate } from '../../cli/distribution.js'
 
 new ParticipantRelease(process.cwd()).buildWindows()
+copyFileSync('scripts/windows/install.ps1', 'tmp/windows/install.ps1')
+copyFileSync('docs/windows.md', 'tmp/windows/README.md')
 
 // Keep these test binaries out of the participant package. They include
 // simulated SDK backends and a separate, opt-in runtime check.

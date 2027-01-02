@@ -66,7 +66,8 @@ func (c *client) installation() (string, object, error) {
 		return "", nil, nil
 	}
 	if active, err := os.Readlink(filepath.Join(root, "current")); err != nil || active != dir {
-		return "", nil, errors.New("OpenSwarm changed. Use the current launcher at ~/.local/bin/openswarm.")
+		launcher, _ := installPaths(filepath.Join(c.home, ".local"), filepath.Join(root, "current"))
+		return "", nil, errors.New("OpenSwarm changed. Use the current launcher at " + launcher)
 	}
 	receipt, err := readRecord(filepath.Join(dir, "release.json"))
 	if err != nil {

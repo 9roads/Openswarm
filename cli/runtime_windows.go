@@ -38,8 +38,18 @@ func runtimeEnvironment(home string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	paths := map[string]string{"HOME": home, "USERPROFILE": home, "SystemRoot": root, "WINDIR": root, "PATH": system + ";" + root}
-	for _, k := range []string{"TEMP", "TMP", "LOCALAPPDATA", "APPDATA", "USERNAME", "ProgramData"} {
+	// The SDK resolves its machine policy with SHGetKnownFolderPath. The
+	// shell expands SystemDrive and ALLUSERSPROFILE even with ProgramData set.
+	data, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
+	if err != nil {
+		return nil, err
+	}
+	paths := map[string]string{
+		"HOME": home, "USERPROFILE": home, "SystemRoot": root, "WINDIR": root,
+		"SystemDrive": filepath.VolumeName(root), "PATH": system + ";" + root,
+		"ProgramData": data, "ALLUSERSPROFILE": data,
+	}
+	for _, k := range []string{"TEMP", "TMP", "LOCALAPPDATA", "APPDATA", "USERNAME"} {
 		if value, ok := os.LookupEnv(k); ok {
 			paths[k] = value
 		}
@@ -48,7 +58,7 @@ func runtimeEnvironment(home string) (map[string]string, error) {
 }
 
 func freeDiskMiB(home string) (int64, error) {
-	path, err := windows.UTF16PtrFromString(home)
+	path, err := nativePath(home)
 	if err != nil {
 		return 0, err
 	}

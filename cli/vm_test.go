@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -32,6 +33,11 @@ func TestRuntimeCacheRefusesUnsafeFilesBeforeSDKLoad(t *testing.T) {
 	check(t, os.Link(target, file))
 	refuses(t, checkRuntimeCache(home), "unsafe native")
 	check(t, os.Remove(file))
+	if runtime.GOOS != "windows" {
+		check(t, os.Symlink(target, file))
+		refuses(t, checkRuntimeCache(home), "unsafe native")
+		check(t, os.Remove(file))
+	}
 	check(t, linkDirectory(privateTemp(t), filepath.Join(home, "bin")))
 	refuses(t, checkRuntimeCache(home), "unsafe runtime")
 }
