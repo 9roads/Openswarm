@@ -51,7 +51,7 @@ try {
     $suiteFailed = $LASTEXITCODE -ne 0
     $env:OPENSWARM_TEST_RUNTIME = $runtime
     $env:OPENSWARM_REQUIRE_WHP = [string]$RequireWHP.IsPresent
-    & $tests '-test.v' '-test.timeout=8m' '-test.run=^TestWindowsMicrosandbox$' |
+    & $tests '-test.v' '-test.timeout=14m' '-test.run=^TestWindowsMicrosandbox$' |
         Tee-Object -Variable runtimeLog
     if ($LASTEXITCODE -ne 0) { throw 'Windows runtime verification failed.' }
     if (-not ($runtimeLog -match '--- PASS: TestWindowsMicrosandbox ')) { throw 'Missing runtime test.' }

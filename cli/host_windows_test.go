@@ -248,7 +248,8 @@ func checkDetachedRestart(t *testing.T, local sandboxHost) {
 	ctx := context.Background()
 	name := "os-" + digest([]byte(newID()))[:24]
 	l := defaults
-	l.Idle, l.Lifetime = 30, 120
+	// First join may spend up to eight minutes installing the guest tools.
+	l.Lifetime = 600
 	must(local.capacity(l.Memory, l.Disk*1024))
 	first := must(local.Create(ctx, name, l, false))
 	defer func() {
@@ -270,7 +271,9 @@ func checkDetachedRestart(t *testing.T, local sandboxHost) {
 		t.Logf("Verified %d GiB disk and guest resources: %v", l.Disk, must(l.capacity(s)))
 	}
 	verify(first)
-	const saveDraft = `with open("/tmp/openswarm-restart", "x") as f: f.write("saved")`
+	tools := must(provision(first, "install"))
+	t.Logf("Provisioned %s, %s, Python %s and uv %s", tools.str("git"), tools.str("lfs"), tools.str("python"), tools.str("uv"))
+	const saveDraft = `with open("/work/homes/mission/draft", "x") as f: f.write("saved")`
 	must(toolCommand(first, "/usr/local/bin/python3", []string{"-ISB", "-c", saveDraft}, "1000:1000", 8*time.Second, nil))
 	check(t, first.Stop(ctx, msb.WithStopTimeout(10*time.Second)))
 	if must(first.Status(ctx)) != "stopped" {
@@ -279,7 +282,10 @@ func checkDetachedRestart(t *testing.T, local sandboxHost) {
 	must(local.capacity(l.Memory, 0))
 	resumed := must(local.StartDetached(ctx, name))
 	verify(resumed)
-	if string(must(toolCommand(resumed, "/bin/cat", []string{"/tmp/openswarm-restart"}, "1000:1000", 8*time.Second, nil))) != "saved" {
+	if !bytes.Equal(jsonBytes(tools), jsonBytes(must(provision(resumed, "verify")))) {
+		t.Fatal("guest tools changed after restart")
+	}
+	if string(must(toolCommand(resumed, "/bin/cat", []string{"/work/homes/mission/draft"}, "1000:1000", 8*time.Second, nil))) != "saved" {
 		t.Fatal("lost draft after restart")
 	}
 }
