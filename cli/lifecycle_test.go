@@ -1,3 +1,5 @@
+//go:build !windows
+
 package main
 
 // Opt-in native release qualification. Only use the private test HOME the

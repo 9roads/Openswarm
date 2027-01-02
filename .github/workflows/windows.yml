@@ -1,0 +1,107 @@
+name: Windows CLI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      require_whp:
+        description: Also run on a disposable, non-elevated Windows x64 worker with WHP
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      release: ${{ steps.package.outputs.release }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - name: Build and verify Windows candidates and native test executables
+        id: package
+        run: |
+          npm ci
+          npm run cli:tools
+          npm run cli:windows -- --tests
+          release=$(node -p "require('./tmp/windows/openswarm/current.json').release")
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Windows candidate SHA-256 $release" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: openswarm-windows
+          path: tmp/windows/openswarm
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-tests
+          path: tmp/windows-tests
+          if-no-files-found: error
+          retention-days: 1
+
+  native:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x64
+          - runner: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/windows
+      - uses: actions/download-artifact@v8
+        with:
+          name: openswarm-windows
+          path: tmp/windows/openswarm
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-tests
+          path: tmp/windows-tests
+      - name: Test installation, CLI, credentials, VM fixtures and Microsandbox
+        shell: pwsh
+        env:
+          RELEASE: ${{ needs.build.outputs.release }}
+        run: ./scripts/windows/check.ps1 -Release $env:RELEASE -Arch ${{ matrix.arch }}
+
+  # Never queue untrusted pull request code on a private virtualization host.
+  whp:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.require_whp
+    runs-on: [self-hosted, Windows, X64, openswarm-whp]
+    needs: build
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/windows
+      - uses: actions/download-artifact@v8
+        with:
+          name: openswarm-windows
+          path: tmp/windows/openswarm
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-tests
+          path: tmp/windows-tests
+      - name: Require a real WHP guest
+        shell: pwsh
+        env:
+          RELEASE: ${{ needs.build.outputs.release }}
+        run: ./scripts/windows/check.ps1 -Release $env:RELEASE -Arch x64 -RequireWHP

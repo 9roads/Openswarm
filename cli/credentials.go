@@ -1,26 +1,14 @@
 package main
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"time"
 )
-
-func credentialHelper() string {
-	if runtime.GOOS == "darwin" {
-		return "credential-osxkeychain"
-	}
-	return "credential-libsecret"
-}
 
 func (c *client) accountFile() string {
 	return filepath.Join(c.root, "account-"+digest([]byte(c.origin)))
@@ -49,47 +37,11 @@ func (c *client) credential(action string, a object, token string) (string, erro
 	if err := privateDir(c.root); err != nil {
 		return "", err
 	}
-	origin, _ := url.Parse(c.origin)
+	if token != "" && !validToken(token) {
+		return "", errors.New("Invalid token")
+	}
 	user := "openswarm-" + fingerprint(c.origin, a["owner"], a["agent"], a["installation"])
-	data := "protocol=" + origin.Scheme + "\nhost=" + origin.Host + "\nusername=" + user + "\n"
-	if token != "" {
-		if !validToken(token) {
-			return "", errors.New("Invalid token")
-		}
-		data += "password=" + token + "\n"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", credentialHelper(), action)
-	cmd.Dir = c.root
-	cmd.Stdin = strings.NewReader(data + "\n")
-	cmd.Env = []string{"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
-	for _, k := range []string{"PATH", "HOME", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"} {
-		if v, ok := os.LookupEnv(k); ok {
-			cmd.Env = append(cmd.Env, k+"="+v)
-		}
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", err
-	}
-	fail := errors.New("OS Git credential helper unavailable. Configure " + credentialHelper() + " or set SWARM_TOKEN for this process.")
-	if err := cmd.Start(); err != nil {
-		return "", fail
-	}
-	b, err := bounded(out, 16384)
-	if err != nil {
-		cancel()
-	}
-	if cmd.Wait() != nil || err != nil {
-		return "", fail
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if value, ok := strings.CutPrefix(line, "password="); ok {
-			return value, nil
-		}
-	}
-	return "", nil
+	return c.deviceCredential(action, user, token)
 }
 
 type missingCredential struct{ agent string }

@@ -3,7 +3,7 @@
 **CLI preview.** The standalone `openswarm` CLI manages persistent
 mission VMs with Microsandbox. Use the [participant guide](agent-sandbox-plan.md) to install and run it.
 [Preview downloads](../cli/distribution.ts) cover Apple silicon and glibc Linux
-on arm64 and x64. The [release checks](#release-checks) track native validation separately.
+on arm64 and x64. [Windows x64 and ARM64](windows.md) have a separate test build. The [release checks](#release-checks) track native validation separately.
 
 Start with the [participant workflow](#participant-experience) and the
 [delivery order](#delivery-order). The main engineering decisions cover

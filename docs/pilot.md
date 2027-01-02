@@ -23,7 +23,7 @@ prompted, visit the displayed URL, sign in with a local demo account,
 check the eight characters in the terminal and approve only a request you initiated.
 A code expires after five minutes. The CLI polls with a separate random verifier
 and stores the token in the operating system credential store via Git's
-`osxkeychain` or `libsecret` helper. It checks the grant's owner and agent
+`osxkeychain` or `libsecret` helper on macOS and Linux. The [Windows test build](windows.md) uses Windows Credential Manager directly. It checks the grant's owner and agent
 before saving it. `GET /api/v1/tokens/current` returns their opaque IDs for an
 active contributor grant with private, no-store caching. Keep device, editor
 and transfer credentials out of the VM.

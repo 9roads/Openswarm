@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
 type artifactFile struct {
@@ -23,7 +22,7 @@ type installer struct {
 	files                         map[string]artifactFile
 }
 
-const executable = "bin/openswarm"
+const executable = "bin/openswarm" + exeSuffix
 
 func install(args []string) error {
 	flags := flag.NewFlagSet("install", flag.ContinueOnError)
@@ -85,7 +84,7 @@ func install(args []string) error {
 }
 
 func readAsset(path string, limit int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openRegular(path)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +140,7 @@ func (i *installer) check(path string) error {
 		return errors.New("Guest runtime changed. Keep the existing installation and disk, and contact the operator.")
 	}
 	asset := meta.obj("platforms").obj(platform())
-	name := "openswarm-" + platform() + ".bin"
+	name := "openswarm-" + platform() + downloadSuffix
 	if i.previous == "" && path != filepath.Join(i.base, name) || asset.str("file") != name || asset.str("sha256") != pins[name] {
 		return errors.New("Unexpected OpenSwarm platform binary")
 	}
@@ -172,21 +171,22 @@ func (i *installer) intact(active string) bool {
 	seen := 0
 	err := filepath.Walk(active, func(path string, stat os.FileInfo, err error) error {
 		invalid := errors.New("Unexpected installed file")
-		if err != nil || !private(stat) {
+		if err != nil {
 			return invalid
 		}
 		rel, err := filepath.Rel(active, path)
 		if err != nil {
 			return err
 		}
+		rel = filepath.ToSlash(rel)
 		if oneOf(rel, ".", "bin", "openswarm") {
-			if stat.Mode() != os.ModeDir|0700 {
+			if !stat.IsDir() || !safeDirectory(path, stat, true) || !matchesMode(stat, os.ModeDir|0700) {
 				return invalid
 			}
 			return nil
 		}
 		file, ok := i.files[rel]
-		if !ok || stat.Mode() != file.mode || stat.Sys().(*syscall.Stat_t).Nlink != 1 {
+		if !ok || !stat.Mode().IsRegular() || !matchesMode(stat, file.mode) {
 			return invalid
 		}
 		if err := verifyFile(path, digest(file.bytes), 96*MiB); err != nil {
@@ -213,9 +213,8 @@ func (i *installer) activate() error {
 	join := filepath.Join
 	dest := join(i.prefix, "share", "openswarm")
 	releases, current := join(dest, "releases"), join(dest, "current")
-	launcher := join(i.prefix, "bin", "openswarm")
+	launcher, links := installPaths(i.prefix, current)
 	skill := join(current, "openswarm")
-	links := map[string]string{launcher: join(current, executable)}
 	if i.agent != "" && i.agent != "manual" {
 		folder := ".agents"
 		if i.agent == "claude" {
@@ -257,7 +256,6 @@ func (i *installer) activate() error {
 			}
 		}
 		if stage != "" {
-			_ = os.Remove(stage + ".current")
 			_ = os.RemoveAll(stage)
 		}
 	}()
@@ -294,9 +292,6 @@ func (i *installer) activate() error {
 				return err
 			}
 		}
-		if err := os.Symlink(stage, stage+".current"); err != nil {
-			return err
-		}
 	}
 	for path, target := range links {
 		if ok, err := linkMatches(path, target); err != nil {
@@ -311,7 +306,7 @@ func (i *installer) activate() error {
 		if real, err := filepath.EvalSymlinks(dir); err != nil || real != dir {
 			return errors.New("Unexpected installation directory")
 		}
-		if err := os.Symlink(target, path); err != nil {
+		if err := linkDirectory(target, path); err != nil {
 			return err
 		}
 		created = append(created, path)
@@ -320,7 +315,7 @@ func (i *installer) activate() error {
 		if now, err := os.Readlink(current); now != active || err != nil && !os.IsNotExist(err) {
 			return errors.New("Another installation changed the active release")
 		}
-		if err := os.Rename(stage+".current", current); err != nil {
+		if err := activateRelease(stage, current, active); err != nil {
 			return err
 		}
 	}

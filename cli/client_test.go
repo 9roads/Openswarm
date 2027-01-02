@@ -13,6 +13,10 @@ import (
 	"time"
 )
 
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
 func TestCommandBoundary(t *testing.T) {
 	t.Setenv("SWARM_AGENT", "north")
 	rest := []string{"--json", "--agent", "south", "--", "a b", "c'd", "$(literal)", ""}

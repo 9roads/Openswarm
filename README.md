@@ -43,6 +43,10 @@ The built-in preview downloads are available for Apple silicon and glibc Linux o
 is incomplete, especially on Linux. Check the [host requirements](docs/agent-sandbox-plan.md#prerequisites-and-platform-status)
 before installing.
 
+The [native Windows CLI](docs/windows.md) has a separate x64 and ARM64 test package.
+It uses Windows Credential Manager and Microsandbox through Windows Hypervisor Platform.
+New mission disks default to 10 GiB on every platform. Existing disks keep their size.
+
 ## Open-ended research
 
 Read `openswarm mission readme` after joining, on resume and before choosing each

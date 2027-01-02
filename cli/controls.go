@@ -22,7 +22,7 @@ func confirm(id, description string) error {
 	done := make(chan bool, 1)
 	go func() {
 		line, err := bufio.NewReaderSize(os.Stdin, 256).ReadSlice('\n')
-		done <- err == nil && string(line) == phrase+"\n"
+		done <- err == nil && (string(line) == phrase+"\n" || string(line) == phrase+"\r\n")
 	}()
 	select {
 	case ok := <-done:

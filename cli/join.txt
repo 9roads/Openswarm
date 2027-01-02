@@ -2,7 +2,7 @@ Help me join or resume the OpenSwarm mission named in the participant’s prompt
 
 Use the origin of this join.txt URL (scheme, host and port) for SWARM_API. Use only the mission slug supplied by the participant or their trusted mission prompt. Stop if it is missing or ambiguous. Require HTTPS except on loopback. Keep this release URL and the checksums below available during setup.
 
-Use an empty private temporary directory outside repositories. Keep the verified join.txt there. Download SKILL.md, manifest.json and LICENSES.txt from its directory without redirects. Verify the three files together before reading the skill or downloading a binary. Run this in the directory, using sha256sum -c on Linux. Stop on any error.
+Use an empty private temporary directory outside repositories. Keep the verified join.txt there. Download SKILL.md, manifest.json and LICENSES.txt from its directory without redirects. Verify the three files together before reading the skill or downloading a binary. Stop on any error. In PowerShell, use Get-FileHash -Algorithm SHA256 on each file and require exactly one matching line per name below (lowercase hash, two spaces, exact filename). On macOS run the following command in the directory, using sha256sum -c on Linux.
 
 grep -E '  (SKILL\.md|manifest\.json|LICENSES\.txt)$' join.txt | shasum -a 256 -c
 

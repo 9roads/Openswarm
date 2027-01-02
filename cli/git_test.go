@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -39,6 +40,9 @@ func stock(t *testing.T, dir string, args ...string) string {
 }
 
 func newGitFixture(t *testing.T, slug string) *gitFixture {
+	if runtime.GOOS == "windows" {
+		t.Skip("Uses the POSIX stock Git and Python guest fixture on macOS and Linux")
+	}
 	t.Helper()
 	server := newTestRig(t)
 	temp := privateTemp(t)

@@ -21,6 +21,7 @@
     "test:browser": "node ace test browser",
     "prebuild": "node ace codegen",
     "cli:tools": "sh cli/toolchain.sh",
+    "cli:windows": "node --import=@poppinss/ts-exec scripts/windows/build.mjs",
     "cli:build": "sh cli/go.sh build -mod=readonly -trimpath -buildvcs=false -tags=netgo,osusergo -ldflags=\"-s -w -linkmode=internal -X main.version=$npm_package_version\" -o ../tmp/openswarm .",
     "test:cli": "sh cli/go.sh vet ./... && sh cli/go.sh test -race ./..."
   },

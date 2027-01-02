@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -36,7 +37,8 @@ func refuses(t *testing.T, err error, reason string) {
 func privateTemp(t *testing.T) string {
 	t.Helper()
 	dir := must(filepath.EvalSymlinks(t.TempDir()))
-	check(t, os.Chmod(dir, 0700))
+	dir = filepath.Join(dir, "private")
+	check(t, privateDir(dir))
 	return dir
 }
 
@@ -203,7 +205,7 @@ func TestExplicitSelectionAndBindings(t *testing.T) {
 func TestRegistryRefusesRedirectedOrPublicState(t *testing.T) {
 	r := testRegistry(t)
 	target := privateTemp(t)
-	check(t, os.Symlink(target, filepath.Join(r.root, "workspaces")))
+	check(t, linkDirectory(target, filepath.Join(r.root, "workspaces")))
 	_, err := r.register(exampleMission(r.origin, "test"))
 	refuses(t, err, "private")
 	if len(must(os.ReadDir(target))) != 0 {
@@ -211,14 +213,17 @@ func TestRegistryRefusesRedirectedOrPublicState(t *testing.T) {
 	}
 	f := filepath.Join(target, "private")
 	check(t, save(f, object{"a": "ok"}))
-	link := f + ".link"
-	check(t, os.Symlink(f, link))
-	_, err = readRecord(link)
-	refuses(t, err, "unsafe")
 	check(t, os.Link(f, f+".other"))
 	_, err = readRecord(f)
 	refuses(t, err, "unsafe")
 	check(t, os.Remove(f+".other"))
+	if runtime.GOOS == "windows" {
+		return
+	} // The Windows suite checks ACLs and reparse points.
+	link := f + ".link"
+	check(t, os.Symlink(f, link))
+	_, err = readRecord(link)
+	refuses(t, err, "unsafe")
 	check(t, os.Chmod(f, 0644))
 	_, err = readRecord(f)
 	refuses(t, err, "unsafe")
@@ -231,9 +236,11 @@ func TestLocksRefuseLiveOwnersAndRecoverDeadOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	first()
-	check(t, os.Mkdir(file, 0700))
-	marker := "2147483647-" + newID()
-	check(t, os.WriteFile(filepath.Join(file, marker), nil, 0600))
+	if runtime.GOOS != "windows" {
+		check(t, os.Mkdir(file, 0700))
+		marker := "2147483647-" + newID()
+		check(t, os.WriteFile(filepath.Join(file, marker), nil, 0600))
+	}
 	second := must(lock(file))
 	defer second()
 	first()

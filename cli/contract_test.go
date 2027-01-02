@@ -1,3 +1,5 @@
+//go:build !windows
+
 package main
 
 // Only go test -c builds this entry point. The released command has neither
@@ -18,10 +20,6 @@ import (
 	"testing"
 	"time"
 )
-
-type roundTrip func(*http.Request) (*http.Response, error)
-
-func (f roundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {

@@ -43,7 +43,7 @@ func TestUpdateRefusesUnsafeDownloads(t *testing.T) {
 			dir := filepath.Join(root, "releases", "previous")
 			check(t, privateDir(dir))
 			current := filepath.Join(root, "current")
-			check(t, os.Symlink(dir, current))
+			check(t, linkDirectory(dir, current))
 			id := digest([]byte("expected"))
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 				if q.Header.Get("Authorization") != "" || q.Header.Get("X-OpenSwarm-Agent") != "" {
@@ -138,7 +138,7 @@ func TestConcurrentReleaseActivation(t *testing.T) {
 	current := filepath.Join(root, "current")
 	i.previous = filepath.Join(root, "releases", "old")
 	check(t, privateDir(i.previous))
-	check(t, os.Symlink(i.previous, current))
+	check(t, linkDirectory(i.previous, current))
 	result := make(chan error, 2)
 	for range 2 {
 		go func() { result <- i.activate() }()

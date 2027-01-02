@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +19,9 @@ import (
 func testContent(data string) content { return content{digest([]byte(data)), int64(len(data))} }
 
 func TestVerifiedDownloadRefusesAnyExtraByte(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Uses the POSIX stock Git and Python guest fixture on macOS and Linux")
+	}
 	r := newTestRig(t)
 	disk := r.join(t)
 	guest := must(r.vm.open("wake")).guest("", "")
@@ -122,6 +126,9 @@ func TestResumableUploadAcknowledgment(t *testing.T) {
 }
 
 func TestArtifactRetryKeepsOnlyUnresolvedReservation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Uses the POSIX stock Git and Python guest fixture on macOS and Linux")
+	}
 	for _, tc := range []struct {
 		phase, code string
 		status      int

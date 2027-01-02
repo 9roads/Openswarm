@@ -11,11 +11,10 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { digest } from '../lib/protocol.js'
-import Distribution, { pilot, platforms, sdkVersion, targets } from './distribution.js'
+import Distribution, { platforms, preview, sdkVersion, windowsCandidate } from './distribution.js'
 
-// Build the same three native executables on each development and CI host.
-// Zig supplies the C headers for the Go SDK. The Go linker emits the final
-// executable, including the correct platform's bundled Microsandbox library.
+// Zig supplies the C toolchain for the Go SDK. Windows also needs the
+// external linker for the bridge's CRT functions and stack probes.
 export class ParticipantRelease {
   constructor(private root: string) {}
 
@@ -39,7 +38,15 @@ export class ParticipantRelease {
   }
 
   build() {
-    const output = join(this.root, 'public', 'openswarm')
+    this.#assemble(join(this.root, 'public', 'openswarm'), preview)
+  }
+
+  buildWindows() {
+    this.#assemble(join(this.root, 'tmp', 'windows', 'openswarm'), windowsCandidate)
+  }
+
+  #assemble(output: string, channel: typeof preview) {
+    const { targets, pilot } = channel
     mkdirSync(output, { recursive: true })
     const staging = mkdtempSync(join(output, '.stage-'))
     try {
@@ -49,18 +56,33 @@ export class ParticipantRelease {
       if (this.#go(['list', '-m', '-f', '{{.Version}}', module]) !== 'v' + sdkVersion)
         throw new Error('Unexpected Microsandbox Go SDK')
       const skill = this.#read('cli/openswarm/SKILL.md')
+      const dependencies = [['Microsandbox Go SDK', module]]
+      if (targets.some((target) => platforms[target][0] === 'windows')) {
+        dependencies.push(
+          ['Windows Credential Manager', 'github.com/danieljoos/wincred'],
+          ['Go system calls', 'golang.org/x/sys']
+        )
+      }
       const licenses = [
         this.#read('LICENSE'),
         'Go\n' + readFileSync(join(this.#go(['env', 'GOROOT']), 'LICENSE'), 'utf8'),
-        'Microsandbox Go SDK\n' +
-          readFileSync(join(this.#go(['list', '-m', '-f', '{{.Dir}}', module]), 'LICENSE'), 'utf8'),
+        ...dependencies.map(
+          ([name, dependency]) =>
+            name +
+            '\n' +
+            readFileSync(
+              join(this.#go(['list', '-m', '-f', '{{.Dir}}', dependency]), 'LICENSE'),
+              'utf8'
+            )
+        ),
       ].join('\n')
       const assets: Record<string, { file: string; sha256: string }> = {}
       const pending = join(staging, 'release')
       mkdirSync(pending)
       for (const target of targets) {
         const [GOOS, GOARCH, triple] = platforms[target]
-        const file = 'openswarm-' + target + '.bin'
+        const file = Distribution.filename(target)
+        const linker = GOOS === 'windows' ? 'external' : 'internal'
         const path = join(pending, file)
         this.#go(
           [
@@ -71,7 +93,7 @@ export class ParticipantRelease {
             '-tags=netgo,osusergo',
             // Go's build ID includes the local build environment. The
             // published SHA-256 should identify the executable itself.
-            '-ldflags=-s -w -buildid= -linkmode=internal -X main.version=' + version,
+            '-ldflags=-s -w -buildid= -linkmode=' + linker + ' -X main.version=' + version,
             '-o',
             path,
             '.',
@@ -107,7 +129,7 @@ export class ParticipantRelease {
       writeFileSync(join(pending, 'join.txt'), instructions)
       const checked = join(staging, release)
       renameSync(pending, checked)
-      new Distribution(staging).verify(release)
+      new Distribution(staging, channel).verify(release)
       const directory = join(output, release)
       mkdirSync(directory, { recursive: true })
       if (!lstatSync(directory).isDirectory()) throw new Error('Unsafe release directory')

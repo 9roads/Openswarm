@@ -6,9 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -33,11 +31,11 @@ func privateDir(path string) error {
 	if actual, err := filepath.EvalSymlinks(parent); err != nil || actual != parent {
 		return unsafe
 	}
-	if err := os.MkdirAll(path, 0700); err != nil {
+	if err := makePrivate(path); err != nil {
 		return err
 	}
 	stat, err := os.Lstat(path)
-	if err != nil || !stat.IsDir() || !private(stat) {
+	if err != nil || !stat.IsDir() || !safeDirectory(path, stat, true) {
 		return unsafe
 	}
 	if actual, err := filepath.EvalSymlinks(path); err != nil || actual != path {
@@ -46,20 +44,16 @@ func privateDir(path string) error {
 	return nil
 }
 
-func private(stat os.FileInfo) bool {
-	return stat.Sys().(*syscall.Stat_t).Uid == uint32(os.Getuid()) && stat.Mode().Perm()&0077 == 0
-}
-
 func exists(path string) bool { _, err := os.Lstat(path); return !errors.Is(err, os.ErrNotExist) }
 
 func readState(path string, dst any) error {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openRegular(path)
 	if err != nil {
 		return errors.New("Missing or unsafe private OpenSwarm state")
 	}
 	defer f.Close()
 	stat, err := f.Stat()
-	if err != nil || !stat.Mode().IsRegular() || !private(stat) || stat.Size() > maxJSON || stat.Sys().(*syscall.Stat_t).Nlink != 1 {
+	if err != nil || !stat.Mode().IsRegular() || !safeFile(f, stat, true) || stat.Size() > maxJSON {
 		return errors.New("Missing or unsafe private OpenSwarm state")
 	}
 	b, err := bounded(f, maxJSON)
@@ -103,45 +97,7 @@ func save(path string, v any) error {
 	return os.Rename(f.Name(), path)
 }
 
-// Publish a nonempty directory atomically. Only remove the exact observed
-// owner's marker. A new process racing stale-lock recovery keeps its lock.
 var busy = problem("busy", "Workspace or investigation checkout in progress. Retry after it finishes.")
-var ownerMarker = regexp.MustCompile(`^[1-9][0-9]*-[0-9a-f-]{36}$`)
-
-func clearLock(dir, token string) {
-	if err := syscall.Unlink(filepath.Join(dir, token)); err == nil || errors.Is(err, syscall.ENOENT) {
-		_ = syscall.Rmdir(dir)
-	}
-}
-
-func lock(path string) (func(), error) {
-	token := strconv.Itoa(os.Getpid()) + "-" + newID()
-	draft, err := os.MkdirTemp(filepath.Dir(path), filepath.Base(path)+".*")
-	if err != nil {
-		return nil, err
-	}
-	if err = os.WriteFile(filepath.Join(draft, token), nil, 0600); err != nil {
-		_ = os.Remove(draft)
-		return nil, err
-	}
-	if info, err := os.Lstat(path); err == nil && info.IsDir() {
-		if entries, err := os.ReadDir(path); err == nil && len(entries) == 1 && ownerMarker.MatchString(entries[0].Name()) {
-			old := entries[0].Name()
-			p, _, _ := strings.Cut(old, "-")
-			if pid, err := strconv.ParseInt(p, 10, 32); err == nil && syscall.Kill(int(pid), 0) == syscall.ESRCH {
-				clearLock(path, old)
-			}
-		}
-	}
-	if err = syscall.Rename(draft, path); err != nil {
-		clearLock(draft, token)
-		if err == syscall.EEXIST || err == syscall.ENOTEMPTY || err == syscall.ENOENT {
-			return nil, busy
-		}
-		return nil, err
-	}
-	return func() { clearLock(path, token) }, nil
-}
 
 const normalWait = 15 * time.Second
 

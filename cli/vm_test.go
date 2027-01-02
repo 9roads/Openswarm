@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -26,16 +25,14 @@ func TestRuntimeCacheRefusesUnsafeFilesBeforeSDKLoad(t *testing.T) {
 	home := privateTemp(t)
 	lib := filepath.Join(home, "lib", "v"+sdkVersion)
 	check(t, os.MkdirAll(lib, 0755))
-	ext := ".so"
-	if runtime.GOOS == "darwin" {
-		ext = ".dylib"
-	}
-	file := filepath.Join(lib, "libmicrosandbox_go_ffi"+ext)
+	file := filepath.Join(lib, ffiFilename())
 	check(t, checkRuntimeCache(home))
-	check(t, os.Symlink("/dev/null", file))
+	target := filepath.Join(home, "other")
+	check(t, os.WriteFile(target, []byte("linked"), 0600))
+	check(t, os.Link(target, file))
 	refuses(t, checkRuntimeCache(home), "unsafe native")
 	check(t, os.Remove(file))
-	check(t, os.Symlink(privateTemp(t), filepath.Join(home, "bin")))
+	check(t, linkDirectory(privateTemp(t), filepath.Join(home, "bin")))
 	refuses(t, checkRuntimeCache(home), "unsafe runtime")
 }
 

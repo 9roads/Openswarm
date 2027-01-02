@@ -10,12 +10,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	msb "github.com/superradcompany/microsandbox/sdk/go"
@@ -43,6 +40,8 @@ var uvVersion = guestPins.str("uv")
 type runtimePin struct{ archive, msb, firmware string }
 
 var pins = map[string]runtimePin{
+	"windows-x64":     {"a8504e2559896920c86908d69eb03c5ebb853cd7ea66cee9dbbec083b595752e", "05f8fc16dcd0a680a87b9c18c8cd28ab97f63e4a42e9c97cd6b2ef63750e78ac", "3a9d045972633a3a4cccff1afa57bc6036c0febb0f20ceff4561bb06a5013435"},
+	"windows-arm64":   {"27e16fb0a6f434d9bd0276e36664c506d5d783709b307105caafd75a065dd4ed", "890a81e31998316a54376a9ad820422c71f19c236f01660af0eea4c3ac81184b", "9ce453879c0daeacff3cd0462bb99f7bd2c38f8b325c5666a88d26d0beaf1260"},
 	"darwin-arm64":    {"1956b5435c507b37953a03042d4ef9b82a9874a7016432a893552cd927f8a37f", "5f2392c9ff838fb6df111d9c178592b5362c57eb29401ebdb0f04c6d58fed1ac", "ffce321daf9a1d17c4d6fe6d54104ccce45815630ae6daa81e281050d8055da7"},
 	"linux-arm64-gnu": {"32df073f60645ba4be28b10beac30b47b6ea2d1511d42064efc9a49cdf7ead6d", "56130a88978547d97e783e84ac5a95670d3a574d8d954c0c52fb52ba713185f9", "652f4d827cd4c86457d56bd4530a16dd2304afd6f080e12e8f4137bb83637abd"},
 	"linux-x64-gnu":   {"7a7b6914f58bc0806585b128ce99b26088b2572a42be87531ef4424281b42572", "bb2eca72f33bd845c65c7f693d4e12a2e1c0bab3d6c931aef84af6173b15fc5e", "2b7ac057570c7b83ea418ddb88e5b6f1767427c3bf341837cc47123fdc83e161"},
@@ -86,13 +85,13 @@ func verifyFile(file, want string, maxSize int64) error {
 	if actual, err := filepath.EvalSymlinks(file); err != nil || actual != file {
 		return invalid
 	}
-	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openRegular(file)
 	if err != nil {
 		return invalid
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > maxSize {
+	if err != nil || !info.Mode().IsRegular() || !safeFile(f, info, false) || info.Size() > maxSize {
 		return invalid
 	}
 	h := sha256.New()
@@ -110,16 +109,21 @@ func checkRuntimeCache(home string) error {
 	for _, part := range []string{"bin", "lib", filepath.Join("lib", "v"+sdkVersion)} {
 		dir := filepath.Join(home, part)
 		info, err := os.Lstat(dir)
-		if !errors.Is(err, os.ErrNotExist) && (err != nil || !info.IsDir() || info.Mode().Perm()&0022 != 0) {
+		if !errors.Is(err, os.ErrNotExist) && (err != nil || !info.IsDir() || !safeDirectory(dir, info, false)) {
 			return errors.New("Unsafe runtime directory")
 		}
 	}
-	name := "libmicrosandbox_go_ffi.so"
-	if runtime.GOOS == "darwin" {
-		name = "libmicrosandbox_go_ffi.dylib"
+	path := filepath.Join(home, "lib", "v"+sdkVersion, ffiFilename())
+	f, err := openRegular(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	info, err := os.Lstat(filepath.Join(home, "lib", "v"+sdkVersion, name))
-	if !errors.Is(err, os.ErrNotExist) && (err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > 80*MiB || info.Sys().(*syscall.Stat_t).Nlink != 1) {
+	if err != nil {
+		return errors.New("Unsafe native library")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 80*MiB || !safeFile(f, info, false) {
 		return errors.New("Unsafe native library")
 	}
 	return nil
@@ -131,13 +135,18 @@ func checkRuntimeCache(home string) error {
 func localRuntime(c *client, install bool) (sandboxHost, error) {
 	pin, ok := pins[platform()]
 	if !ok || msb.SDKVersion() != sdkVersion {
-		return nil, errors.New("Use Apple silicon macOS or native glibc Linux on arm64 or x64 with KVM")
+		return nil, errors.New("Unsupported OpenSwarm platform or Microsandbox version")
 	}
-	if os.Getuid() == 0 {
+	if elevated() {
 		return nil, errors.New("Use a regular user account for research")
 	}
+	return prepareRuntime(c, install, pin)
+}
+
+func prepareRuntime(c *client, install bool, pin runtimePin) (sandboxHost, error) {
 	for _, val := range os.Environ() {
 		k, _, _ := strings.Cut(val, "=")
+		k = strings.ToUpper(k)
 		if strings.HasPrefix(k, "MSB_") || strings.HasPrefix(k, "NAPI_RS_") {
 			return nil, errors.New("Unset the conflicting " + k + " setting before using a local VM")
 		}
@@ -156,12 +165,11 @@ func localRuntime(c *client, install bool) (sandboxHost, error) {
 	if err := checkSocket(home); err != nil {
 		return nil, err
 	}
-	paths := map[string]string{"HOME": c.home, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "MSB_HOME": home, "MSB_CONFIG_PATH": config, "MSB_BACKEND": "local"}
-	for _, k := range []string{"USER", "LOGNAME", "TMPDIR"} {
-		if v, ok := os.LookupEnv(k); ok {
-			paths[k] = v
-		}
+	paths, err := runtimeEnvironment(c.home)
+	if err != nil {
+		return nil, err
 	}
+	paths["MSB_HOME"], paths["MSB_CONFIG_PATH"], paths["MSB_BACKEND"] = home, config, "local"
 	os.Clearenv()
 	for k, v := range paths {
 		if err := os.Setenv(k, v); err != nil {
@@ -171,11 +179,8 @@ func localRuntime(c *client, install bool) (sandboxHost, error) {
 	if err := checkRuntimeCache(home); err != nil {
 		return nil, err
 	}
-	fw := "libkrunfw.so.5.6.1"
-	if runtime.GOOS == "darwin" {
-		fw = "libkrunfw.5.dylib"
-	}
-	exe := filepath.Join(home, "bin", "msb")
+	exe := filepath.Join(home, "bin", runtimeBinary)
+	fw := firmwareFilename()
 	lib := filepath.Join(home, "lib", fw)
 	// Serialize installation only. The SDK atomically materializes and
 	// verifies its embedded FFI library. Other agents can attach concurrently.
@@ -206,7 +211,7 @@ func localRuntime(c *client, install bool) (sandboxHost, error) {
 	if err := verifyFile(lib, pin.firmware, 80*MiB); err != nil {
 		return nil, err
 	}
-	if syscall.Access(exe, 1) != nil {
+	if !executableFile(exe) {
 		return nil, errors.New("Microsandbox runtime is not executable")
 	}
 	if err := os.Setenv("MSB_PATH", exe); err != nil {
@@ -231,69 +236,15 @@ func localRuntime(c *client, install bool) (sandboxHost, error) {
 }
 
 func checkDisk(home string, bytes int64) (int64, error) {
-	var s syscall.Statfs_t
-	if err := syscall.Statfs(home, &s); err != nil {
+	available, err := freeDiskMiB(home)
+	if err != nil {
 		return 0, err
 	}
-	available := int64(s.Bavail) * int64(s.Bsize) / MiB
 	required := (bytes+MiB-1)/MiB + 1024
 	if available < required {
 		return 0, fmt.Errorf("Free at least %d MiB on the host for the mission VM", required)
 	}
 	return available, nil
-}
-
-func memory() (int64, int64, error) {
-	var available, total int64
-	if runtime.GOOS == "darwin" {
-		hv, _ := exec.Command("/usr/sbin/sysctl", "-n", "kern.hv_support").Output()
-		if strings.TrimSpace(string(hv)) != "1" {
-			return 0, 0, errors.New("Hardware virtualization is unavailable on this Mac")
-		}
-		size, _ := exec.Command("/usr/sbin/sysctl", "-n", "hw.memsize").Output()
-		total, _ = strconv.ParseInt(strings.TrimSpace(string(size)), 10, 64)
-		stats, _ := exec.Command("/usr/bin/vm_stat").Output()
-		for _, line := range strings.Split(string(stats), "\n") {
-			k, v, _ := strings.Cut(line, ":")
-			if !oneOf(k, "Pages free", "Pages inactive") {
-				continue
-			}
-			n, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(v), "."), 10, 64)
-			available += n * int64(os.Getpagesize())
-		}
-	} else {
-		release, _ := os.ReadFile("/proc/sys/kernel/osrelease")
-		device, err := os.Lstat("/dev/kvm")
-		if strings.Contains(strings.ToLower(string(release)), "microsoft") || err != nil || device.Mode()&os.ModeCharDevice == 0 || syscall.Access("/dev/kvm", 6) != nil {
-			return 0, 0, errors.New("Enable KVM and check your account access to /dev/kvm")
-		}
-		b, _ := os.ReadFile("/proc/meminfo")
-		for _, line := range strings.Split(string(b), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) < 2 {
-				continue
-			}
-			value, _ := strconv.ParseInt(fields[1], 10, 64)
-			switch fields[0] {
-			case "MemTotal:":
-				total = value * 1024
-			case "MemAvailable:":
-				available = value * 1024
-			}
-		}
-	}
-	return available / MiB, total / MiB, nil
-}
-
-func checkSocket(home string) error {
-	maxLen := 108
-	if runtime.GOOS == "darwin" {
-		maxLen = 104
-	}
-	if len(filepath.Join(home, "run", "sandboxes", strings.Repeat("0", 24), "control.sock")) >= maxLen {
-		return errors.New("The local VM needs a shorter private home directory for its Unix sockets")
-	}
-	return nil
 }
 
 func checkHost(home string, mem, disk int) (object, error) {
@@ -314,24 +265,6 @@ func checkHost(home string, mem, disk int) (object, error) {
 	return object{"availableMemoryMiB": available, "availableDiskMiB": free}, nil
 }
 
-func hasCredentialHelper(root string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "--exec-path")
-	cmd.Dir = root
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
-	path, err := cmd.Output()
-	if err != nil {
-		return false
-	}
-	for _, dir := range append(filepath.SplitList(os.Getenv("PATH")), strings.TrimSpace(string(path))) {
-		if filepath.IsAbs(dir) && syscall.Access(filepath.Join(dir, "git-"+credentialHelper()), 1) == nil {
-			return true
-		}
-	}
-	return false
-}
-
 func probeHost(c *client, setup bool) (object, error) {
 	if err := privateDir(c.root); err != nil {
 		return nil, err
@@ -346,7 +279,7 @@ func probeHost(c *client, setup bool) (object, error) {
 		return nil, err
 	}
 	if !helper {
-		return nil, errors.New("Install git-" + credentialHelper() + " and unlock your OS credential store")
+		return nil, errors.New("Configure " + credentialHelper() + " and unlock your OS credential store")
 	}
 	report.merge(object{"platform": platform(), "sandbox": "microsandbox", "sdk": sdkVersion, "runtime": sdkVersion, "image": imageName(), "python": pythonVersion, "uv": uvVersion, "credentialHelper": credentialHelper()})
 	if !setup {
