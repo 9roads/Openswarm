@@ -26,12 +26,21 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'CLI help failed.' }
     & "$PSScriptRoot/install.ps1" -Release $Release -Offline
     if ((Get-Item -LiteralPath $current).Target -ne $installed) { throw 'Repeat install replaced the release.' }
-    & $tests -test.v -test.timeout=5m '-test.skip=^TestWindowsMicrosandbox$'
-    if ($LASTEXITCODE -ne 0) { throw 'Windows CLI tests failed.' }
+    # PowerShell can split a bare dotted flag into '-test' and its suffix.
+    & $tests '-test.v' '-test.timeout=5m' '-test.skip=^TestWindowsMicrosandbox$'
+    $suiteFailed = $LASTEXITCODE -ne 0
     $env:OPENSWARM_TEST_RUNTIME = $runtime
     $env:OPENSWARM_REQUIRE_WHP = [string]$RequireWHP.IsPresent
-    & $tests -test.v -test.timeout=8m '-test.run=^TestWindowsMicrosandbox$'
+    & $tests '-test.v' '-test.timeout=8m' '-test.run=^TestWindowsMicrosandbox$' |
+        Tee-Object -Variable runtimeLog
     if ($LASTEXITCODE -ne 0) { throw 'Windows runtime verification failed.' }
+    if (-not ($runtimeLog -match '--- PASS: TestWindowsMicrosandbox ')) { throw 'Missing runtime test.' }
+    $result = if ($runtimeLog -match '--- PASS: TestWindowsMicrosandbox/WHP ') { 'passed' } else { 'skipped' }
+    if ($RequireWHP -and $result -ne 'passed') { throw 'Missing WHP guest verification.' }
+    if ($env:GITHUB_STEP_SUMMARY) {
+        "Microsandbox verified on Windows $Arch. WHP guest boot $result." >> $env:GITHUB_STEP_SUMMARY
+    }
+    if ($suiteFailed) { throw 'Windows CLI tests failed.' }
 } finally {
     foreach ($path in $runtime, $env:USERPROFILE) {
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
