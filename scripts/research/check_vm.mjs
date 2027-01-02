@@ -435,13 +435,19 @@ export async function checkVm({ binary, env, other, url, sql }) {
   assert.match(missing.stderr, /numpy==0\.0\.0/)
   replace(header + 'raise SystemExit(17)\n')
   assert.equal(run(entry).status, 17)
+  // Each device must read the instructions itself. Reach the lease check
+  // on the second device without ever transferring the first one's draft.
+  const replacement = { ...local, SWARM_API: env.SWARM_API, SWARM_TOKEN: other }
+  const instructions = command(['--mission', mission, 'mission', 'readme', '--json'], {
+    env: replacement,
+  })
+  assert.equal(instructions.status, 0, instructions.stderr)
+  assert.equal(JSON.parse(instructions.stdout).instructions, first.instructions)
   for (const args of [
     [...target, 'run', entry],
     ['resume', attempt.id],
   ]) {
-    const otherResult = command(['--mission', mission, ...args], {
-      env: { ...local, SWARM_API: env.SWARM_API, SWARM_TOKEN: other },
-    })
+    const otherResult = command(['--mission', mission, ...args], { env: replacement })
     assert.equal(otherResult.status, 1)
     assert.match(otherResult.stderr, /wrong_agent|another device|lease changed/)
   }
@@ -489,7 +495,6 @@ export async function checkVm({ binary, env, other, url, sql }) {
   assert.equal(operation.command, 'run')
   assert.match(raw('run', entry).stderr, /outcome_unknown/)
   assert.equal(at('read', entry).sha256, previous)
-  const replacement = { ...local, SWARM_API: env.SWARM_API, SWARM_TOKEN: other }
   const inspect = () => command([...target, 'read', entry, '--json'], { env: replacement })
   const inspected = inspect()
   assert.equal(inspected.status, 0, inspected.stderr)

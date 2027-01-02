@@ -67,6 +67,9 @@ class Agent extends Participant {
     const res = await fetch(api + path, {
       method: body ? 'POST' : 'GET',
       headers: {
+        // Synchronous Git commands and the deliberate app restart can
+        // leave a pooled socket closed before Node handles its close event.
+        'connection': 'close',
         'authorization': 'Bearer ' + this.token,
         'content-type': 'application/json',
         'accept': 'application/json',
