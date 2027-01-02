@@ -45,14 +45,20 @@ try {
         if ($_.Exception.Message -ne "Invalid checksum for $binary.") { throw }
     }
     if ((Get-Item -LiteralPath $current).Target -ne $installed) { throw 'Failed install replaced the release.' }
+    $env:OPENSWARM_TEST_CLI = $cli
     # PowerShell can split a bare dotted flag into '-test' and its suffix.
     & $tests '-test.v' '-test.timeout=5m' '-test.skip=^TestWindowsMicrosandbox$'
     $suiteFailed = $LASTEXITCODE -ne 0
-    $env:OPENSWARM_TEST_RUNTIME = $runtime
-    $env:OPENSWARM_REQUIRE_WHP = [string]$RequireWHP.IsPresent
-    & $tests '-test.v' '-test.timeout=8m' '-test.run=^TestWindowsMicrosandbox$' |
-        Tee-Object -Variable runtimeLog
-    if ($LASTEXITCODE -ne 0) { throw 'Windows runtime verification failed.' }
+    if ($env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $Arch -eq 'x64') {
+        & "$PSScriptRoot/standard-user.ps1" -Binary $tests | Tee-Object -Variable runtimeLog
+        if ($runtimeLog -match 'VM boot requires an unelevated account') { throw 'Worker still elevated.' }
+    } else {
+        $env:OPENSWARM_TEST_RUNTIME = $runtime
+        $env:OPENSWARM_REQUIRE_WHP = [string]$RequireWHP.IsPresent
+        & $tests '-test.v' '-test.timeout=8m' '-test.run=^TestWindowsMicrosandbox$' |
+            Tee-Object -Variable runtimeLog
+        if ($LASTEXITCODE -ne 0) { throw 'Windows runtime verification failed.' }
+    }
     if (-not ($runtimeLog -match '--- PASS: TestWindowsMicrosandbox ')) { throw 'Missing runtime test.' }
     $result = if ($runtimeLog -match '--- PASS: TestWindowsMicrosandbox/WHP ') { 'passed' } else { 'skipped' }
     if ($RequireWHP -and $result -ne 'passed') { throw 'Missing WHP guest verification.' }

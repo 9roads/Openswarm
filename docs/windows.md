@@ -75,12 +75,15 @@ decision key to start. Keep all research execution inside the mission VM.
 
 The Windows jobs run the packaged CLI and Go tests on native x64 and ARM64
 runners. They test offline installation, repeat activation, rejection of a
-corrupt executable, credential storage, private files, lock recovery,
+corrupt executable, device login and logout against a loopback test server,
+credential storage, private files, lock recovery,
 shared workspaces and simulated VM lifecycle. The Linux contracts cover the
 POSIX stock Git and Python fixtures.
 A separate process installs and verifies the pinned SDK DLL, runtime and
 firmware in a disposable home. Real VM boot needs WHP and a standard user.
-A skipped boot test leaves native virtualization unverified.
+The hosted x64 job creates a temporary standard account on its disposable
+worker for this check and removes the account afterward. A skipped boot
+test leaves native virtualization unverified.
 
 For a mandatory WHP check, provision a disposable Windows x64 Actions
 worker with the `openswarm-whp` label, WHP active and an unelevated account.

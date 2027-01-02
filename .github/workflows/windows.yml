@@ -36,6 +36,8 @@ jobs:
           npm run cli:tools
           npm run cli:windows -- --tests
           release=$(node -p "require('./tmp/windows/openswarm/current.json').release")
+          npm run cli:windows
+          test "$release" = "$(node -p "require('./tmp/windows/openswarm/current.json').release")"
           installer=$(sha256sum tmp/windows/install.ps1 | cut -d' ' -f1)
           printf 'release=%s\ninstaller=%s\n' "$release" "$installer" >> "$GITHUB_OUTPUT"
           printf 'Windows candidate SHA-256 %s\n\nInstaller SHA-256 %s\n' \

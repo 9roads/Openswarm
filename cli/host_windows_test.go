@@ -3,10 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -79,6 +83,77 @@ func TestWindowsDeviceCredential(t *testing.T) {
 	check(t, c.forget(row))
 	if must(c.credential("get", row, "")) != "" {
 		t.Fatal("device credential not erased")
+	}
+}
+
+// Exercise the installed executable in distinct processes. Only this
+// loopback coordinator issues the synthetic grant. No real pilot is used.
+func TestWindowsInstalledCLI(t *testing.T) {
+	binary := os.Getenv("OPENSWARM_TEST_CLI")
+	if binary == "" {
+		t.Skip("requires a verified Windows candidate")
+	}
+	home := privateTemp(t)
+	id := object{"owner": newID(), "agent": newID()}
+	token := "test-" + newID()
+	var mu sync.Mutex
+	var challenge string
+	var revoked bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		var body object
+		auth := r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/api/v1/devices" && auth == "" && challenge == "":
+			if json.NewDecoder(r.Body).Decode(&body) == nil && hash.MatchString(body.str("challenge")) {
+				challenge = body.str("challenge")
+				_, _ = w.Write(jsonBytes(object{"path": "/authorize/" + challenge}))
+				return
+			}
+		case r.Method == "POST" && r.URL.Path == "/api/v1/tokens" && auth == "":
+			if json.NewDecoder(r.Body).Decode(&body) == nil && digest([]byte(body.str("verifier"))) == challenge {
+				_, _ = w.Write(jsonBytes(object{"token": token}))
+				return
+			}
+		case r.URL.Path == "/api/v1/tokens/current" && !revoked && auth == "Bearer "+token && oneOf(r.Method, "GET", "DELETE"):
+			revoked = r.Method == "DELETE"
+			_, _ = w.Write(jsonBytes(id))
+			return
+		}
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+	c := client{home: home, root: filepath.Join(home, ".local", "state", "openswarm"), origin: server.URL}
+	run := func(action string) object {
+		t.Helper()
+		cmd := exec.Command(binary, action, "--json")
+		cmd.Env = []string{"SWARM_API=" + server.URL}
+		for k, v := range must(runtimeEnvironment(home)) {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		out, err := cmd.Output()
+		check(t, err)
+		if bytes.Contains(out, []byte(token)) {
+			t.Fatal("device token in command output")
+		}
+		return must(parseObject(out))
+	}
+	loggedIn := run("login")
+	row := must(c.account())
+	t.Cleanup(func() { _, _ = c.credential("erase", row, "") })
+	if !loggedIn.flag("authenticated") || run("login").str("owner") != id.str("owner") || run("workspace").str("agent") != id.str("agent") {
+		t.Fatal("stored login did not survive a fresh process")
+	}
+	if !run("logout").flag("revoked") || exists(c.accountFile()) || must(c.credential("get", row, "")) != "" {
+		t.Fatal("logout did not remove the device")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !revoked {
+		t.Fatal("logout did not revoke the grant")
 	}
 }
 

@@ -25,7 +25,7 @@ if (process.argv.includes('--tests')) {
         '-trimpath',
         '-buildvcs=false',
         '-tags=netgo,osusergo',
-        '-ldflags=-s -w -buildid= -linkmode=external',
+        '-ldflags=-s -w -buildid= -linkmode=external -extldflags=-s',
         '-o',
         '../tmp/windows-tests/' + target + '.test.exe',
         '.',

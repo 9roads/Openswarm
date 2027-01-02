@@ -82,7 +82,9 @@ export class ParticipantRelease {
       for (const target of targets) {
         const [GOOS, GOARCH, triple] = platforms[target]
         const file = Distribution.filename(target)
-        const linker = GOOS === 'windows' ? 'external' : 'internal'
+        // Strip the external linker's CodeView record too. Its PDB ID varies
+        // between builds even with Go's own build ID disabled.
+        const linker = GOOS === 'windows' ? 'external -extldflags=-s' : 'internal'
         const path = join(pending, file)
         this.#go(
           [
